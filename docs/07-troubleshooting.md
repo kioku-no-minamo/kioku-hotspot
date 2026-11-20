@@ -1,0 +1,222 @@
+# 排障手册（实战案例）
+
+> [← 返回 README](../README.md) [← 常见问题 / 隐私 / 兼容性](06-faq.md) [诊断命令速查 →](08-commands.md)
+
+---
+
+# 11. 排障手册（实战踩坑记录）
+
+本节按"现象 → 判断 → 处理"组织，全部来自本机真实故障。
+
+## 11.1 热点：电脑能搜到、但连不上
+
+**现象**：SSID 可见，连接时提示"无法连接到此网络"，手机侧 DHCP 没发地址。
+
+**判断**：看 AP 配置是否与系统设置一致
+
+```bash
+dumpsys wifi | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>7{exit}'
+```
+
+| 字段 | 用 `cmd wifi start-softap` 启动 | 用 TetheringManager（设置同路径） |
+| :--- | :--- | :--- |
+| `SecurityType` | 1（WPA2） | 2（WPA3 过渡，与设置一致） |
+| `MaxClient` | 0 | 10（与设置一致） |
+
+**根因**：`cmd wifi start-softap` 只拉起 AP，不走 `TetheringManager`，ColorOS 的私有热点栈 `rkstack` 不会正确配置 DHCP/NAT。`cmd wifi help` 里就写着 "doesn't activate internet tethering"。
+
+**处理**：用 `tether/classes.dex`（`StartTether`）以 uid 1000 调
+`TetheringManager.startTethering(int, Executor, StartTetheringCallback)`，
+**不传 SoftApConfiguration**，从而沿用系统保存的热点配置。
+
+## 11.2 热点：充到 80% 就断
+
+**现象**：电量到 80% 时热点关闭，几秒后又恢复。
+
+**判断**：
+
+```bash
+dumpsys battery | grep -E "status|level|powered"
+# status: 4 (Not charging) / Wireless powered: true / level: 80
+```
+
+**根因**：开了「自定义充电上限 80%」，到 80% 后系统停止充电，`status` 从 2 变 4。早期版本只认 2/5 → 判为未充电 → 关热点。
+
+**处理**：`status ∈ {3,4}` 但 `AC/USB/Wireless powered = true` 时按"插着电"处理（已在 `check_charging()` 实现）。
+
+## 11.3 热点：反复开关（抖动）
+
+**现象**：热点每隔一两分钟自己断一下又开。
+
+**三种成因与处理**：
+
+| 成因 | 日志特征 | 处理 |
+| :--- | :--- | :--- |
+| 充电状态瞬时抖动 | `✗ 未充电 (status=3)` 后又正常 | `CLOSE_CONFIRM=2`：非温度类需连续 2 轮失败才关 |
+| 热点开启后 STA 断开、定位失效 | `✗ 位置不可用` / `位置(缓存…)` | `LOC_TTL`(900s) 内沿用；我们维持热点时允许无过期续航 |
+| 芯片温度在阈值附近跳 | `✗ 芯片温度 均… > 90℃` | `DIE_WIN=300` + `DIE_AVG_N=10` 滑动平均；温度类仍立即关 |
+
+## 11.4 定位：`dumpsys location` 坐标被打码
+
+**现象**：`Location[gps 39.90****,116.39****]`，`su 0` / `su 1000` 都一样。
+
+**结论**：ColorOS 在 `LocationManagerService.dump()` 里无条件脱敏，**换任何 uid 都拿不到完整坐标**，不要在这条路上试。
+
+**处理**：走 `app_process` + `LocationManager` API（本模块的 `getloc/classes.dex`）。
+
+## 11.5 定位：`getLastKnownLocation()` 恒为 null
+
+**根因**：Android 10 起该接口是 **per-uid 缓存**，新进程自身从未请求过位置 → 永远 null。
+
+**处理**：主动 `requestLocationUpdates`。本模块顺序为 `passive → fused → gps → network`，
+`passive` 通常能立即拿到系统里其它应用触发的最近一次定位（约 450ms）。
+
+## 11.6 定位：`invalid package "android" for uid 0`
+
+**根因**：位置服务要求"包名与 uid 匹配"。`app_process` 的包名是 `android`（属 uid 1000），用 root 跑包名校验失败。
+
+**处理**：必须 `su 1000 -c`，且 dex 放在 `/data/local/tmp`（`/data/adb` 是 0700，uid 1000 进不去）。
+
+## 11.7 定位：`Aborted` / `BOOTCLASSPATH must not be empty`
+
+**根因**：`su -c` 环境没有 `BOOTCLASSPATH`，ART 直接 abort。
+
+**处理**：从 `system_server` 的 `/proc/<pid>/environ` 复制（`service.sh` 自动完成）。
+
+## 11.8 定位：坐标"自己变了"几百米
+
+**现象**：昨天圆心附近，今天显示超出 200m，但人没动。
+
+**判断**：给定位工具加了 `provider` 与 `age` 输出：
+
+```bash
+su 1000 -c /data/local/tmp/getloc.sh
+# 39.90871234,116.39754321,24.247957,gps,3789
+#                                          ^^^^ 一小时前的旧 fix
+```
+
+**根因**：`lastKnown` 拿到的是旧缓存，而早期代码把它当成"实时"，还用**当前时间**写 `LASTFIX`，让旧数据永远显得新鲜。
+
+**处理**：
+1. 收集所有 provider 的 fix，取 **age 最小**的；
+2. age > 120s 时主动请求新 fix（gps/fused/network，最多 20s）；
+3. `LASTFIX` 写 **fix 自身时间戳**；
+4. 日志标注 `位置(实时)` / `位置(缓存(4007s前))` / `位置(最后已知…)`。
+
+## 11.9 定位：飞行模式后热点永久起不来
+
+**死锁链**：
+
+```
+飞行模式 → Wi-Fi 射频关闭 → 定位(依赖 Wi-Fi 扫描)返回 NONE
+        → 位置条件失败 → 短路，走不到"开热点" → 死锁
+```
+
+**处理**：`ensure_wifi_on()` 在"充电+温度通过后、定位判定前"先打开 Wi-Fi；
+再加 `LOC_FALLBACK_TTL=1800` 与 `LOC_LAST_RESORT_TTL=43200` 两级兜底。
+
+## 11.10 固定 IP：系统分配的热点网段会变
+
+**实测**：同一设备连续开关热点是 `10.197.228.97/24`，飞行模式重注册后变成 `10.123.207.61/24`。
+
+**结论**：不要依赖"手机在热点里的地址固定"。
+
+**处理**：用别名 `PHONE_ALIAS_IP="192.168.1.1"`，每轮幂等添加；改地址时自动删旧地址与旧路由。
+
+## 11.11 固定 IP：能收 ARP 但一个 ICMP 都不通
+
+**现象**：电脑 `192.168.1.2` 与手机 `192.168.1.1` 同网段，ARP 正常，ping 全丢。
+
+**判断**：
+
+```bash
+ip route get 192.168.1.2
+# 修复前：192.168.1.2 via 10.111.124.178 dev rmnet_data1   ← 走蜂窝！
+# 修复后：192.168.1.2 dev wlan2 table local_network
+```
+
+**根因**：Android **不使用 `main` 表**选路，而是按网络分表。`ip addr add` 的别名只进 `main`，
+导致手机主动发往该网段的包按默认网络（蜂窝）发走。
+
+**处理**（`apply_alias()` 已自动做）：
+
+```bash
+ip addr replace 192.168.1.1/24 dev wlan2
+ip route replace 192.168.1.0/24 dev wlan2 table local_network
+```
+
+## 11.12 电脑侧：给 DHCP 网卡加静态 IP 会把网卡搞瘫
+
+**踩坑记录**：
+- `New-NetIPAddress ... -SkipAsSource $true` → 地址进 `Tentative → Invalid`，随后被丢弃
+- `netsh interface ipv4 add address` 报"对象已存在"，并把 **DHCP 关闭**，接口变成无 IPv4
+
+**正确做法**：在 **设置 → 网络和 Internet → WLAN → 该网络 → IP 分配 → 手动** 里改。
+该配置**按 Wi-Fi 配置文件（SSID）生效**，换别的网络仍是 DHCP。
+
+**恢复**：
+
+```powershell
+netsh interface ipv4 set address name="WLAN" dhcp
+netsh interface ipv4 set dns name="WLAN" dhcp
+ipconfig /renew "WLAN"
+```
+
+## 11.13 电脑侧：ping 通手机，但 SSH 超时
+
+**根因**：Termux 的 sshd 常带一条 `TERMUX_SSHD` 链，末尾 `--dport 8022 -j DROP`，
+热点网段不在白名单。
+
+**判断 / 处理**（守护每轮自动补，幂等）：
+
+```bash
+iptables -S TERMUX_SSHD
+# -A TERMUX_SSHD -s 192.168.1.0/24 -p tcp --dport 8022 -j ACCEPT
+# -A TERMUX_SSHD -p tcp --dport 8022 -j DROP
+```
+
+## 11.14 电脑侧：ping/HTTPS 正常，只有 DNS 全超时
+
+**现象**：`ping 8.8.8.8` 通、网页能开，但 `nslookup` 任何服务器都超时。
+
+**判断流程**（本次实战）：
+
+| 步骤 | 结果 | 说明 |
+| :--- | :--- | :--- |
+| 手机侧抓包 `host <电脑IP> and udp port 53` | **0 条** | 包根本没上网卡 |
+| 电脑 → 手机 `UDP:9999` | 收到 | UDP 通 |
+| 电脑 → 手机 `UDP:53` | 收不到 | 只（或至少）53 被拦 |
+| 关闭 Windows 防火墙三个 Profile | 仍失败 | 不是 Windows 防火墙 |
+| `tailscale down` + `Find-NetRoute` | 路由走 WLAN，仍失败 | 不是 Tailscale |
+| 停 Astrill 服务 / 禁用火绒 NDIS 绑定 | 仍失败 | 不是这两者（且此操作把 UDP 全搞坏，见 11.15） |
+| 重启电脑 | 仍失败 | 过滤器持久化 |
+
+**结论**：本机装了多个带 TAP/WFP 的 VPN 客户端（Astrill、ZoogVPN 残留），
+其「Kill Switch / DNS 泄漏保护」用 WFP 拦截 IPv4 UDP，且持久化。
+
+**可用解法（DoH 绕过 UDP 53）**：
+
+```powershell
+# 管理员
+netsh dns add encryption server=223.5.5.5 dohtemplate=https://dns.alidns.com/dns-query autoupgrade=yes udpfallback=no
+netsh dns add encryption server=119.29.29.29 dohtemplate=https://doh.pub/dns-query autoupgrade=yes udpfallback=no
+netsh dns show encryption server=223.5.5.5
+
+# 验证（nslookup 不走 DoH，必须用下面两个）
+ping www.baidu.com
+Resolve-DnsName www.baidu.com
+```
+
+**根治**：卸载不用的 VPN 客户端（Astrill / ZoogVPN），清掉其 WFP 过滤器。
+
+## 11.15 教训：不要随手 `Disable-NetAdapterBinding`
+
+禁用/启用 LWF（如 `hrndis6`）会重载整个绑定栈，本次直接把 **IPv4 UDP 全废**，
+且重启也不恢复。要隔离某个安全软件，优先：
+
+```powershell
+Get-Service | Where-Object { $_.DisplayName -match "火绒|Huorong" }   # 先查服务名
+Stop-Service -Name "<服务名>" -Force                                 # 只停服务
+```
+
+---
