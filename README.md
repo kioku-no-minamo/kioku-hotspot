@@ -77,6 +77,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 | [09 快速自检表](docs/09-checklist.md) | 现象 → 优先查 → 常见原因 |
 | [12 热点流量走 VPN](docs/12-vpn-share.md) | 原理、配置、`ah vpn` 用法、实测证据、排障 |
 | [14 跨 ROM / 跨设备兼容性](docs/14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单 |
+| [15 客户端管控 / 端口转发 / 统计 / 备份](docs/15-advanced.md) | 白名单/上限/踢人、DNAT 端口转发、耗电统计、配置备份 |
 
 **附加文档**（原有的排查记录）
 

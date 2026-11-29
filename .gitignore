@@ -11,6 +11,8 @@ config.conf
 
 # ===== 发布包 / 编译产物 =====
 auto_hotspot.zip
+*.tar.gz
+backups/
 *.apk
 
 # ===== 签名密钥：绝密，绝不入库 =====

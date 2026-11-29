@@ -1,0 +1,176 @@
+#!/system/bin/sh
+# tools/clients.sh —— 热点客户端访问控制：白名单 / 客户端上限 / 踢人
+#
+# 原理：AP 是路由模式（非桥接），客户端帧从 AP 接口进来，可用 iptables 的
+#       -m mac --mac-source 精确匹配。新建 AH_CLIENTS 链挂在 INPUT/FORWARD 的
+#       「-i <AP接口>」入口，只放行允许的 MAC，其余 DROP。
+#       被拒的设备仍能关联，但拿不到 DHCP、也无法转发 → 实际不可用。
+#
+# 用法：clients.sh apply | clear | list | status
+#       clients.sh allow <MAC> | deny <MAC>
+#       clients.sh kick <MAC> [秒=300] | unkick <MAC>
+#       clients.sh mode on|off      （白名单开关，写回 config.conf）
+#       clients.sh max <N>          （客户端上限，写回 config.conf，0=不限）
+MODDIR=$(cd "${0%/*}/.." && pwd)
+. "$MODDIR/config.conf"
+
+ALLOW=$MODDIR/clients.allow
+BLOCK=/data/local/tmp/ah_clients.block      # 每行：MAC 过期时间戳
+ACTIVE=/data/local/tmp/ah_block_active
+CHAIN=AH_CLIENTS
+SIG=/data/local/tmp/ah_clients.sig
+LOG=/data/local/tmp/auto_hotspot.log
+
+log() { echo "[$(date '+%m-%d %H:%M:%S')] [clients] $*" >> "$LOG"; }
+
+ap_iface() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
+    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+}
+
+stations() { iw dev "$(ap_iface)" station dump 2>/dev/null | awk '/^Station/{print $2}'; }
+lc() { echo "$1" | tr 'A-Z' 'a-z'; }
+
+# 生成"当前允许的 MAC 列表"（空格分隔）
+build_allowed() {
+  local mac m now out=""
+  now=$(date +%s)
+  : > "$ACTIVE"
+  if [ -f "$BLOCK" ]; then
+    awk -v now="$now" '$2+0 > now {print tolower($1)}' "$BLOCK" 2>/dev/null > "$ACTIVE"
+    # 顺手清理过期条目
+    awk -v now="$now" '$2+0 > now' "$BLOCK" 2>/dev/null > "$BLOCK.tmp" && mv -f "$BLOCK.tmp" "$BLOCK"
+  fi
+
+  for mac in $(stations); do
+    m=$(lc "$mac")
+    grep -qx "$m" "$ACTIVE" 2>/dev/null && continue
+    if [ "${CLIENT_WHITELIST:-0}" = "1" ]; then
+      [ -f "$ALLOW" ] || continue
+      awk -v m="$m" '{ gsub(/[ \t\r]/,""); if (tolower($0)==m) f=1 } END{ exit !f }' "$ALLOW" || continue
+    fi
+    out="$out $m"
+  done
+
+  if [ "${MAX_CLIENTS:-0}" -gt 0 ] 2>/dev/null; then
+    out=$(echo $out | tr ' ' '\n' | awk 'NF' | head -n "$MAX_CLIENTS" | tr '\n' ' ')
+  fi
+  echo $out
+}
+
+policy_active() {
+  [ "${CLIENT_WHITELIST:-0}" = "1" ] && return 0
+  [ "${MAX_CLIENTS:-0}" -gt 0 ] 2>/dev/null && return 0
+  [ -s "$ACTIVE" ] && return 0
+  return 1
+}
+
+apply() {
+  local ifc allowed sig
+  ifc=$(ap_iface)
+  [ -z "$ifc" ] && { clear; return 0; }
+
+  allowed=$(build_allowed)
+  if ! policy_active; then
+    clear
+    return 0
+  fi
+
+  sig="$ifc|$allowed"
+  [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] && return 0
+
+  iptables -N $CHAIN 2>/dev/null
+  iptables -F $CHAIN 2>/dev/null
+  for m in $allowed; do
+    iptables -A $CHAIN -m mac --mac-source "$m" -j RETURN 2>/dev/null
+  done
+  iptables -A $CHAIN -j DROP
+  iptables -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
+  iptables -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
+
+  echo "$sig" > "$SIG"
+  log "已应用客户端策略：允许 [${allowed:-无}]"
+}
+
+clear() {
+  local ifc
+  ifc=$(ap_iface)
+  if [ -n "$ifc" ]; then
+    while iptables -D INPUT   -i "$ifc" -j $CHAIN 2>/dev/null; do :; done
+    while iptables -D FORWARD -i "$ifc" -j $CHAIN 2>/dev/null; do :; done
+  fi
+  iptables -F $CHAIN 2>/dev/null
+  iptables -X $CHAIN 2>/dev/null
+  rm -f "$SIG"
+}
+
+show_list() {
+  local mac m mark
+  echo "接口: $(ap_iface)"
+  echo "模式: 白名单=$([ "${CLIENT_WHITELIST:-0}" = 1 ] && echo 开 || echo 关)  上限=${MAX_CLIENTS:-0}"
+  echo "已连接客户端:"
+  for mac in $(stations); do
+    m=$(lc "$mac")
+    mark="允许"
+    if [ -s "$ACTIVE" ] && grep -qx "$m" "$ACTIVE"; then mark="已封禁"; fi
+    if [ "${CLIENT_WHITELIST:-0}" = "1" ] && [ -f "$ALLOW" ]; then
+      awk -v m="$m" '{gsub(/[ \t\r]/,""); if(tolower($0)==m) f=1} END{exit !f}' "$ALLOW" || mark="$mark(不在白名单)"
+    fi
+    printf "  %-18s %s\n" "$m" "$mark"
+  done
+  [ -f "$ALLOW" ] && { echo "白名单文件 ($(grep -cvE '^[[:space:]]*(#|$)' "$ALLOW" 2>/dev/null) 条):"; sed 's/^/  /' "$ALLOW"; }
+  [ -s "$ACTIVE" ] && { echo "当前封禁:"; sed 's/^/  /' "$ACTIVE"; }
+}
+
+set_cfg() {  # $1=key $2=value
+  local f="$MODDIR/config.conf"
+  if grep -qE "^$1=" "$f"; then
+    sed -i "s|^$1=.*|$1=$2|" "$f"
+  else
+    printf '%s=%s\n' "$1" "$2" >> "$f"
+  fi
+}
+
+case "$1" in
+  apply)  apply ;;
+  clear)  clear ;;
+  status|list) show_list ;;
+  allow)
+    [ -z "$2" ] && { echo "用法: clients.sh allow <MAC>" >&2; exit 2; }
+    touch "$ALLOW"; echo "$(lc "$2")" >> "$ALLOW"
+    sort -u "$ALLOW" -o "$ALLOW" 2>/dev/null || sort -u "$ALLOW" > "$ALLOW.t" && mv -f "$ALLOW.t" "$ALLOW" 2>/dev/null
+    echo "已加入白名单: $(lc "$2")"; apply ;;
+  deny)
+    [ -z "$2" ] && { echo "用法: clients.sh deny <MAC>" >&2; exit 2; }
+    if [ -f "$ALLOW" ]; then
+      awk -v m="$(lc "$2")" '{ l=$0; gsub(/[ \t\r]/,"",l); if (tolower(l)!=m) print }' "$ALLOW" > "$ALLOW.t" && mv -f "$ALLOW.t" "$ALLOW"
+    fi
+    echo "已移出白名单: $(lc "$2")"; apply ;;
+  kick)
+    [ -z "$2" ] && { echo "用法: clients.sh kick <MAC> [秒]" >&2; exit 2; }
+    echo "$(lc "$2") $(( $(date +%s) + ${3:-300} ))" >> "$BLOCK"
+    echo "已封禁 $(lc "$2") ${3:-300} 秒"; apply ;;
+  unkick)
+    [ -z "$2" ] && { echo "用法: clients.sh unkick <MAC>" >&2; exit 2; }
+    if [ -f "$BLOCK" ]; then
+      awk -v m="$(lc "$2")" 'tolower($1) != m' "$BLOCK" > "$BLOCK.t" && mv -f "$BLOCK.t" "$BLOCK"
+    fi
+    echo "已解除封禁: $(lc "$2")"; apply ;;
+  mode)
+    case "$2" in
+      on|1)  set_cfg CLIENT_WHITELIST 1; echo "白名单模式：开（未在 clients.allow 的设备将被拒绝）" ;;
+      off|0) set_cfg CLIENT_WHITELIST 0; echo "白名单模式：关" ;;
+      *) echo "用法: clients.sh mode on|off" >&2; exit 2 ;;
+    esac
+    . "$MODDIR/config.conf"; apply ;;
+  max)
+    case "$2" in
+      ''|*[!0-9]*) echo "用法: clients.sh max <N>（0=不限）" >&2; exit 2 ;;
+    esac
+    set_cfg MAX_CLIENTS "$2"; echo "客户端上限：$2"
+    . "$MODDIR/config.conf"; apply ;;
+  *)
+    echo "用法: clients.sh apply|clear|list|status|allow <MAC>|deny <MAC>|kick <MAC> [秒]|unkick <MAC>|mode on|off|max <N>" >&2
+    exit 2 ;;
+esac

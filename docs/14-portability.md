@@ -1,6 +1,6 @@
 # 跨 ROM / 跨设备兼容性
 
-> [← 返回 README](../README.md) [← 版本控制与提交历史](13-git-history.md)
+> [← 返回 README](../README.md) [← 版本控制与提交历史](13-git-history.md) [客户端管控 / 端口转发 / 统计 / 备份 →](15-advanced.md)
 
 ---
 

@@ -150,6 +150,13 @@ NOTIFY_SH="$MODDIR/tools/notify.sh"        # 常驻通知（Termux:API），失�
 vpn_ensure()   { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" ensure   >/dev/null 2>&1; }
 vpn_teardown() { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" teardown >/dev/null 2>&1; }
 
+# ---------------- 可选功能（默认关闭，未启用时不产生任何副作用） ----------------
+clients_apply() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; }
+clients_clear() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" clear >/dev/null 2>&1; }
+portfwd_apply() { [ "${PORTFWD_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" apply >/dev/null 2>&1; }
+portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1; }
+stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh" ] && sh "$MODDIR/tools/stats.sh" tick >/dev/null 2>&1; }
+
 # ---------------- 电池 ----------------
 # 输出: level|voltage_mV|current_mA|status|temp_raw
 read_battery() {
@@ -556,6 +563,8 @@ enable_hotspot() {
   if is_hotspot_on; then
     : > "$OWNED"
     apply_alias
+    clients_apply
+    portfwd_apply
     vpn_ensure
     log "✓ 热点已开启（标记为本脚本开启）"
     log_group act "ours" "· 热点状态：本脚本开启"
@@ -581,6 +590,8 @@ disable_hotspot() {
   if is_hotspot_on; then
     log "✗ 热点未能关闭（保留标记，下轮重试）"
   else
+    clients_clear
+    portfwd_clear
     rm -f "$OWNED"
     clear_forced_channel
     vpn_teardown
@@ -628,12 +639,15 @@ while true; do
       apply_alias
       refresh_forced_channel
       ensure_firewall
+      clients_apply
+      portfwd_apply
       vpn_ensure
     else
       log "→ 强制模式：热点不在，重新开启"
       enable_hotspot
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
+  stats_tick
     i=$((i+1))
     sleep "$POLL_INTERVAL"
     continue
@@ -692,12 +706,15 @@ while true; do
     apply_alias
     refresh_forced_channel
     ensure_firewall
+    clients_apply
+    portfwd_apply
     vpn_ensure
   else
     vpn_teardown
   fi
 
   [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
+  stats_tick
 
   i=$((i+1))
   if [ $((i % 20)) -eq 0 ]; then
