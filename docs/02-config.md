@@ -33,6 +33,8 @@
 | `AIRPLANE_OFF_WIFI` | `1` | 飞行模式下关闭 Wi-Fi 射频 |
 | `AIRPLANE_OFF_BT` | `1` | 飞行模式下关闭蓝牙 |
 | `AIRPLANE_OFF_DATA` | `1` | 飞行模式下关闭移动数据 |
+| `AIRPLANE_RESTORE` | `1` | 离开飞行模式后按快照恢复 Wi-Fi / 蓝牙 / 移动数据的开关状态 |
+| `AIRPLANE_RESTORE_HOTSPOT` | `1` | 离开飞行模式后自动恢复"进入前手动打开"的热点 |
 
 修改后需重启守护（见 [日常操作](03-operations.md)），配置在守护启动时一次性读取。
 

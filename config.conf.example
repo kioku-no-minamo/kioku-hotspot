@@ -119,3 +119,10 @@ AIRPLANE_OFF_WIFI=1
 AIRPLANE_OFF_BT=1
 # 1 = 飞行模式时关闭移动数据
 AIRPLANE_OFF_DATA=1
+
+# 1 = 离开飞行模式后，按进入前的快照恢复 Wi-Fi / 蓝牙 / 移动数据的开关状态
+#     （快照记在 /data/local/tmp/auto_hotspot.airplane，daemon 重启也保留）
+AIRPLANE_RESTORE=1
+# 1 = 进入飞行模式前若热点是"你手动打开的"，离开后自动帮你重新打开
+#     （脚本自己开的热点由条件判定/强制模式接管，这里只补手动那种）
+AIRPLANE_RESTORE_HOTSPOT=1

@@ -649,15 +649,93 @@ airplane_radio_off() {
   return 0
 }
 
+# ---------------- 飞行模式状态记忆 ----------------
+# 进入飞行模式前把"热点所有权 / 强制模式 / 三路射频"记到文件里，
+# 飞行模式结束后原样恢复；daemon 重启也不会丢。
+AP_STATE=/data/local/tmp/auto_hotspot.airplane
+
+airplane_snapshot() {
+  [ -f "$AP_STATE" ] && return 0          # 只在进入时记一次，不覆盖
+  local owner force wifi bt data
+  if [ -f "$FORCE_FILE" ]; then force=1; else force=0; fi
+  if is_hotspot_on; then
+    if [ -f "$OWNED" ]; then owner=ours; else owner=manual; fi
+  else
+    owner=off
+  fi
+  case "$(cmd wifi status 2>/dev/null)" in
+    *"Wifi is enabled"*) wifi=1 ;;
+    *) wifi=0 ;;
+  esac
+  case "$(settings get global bluetooth_on 2>/dev/null)" in 1) bt=1 ;; *) bt=0 ;; esac
+  case "$(settings get global mobile_data 2>/dev/null)" in 1) data=1 ;; *) data=0 ;; esac
+  {
+    echo "ts=$(date +%s)"
+    echo "owner=$owner"
+    echo "force=$force"
+    echo "wifi=$wifi"
+    echo "bt=$bt"
+    echo "data=$data"
+  } > "$AP_STATE" 2>/dev/null
+  log "· ✈ snapshot before airplane mode: hotspot=$owner force=$force wifi=$wifi bt=$bt data=$data"
+}
+
+airplane_radio_on() {
+  case "$1" in
+    wifi) log "· ✈ restoring Wi-Fi"; svc wifi enable >/dev/null 2>&1 ;;
+    bt)   log "· ✈ restoring Bluetooth"; svc bluetooth enable >/dev/null 2>&1 ;;
+    data) log "· ✈ restoring mobile data"; svc data enable >/dev/null 2>&1 ;;
+  esac
+  return 0
+}
+
+airplane_restore() {
+  [ -f "$AP_STATE" ] || return 0
+  local owner force wifi bt data k v
+  owner=off; force=0; wifi=0; bt=0; data=0
+  while IFS='=' read -r k v; do
+    case "$k" in
+      owner) owner="$v" ;;
+      force) force="$v" ;;
+      wifi)  wifi="$v" ;;
+      bt)    bt="$v" ;;
+      data)  data="$v" ;;
+    esac
+  done < "$AP_STATE"
+  rm -f "$AP_STATE"
+
+  log "· ✈ left airplane mode, restoring: hotspot=$owner force=$force wifi=$wifi bt=$bt data=$data"
+  [ "${AIRPLANE_RESTORE:-1}" = "1" ] || { log "  · restore disabled (AIRPLANE_RESTORE=0)"; return 0; }
+
+  [ "$wifi" = "1" ] && airplane_radio_on wifi
+  [ "$bt" = "1" ] && airplane_radio_on bt
+  [ "$data" = "1" ] && airplane_radio_on data
+
+  # 强制模式标记本来就没删，主循环的 force 分支会自己把热点开回来；
+  # 条件模式下主循环会在条件满足时重开。只有"用户手动开的"没人管，这里补一次。
+  if [ "$owner" = "manual" ] && [ "${AIRPLANE_RESTORE_HOTSPOT:-1}" = "1" ]; then
+    if is_hotspot_on; then
+      log "  · hotspot is already back on"
+    else
+      log "  · restoring the manually-opened hotspot"
+      enable_hotspot
+      rm -f "$OWNED"     # 恢复后仍算"手动开的"，主循环继续不碰它
+    fi
+  fi
+  return 0
+}
+
 # 返回 0 = 飞行模式已接管，本轮跳过；返回 1 = 继续按原逻辑走
 airplane_guard() {
   if [ "${AIRPLANE_GUARD:-1}" != "1" ] || ! airplane_on; then
     # 清掉去重状态，下次进入飞行模式能重新记一行
     [ -f "$STATE_DIR/air" ] && rm -f "$STATE_DIR/air"
+    airplane_restore
     return 1
   fi
 
   log_group air "on" "· ✈ airplane mode on: hotspot held off, radios released"
+  airplane_snapshot
 
   if is_hotspot_on; then
     if [ "${AIRPLANE_OFF_HOTSPOT:-1}" = "1" ] || [ -f "$OWNED" ] || [ -f "$FORCE_FILE" ]; then

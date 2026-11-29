@@ -95,6 +95,9 @@ cmd_status() {
   apg=$(r "grep -q '^AIRPLANE_GUARD=0' $MOD/config.conf 2>/dev/null && echo 关闭 || echo 开启")
   echo "模式    强制: $force    所有权标记: $owned"
   echo "飞行模式  $apm    守护: $apg"
+  if [ "$(r "test -f $T/auto_hotspot.airplane && echo 1")" = "1" ]; then
+    echo "快照      $(r "tr '\n' ' ' < $T/auto_hotspot.airplane")"
+  fi
   echo "守护    $alive"
   echo "电池    ${batt:-?} ${lvl:-?}%    机身 ${skin:-?}℃"
   echo "热点    $hs    客户端: ${ncli} 台"
