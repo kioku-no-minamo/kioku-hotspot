@@ -1,0 +1,168 @@
+#!/system/bin/sh
+# webroot/api.sh —— Auto Hotspot WebUI 的后端接口
+#
+# 设计原则：只"读"运行时状态 + 调用模块里【已有】的脚本，
+# 不复制、也不改动 daemon.sh / vpnshare.sh / forceap.sh 的任何判定逻辑。
+#
+# 用法：
+#   sh api.sh status          # 机器可读的 KV 状态（WebUI 轮询用）
+#   sh api.sh config          # 输出 config.conf 原文
+#   sh api.sh save            # 校验并把 /data/local/tmp/ah_webui.conf.new 装入
+#   sh api.sh clients         # 客户端列表（KV）
+#   sh api.sh ap              # 热点 AP 配置原文
+#   sh api.sh loc             # 立即定位（可能耗时 10~40s）
+#   sh api.sh log [N|err]     # 日志
+#   sh api.sh forceap on|off  # 强制模式（转 tools/forceap.sh）
+#   sh api.sh restart         # 重启守护（转 tools/restart.sh）
+#   sh api.sh vpn ...         # VPN 共享（转 tools/vpn.sh）
+#   sh api.sh pcip [MAC]      # 按 MAC 查 IP（转 tools/pcip.sh）
+
+MOD=$(cd "${0%/*}/.." 2>/dev/null && pwd)
+[ -d "$MOD" ] || MOD=/data/adb/modules/auto_hotspot
+T=/data/local/tmp
+LOG=$T/auto_hotspot.log
+CFG=$MOD/config.conf
+NEW=$T/ah_webui.conf.new
+
+[ -f "$CFG" ] && . "$CFG" 2>/dev/null
+
+kv() { printf '%s=%s\n' "$1" "$(printf '%s' "${2-}" | tr '\n\r\t' '   ')"; }
+num() { case "${1-}" in ''|*[!0-9]*) printf '%s' "${2-}" ;; *) printf '%s' "$1" ;; esac; }
+
+ap_iface() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
+    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+}
+
+# 从日志里取每个条件组"最后一次结论"，用于展示 ✓/✗
+last_verdicts() {
+  [ -f "$LOG" ] || return 0
+  awk '
+    /✓ 温度|✗ 电池温度|✗ 机身温度|✗ 芯片温度/            { t = $0 }
+    /✓ 已接电|✓ 已充满|✗ 未接充电器|✗ 未充电|✗ 电量不足/ { c = $0 }
+    /✓ 位置|✗ 位置/                                     { g = $0 }
+    /· 条件|· 强制模式|· 热点状态/                       { a = $0 }
+    END {
+      printf "last_charge=%s\n", c
+      printf "last_temp=%s\n",   t
+      printf "last_geo=%s\n",    g
+      printf "last_act=%s\n",    a
+    }' "$LOG"
+}
+
+do_status() {
+  local pid ifc ncli alias tun rules lf tmp
+
+  kv now "$(date +%s)"
+
+  # ---- 守护 ----
+  pid=$(num "$(cat "$T/auto_hotspot.pid" 2>/dev/null)" "")
+  if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then kv alive 1; else kv alive 0; pid=""; fi
+  kv pid "$pid"
+  [ -f "$T/auto_hotspot.force" ] && kv force 1 || kv force 0
+  [ -f "$T/auto_hotspot.owned" ] && kv owned 1 || kv owned 0
+
+  # ---- 热点 ----
+  ifc=$(ap_iface)
+  kv ap "$ifc"
+  if [ -n "$ifc" ]; then kv ap_up 1; else kv ap_up 0; fi
+  ncli=0
+  [ -n "$ifc" ] && ncli=$(iw dev "$ifc" station dump 2>/dev/null | grep -c '^Station')
+  kv clients "$(num "$ncli" 0)"
+  alias=""
+  [ -n "$ifc" ] && alias=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | tr '\n' ' ')
+  kv alias_ip "$alias"
+  kv alias_cfg "$PHONE_ALIAS_IP"
+
+  # ---- 电池 ----
+  kv batt_status "$(cat /sys/class/power_supply/battery/status 2>/dev/null)"
+  kv batt_level "$(num "$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)" "")"
+  tmp=$(cat /sys/class/power_supply/battery/temp 2>/dev/null)
+  case "$tmp" in ''|*[!0-9-]*) kv batt_temp "" ;; *) kv batt_temp "$(awk -v t="$tmp" 'BEGIN{printf "%.1f", t/10}')" ;; esac
+
+  # ---- 条件结论（来自日志）----
+  last_verdicts
+
+  # ---- 定位缓存 ----
+  lf=$(cat "$T/auto_hotspot.lastfix" 2>/dev/null)
+  kv lastfix "$lf"
+
+  # ---- VPN 共享（轻量信号，详细用 vpn status）----
+  [ -f "$T/auto_hotspot.vpn.off" ] && kv vpn_off 1 || kv vpn_off 0
+  rules=$(ip rule 2>/dev/null | grep -cE '^(20400|20500):')
+  kv vpn_rules "$(num "$rules" 0)"
+  tun=$(ip -o link 2>/dev/null | awk -F': ' '$2 ~ /^(tun|wg|ppp|tap)[0-9a-zA-Z_]*$/ {print $2; exit}')
+  kv vpn_iface "$tun"
+  [ -f "$T/auto_hotspot.vpn" ] && kv vpn_state "$(cat "$T/auto_hotspot.vpn" 2>/dev/null)" || kv vpn_state ""
+
+  # ---- 配置 / 日志元信息 ----
+  kv cfg_mtime "$(stat -c %Y "$CFG" 2>/dev/null)"
+  kv log_lines "$(num "$(wc -l < "$LOG" 2>/dev/null)" 0)"
+  kv poll "$POLL_INTERVAL"
+  kv geo_r "$GEO_RADIUS_M"
+}
+
+do_clients() {
+  local ifc mac sig
+  ifc=$(ap_iface)
+  kv ifc "$ifc"
+  [ -z "$ifc" ] && return 0
+  iw dev "$ifc" station dump 2>/dev/null | awk '
+    /^Station/ { if (m != "") printf "sta=%s|%s|%s\n", m, s, i; m = $2; s = "?"; i = "?"; next }
+    /signal:/  { s = $2 }
+    /inactive time:/ { i = $3 }
+    END { if (m != "") printf "sta=%s|%s|%s\n", m, s, i }'
+  ip neigh show dev "$ifc" 2>/dev/null | awk '
+    $1 !~ /:/ { m = "-"; for (i = 1; i <= NF; i++) if ($i == "lladdr") m = $(i + 1)
+                printf "neigh=%s|%s\n", $1, m }'
+}
+
+do_log() {
+  case "${1:-}" in
+    err) grep -aE '✗|ERROR|失败|ERR' "$LOG" 2>/dev/null | tail -n 40 ;;
+    ''|*[!0-9]*) tail -n 60 "$LOG" 2>/dev/null ;;
+    *) tail -n "$1" "$LOG" 2>/dev/null ;;
+  esac
+}
+
+do_save() {
+  [ -f "$NEW" ] || { echo "ERR 没有收到新配置"; return 1; }
+  if ! sh -n "$NEW" 2>/dev/null; then
+    echo "ERR 语法检查未通过，已放弃写入"
+    rm -f "$NEW"; return 1
+  fi
+  local k miss=""
+  for k in MIN_BATTERY_LEVEL GEO_CENTER_LAT GEO_CENTER_LON GEO_RADIUS_M POLL_INTERVAL; do
+    grep -qE "^$k=" "$NEW" || miss="$miss $k"
+  done
+  if [ -n "$miss" ]; then
+    echo "ERR 缺少关键配置项:$miss"
+    rm -f "$NEW"; return 1
+  fi
+  local bk
+  bk="$CFG.bak.$(date +%m%d%H%M%S)"
+  cp -f "$CFG" "$bk" || { echo "ERR 备份失败"; return 1; }
+  if cp -f "$NEW" "$CFG"; then
+    echo "OK $bk"
+    rm -f "$NEW"
+  else
+    echo "ERR 写入失败"
+    return 1
+  fi
+}
+
+case "$1" in
+  status)   do_status ;;
+  config)   cat "$CFG" 2>/dev/null ;;
+  save)     do_save ;;
+  clients)  do_clients ;;
+  ap)       dumpsys wifi 2>/dev/null | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>12{exit}' ;;
+  loc)      su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null || echo NONE ;;
+  log)      shift; do_log "$@" ;;
+  forceap)  shift; sh "$MOD/tools/forceap.sh" "$@" ;;
+  restart)  sh "$MOD/tools/restart.sh" ;;
+  vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;
+  pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
+  *) echo "ERR 未知命令: $1"; exit 2 ;;
+esac
