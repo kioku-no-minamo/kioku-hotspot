@@ -43,7 +43,8 @@ Android 的热点转发路径和 VPN 是完全两套东西：
 | ⑤ | `nat PREROUTING` | `-i wlan2 -p udp/tcp --dport 53 → DNAT <VPN DNS>` | DNS 劫持，见第 5 节 |
 | ⑥ | `ip6tables` **`FORWARD`（内建链）** | `-i wlan2 -j REJECT --reject-with icmp6-adm-prohibited` | 掐断客户端的 IPv6。**必须插内建链**，插 `tetherctrl_FORWARD` 实测拦不住（计数恒为 0）；用 REJECT 而非 DROP，客户端立刻收到不可达、秒回落 v4 |
 | ⑦ | `iptables` **`FORWARD`（内建链）** | `-i wlan2 -d <公共 DoH 地址> -p tcp --dport 443 -j REJECT --reject-with tcp-reset` | 拦客户端的 DoH，逼它回落到系统 DNS（见第 5 节「DoH 那半边」） |
-| ⑧ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外：客户端互访、访问 `192.168.1.1` 不进隧道 |
+| ⑧ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外（客户端方向）：客户端互访、访问 `192.168.1.1` 不进隧道 |
+| ⑨ | `ip rule` `pref 12500` | `to <局域网网段> lookup local_network` | LAN 例外（手机方向）：让**手机自己**也能 ping / ssh / `pcip` 热点里的设备。VPN 应用的全路由规则在 `pref 13000`，必须更小才抢得过 |
 
 几点实现上的取舍：
 
@@ -151,6 +152,7 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 | `VPN_SHARE_BLOCK_DOH` | `0` | `0` = 只统计（status 里能看到客户端是否在用 DoH）；`1` = REJECT 这些 443（钉死 DoH 的客户端会彻底没 DNS，谨慎） |
 | `VPN_SHARE_DOH_IPS` | 见 config | 需要拦的公共 DoH 地址，空格分隔 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | 隧道消失多久后撤销（秒） |
+| `VPN_SHARE_LAN_SELF` | `1` | `1` = 额外下发 `pref 12500` 例外，手机自己能访问热点客户端 |
 
 改完执行 `ah restart`（或重开热点）生效。
 
@@ -218,7 +220,7 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 | :--- | :--- |
 | 客户端 v6 只能"黑洞式"阻断，做不到秒失败 | 实测本机（OnePlus/Android 16）上 `ip6tables` 的 REJECT 和 AP 接口 `disable_ipv6` 都只能让客户端的 v6 卡到超时，收不到让浏览器立刻放弃的 ICMPv6。**最佳实践是客户端自己关掉 IPv6**（Windows：网卡属性里取消 `Internet 协议版本 6`），次优是把它当作泄漏兜底 |
 | 只管 IPv4 | VPN 的 v6 一般是黑洞（Astrill 直接给 `::/0 unreachable`）。默认用规则⑥把热点侧 v6 转发 DROP 掉，逼客户端回落 v4。代价：访问纯 v6 站点会先失败再回落，偶发多几百毫秒。想放行就设 `VPN_SHARE_BLOCK_V6=0`（等于允许 v6 绕过 VPN） |
-| 手机自己 ping 热点客户端仍不通 | 这是 VPN 应用"全路由 + uidrange 规则（`pref 13000 iif lo`）"造成的，与本模块无关。需要的话自己加一条（实测有效，`12500` 必须小于 `13000`）：<br>`ip rule add pref 12500 to 192.168.1.0/24 lookup local_network` |
+| ~~手机自己 ping 热点客户端不通~~ **已解决** | 根因是 VPN 应用的"全路由 + uidrange 规则"（`pref 13000 iif lo`）把手机发往局域网段的包也塞进隧道。v1.19 起 `VPN_SHARE_LAN_SELF=1`（默认）会自动下发 `pref 12500 to <局域网网段> lookup local_network`，随共享一起加/撤。不想要就设 `0` |
 | 客户端 DNS 被迫用 VPN 的 DNS | 想要指定就改 `VPN_SHARE_DNS` |
 | 生效有 30s 延迟 | 规则掉了要等下一个轮询周期。急用可 `ah vpn on` |
 | 需要 VPN 应用肯转发外部来源的包 | 内核层面我们会把包塞进 tun，但应用会不会处理它取决于实现。Astrill 会；Clash/sing-box 的 tun 一般也会（它们无条件读 tun）。如果客户端全程断网但计数器在涨，就是应用侧不认 |
@@ -243,4 +245,4 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 ---
 
-*最后更新：2026-11-29（v1.18：DoH 默认改为只统计；规则插入幂等化）*
+*最后更新：2026-11-29（v1.19：新增 VPN_SHARE_LAN_SELF，手机可直连热点客户端）*

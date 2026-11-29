@@ -28,12 +28,14 @@ case "$0" in */*) MODDIR=$(cd "${0%/*}" && pwd) ;; *) MODDIR=$(pwd) ;; esac
 : "${VPN_SHARE_DNS:=auto}"          # auto | off | 具体 IPv4
 : "${VPN_SHARE_BLOCK_V6:=1}"        # 1 = 阻断热点侧 IPv6 转发（防绕过）
 : "${VPN_SHARE_IDLE_TEARDOWN:=120}" # 隧道消失超过这么久就撤销（秒）
+: "${VPN_SHARE_LAN_SELF:=1}"        # 1 = 让手机自己也能访问热点客户端（ping/ssh/pcip）
 : "${VPN_SHARE_BLOCK_DOH:=0}"       # 1 = 拦掉客户端到公共 DoH 的 443；0 = 只统计不拦
 : "${VPN_SHARE_DOH_IPS:=223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12 \
 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 94.140.14.14 176.103.130.130}"
 
 TAG=autohs-vpn
-PREF_LAN=20400          # LAN 例外：必须比 PREF_VPN 先命中
+PREF_LAN=20400          # LAN 例外（客户端方向）：必须比 PREF_VPN 先命中
+PREF_LAN_SELF=12500     # LAN 例外（手机自己方向）：必须小于 Astrill 的 13000 才抢得过
 PREF_VPN=20500          # 必须小于系统 tethering 规则（21000）
 IP=/system/bin/ip
 IPT="/system/bin/iptables -w 5"     # -w：撞到 xtables 锁时等 5 秒，而不是直接失败
@@ -201,9 +203,17 @@ vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH"; }
 vs_remove() {
   while $IP rule del pref $PREF_VPN 2>/dev/null; do :; done
   while $IP rule del pref $PREF_LAN 2>/dev/null; do :; done
+  # 12500 只删"我们自己记过的网段"，避免误删别的工具的同优先级规则
+  lans=""
+  [ -f "$STATE" ] && IFS='|' read -r _ _ _ _ _ _ _ lans < "$STATE"
+  [ -z "$lans" ] && lans=$(vs_lans "$(vs_ap_iface)")
+  for net in $lans; do
+    [ "$net" = "-" ] && continue
+    while $IP rule del pref $PREF_LAN_SELF to "$net" lookup local_network 2>/dev/null; do :; done
+  done
   while $IP -6 rule del pref $PREF_VPN 2>/dev/null; do :; done
   while $IP -6 rule del pref $PREF_LAN 2>/dev/null; do :; done
-  local spec t c line
+  local spec t c line lans
   # tetherctrl_* 会被系统重建，内建 FORWARD 不会 —— 两处都清
   for spec in "filter tetherctrl_FORWARD" "filter FORWARD" \
               "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING"; do
@@ -226,7 +236,7 @@ vs_ins() {
 }
 
 vs_apply() {
-  local ifc tun tbl tblid dns net err dohip ndoh
+  local ifc tun tbl tblid dns net err dohip ndoh lans
 
   vs_lock || { vs_log "· 拿不到锁，跳过本次下发"; return 0; }
 
@@ -246,9 +256,17 @@ vs_apply() {
   vs_remove
 
   # ① LAN 例外：客户端互访、访问手机 192.168.1.1 仍走本地
-  for net in $(vs_lans "$ifc"); do
+  lans=$(vs_lans "$ifc")
+  for net in $lans; do
     $IP rule add pref $PREF_LAN iif "$ifc" to "$net" lookup local_network 2>/dev/null
   done
+  # ①b 手机自己方向：VPN 应用的全路由规则（pref 13000 iif lo uidrange …）会把手机发往
+  #     热点网段的包也塞进隧道，导致 ping / ssh / pcip 全不通。12500 更小才抢得过。
+  if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
+    for net in $lans; do
+      $IP rule add pref $PREF_LAN_SELF to "$net" lookup local_network 2>/dev/null
+    done
+  fi
 
   # ② 主规则：来自热点的流量查 VPN 的表
   err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tblid" 2>&1) || {
@@ -300,7 +318,8 @@ vs_apply() {
       || $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG -j DROP 2>/dev/null
   fi
 
-  printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" "$(vs_cfgfp)" > "$STATE"
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" \
+    "$(vs_cfgfp)" "$(echo $lans)" > "$STATE"
 
   if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh 条（拦截）"; else doh_txt="$ndoh 条（仅统计）"; fi
   vs_log "✓ 已共享：$ifc → $tun（表 $tbl #$tblid），DNS ${dns:-未劫持}，IPv6 ${VPN_SHARE_BLOCK_V6} 阻断，DoH $doh_txt"
@@ -317,7 +336,7 @@ vs_apply() {
 # ---------------- 守护入口：让现状与目标一致 ----------------
 
 vs_ensure() {
-  local ifc tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg now why
+  local ifc tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans now why
 
   if [ "$VPN_SHARE" = "off" ]; then
     if [ "$(vs_state)" != OFF ]; then
@@ -359,12 +378,13 @@ vs_ensure() {
 
   st=$(vs_state)
   if [ "$st" = ON ] && [ -f "$STATE" ]; then
-    IFS='|' read -r cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg < "$STATE"
+    IFS='|' read -r cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans < "$STATE"
     if [ "$cur_tun" = "$tun" ] && [ "$cur_ifc" = "$ifc" ] \
        && [ "$cur_tblid" = "$tblid" ] && [ "$cur_cfg" = "$(vs_cfgfp)" ] \
        && vs_path_ok "$ifc" "$tun"; then
       # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
-      printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" "$cur_dns" "$cur_ifc" "$cur_cfg" > "$STATE"
+      printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" \
+        "$cur_dns" "$cur_ifc" "$cur_cfg" "$cur_lans" > "$STATE"
       return 0
     fi
     why=""
@@ -384,7 +404,7 @@ vs_ensure() {
 # ---------------- CLI ----------------
 
 vs_status() {
-  local st tun tbl ifc ndoh nc_doh
+  local st tun tbl ifc ndoh nc_doh nself
   st=$(vs_state)
   ifc=$(vs_ap_iface)
   tun=$(vs_tun)
@@ -398,12 +418,16 @@ vs_status() {
   echo "VPN 接口    ${tun:-未发现}"
   echo "VPN 路由表  ${tbl:-—}"
   if [ -f "$STATE" ]; then
-    IFS='|' read -r s_ts s_tun s_tbl s_tblid s_dns s_ifc s_cfg < "$STATE"
+    IFS='|' read -r s_ts s_tun s_tbl s_tblid s_dns s_ifc s_cfg s_lans < "$STATE"
     echo "上次下发    $(date -r "$STATE" '+%m-%d %H:%M:%S' 2>/dev/null || echo "$s_ts")  接口=$s_ifc 表=$s_tbl(#${s_tblid:-?}) DNS=${s_dns:-未劫持}"
   fi
   if [ -n "$ifc" ] && [ -n "$tun" ]; then
     if vs_path_ok "$ifc" "$tun"; then echo "路径自检    通过（热点流量确实进 $tun）"
     else echo "路径自检    ✗ 异常：热点流量没进 $tun（跑一次 vpn on 修）"; fi
+  fi
+  if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
+    nself=$($IP rule 2>/dev/null | grep -c "^$PREF_LAN_SELF:")
+    echo "手机→客户端 ${nself} 条例外（pref $PREF_LAN_SELF，ping/ssh/pcip 可用）"
   fi
   [ "$st" = OFF ] && return 0
   # 注意：iptables -L 里注释显示成 /* autohs-vpn */，不是 --comment
@@ -414,7 +438,7 @@ vs_status() {
       echo "DoH 拦截    $nc_doh 条规则，已拒绝 $ndoh 个包（客户端 443 → REJECT）"
     else
       echo "DoH 检测    $nc_doh 条规则，已命中 $ndoh 个包（仅统计）"
-      [ "$ndoh" -gt 0 ] && echo "            客户端正在用 DoH —— 这就是「某些站点拿到投毒地址」的源头，建议关掉浏览器的安全 DNS"
+      [ "$ndoh" -gt 0 ] && echo "            有 DoH 流量（Windows 的周期性探测也算）—— 若个别站点解析异常，把客户端 DNS 改成 192.168.1.1 或关掉安全 DNS"
     fi
   fi
   if $IPT6 -S FORWARD 2>/dev/null | grep -qF -- "--comment $TAG"; then
