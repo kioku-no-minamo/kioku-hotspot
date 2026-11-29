@@ -1,6 +1,6 @@
 # 热点流量走 VPN
 
-> [← 返回 README](../README.md) [← 网络延迟 · 指纹手册](11-latency-fingerprints.md) [诊断命令速查 →](08-commands.md)
+> [← 返回 README](../README.md) [← 网络延迟 · 指纹手册](11-latency-fingerprints.md) [版本控制与提交历史 →](13-git-history.md)
 
 ---
 

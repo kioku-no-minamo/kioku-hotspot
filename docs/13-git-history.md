@@ -1,6 +1,6 @@
 # 版本控制与提交历史说明
 
-> [← 返回 README](../README.md) [← 热点流量走 VPN](12-vpn-share.md)
+> [← 返回 README](../README.md) [← 热点流量走 VPN](12-vpn-share.md) [跨 ROM / 跨设备兼容性 →](14-portability.md)
 
 ---
 

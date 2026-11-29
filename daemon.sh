@@ -36,6 +36,30 @@ log_rotate() {
   fi
 }
 
+# ---------------- 运行环境能力探测 ----------------
+# 只用于"缺能力时给出明确提示并降级"，在能力齐全的设备上完全走原路径。
+CAPS_FILE=/data/local/tmp/auto_hotspot.caps
+
+# 部分 root 方案（如 Magisk）不支持 `su <uid> -c`；本模块定位/热点启停依赖它
+uid_su_ok() {
+  if [ -z "$AH_UID_SU" ]; then
+    if su 1000 -c true >/dev/null 2>&1; then
+      AH_UID_SU=1
+    else
+      AH_UID_SU=0
+      log "⚠ 当前 root 方案不支持 su <uid> -c：定位与 TetheringManager 启停将不可用"
+      log "  建议改用 KernelSU / APatch 获得完整功能"
+    fi
+  fi
+  [ "$AH_UID_SU" = "1" ]
+}
+
+# 本机 cmd wifi 是否支持某子命令（结果缓存，避免每轮拉进程）
+cmd_wifi_has() {
+  [ -f "$CAPS_FILE" ] || cmd wifi help > "$CAPS_FILE" 2>/dev/null
+  grep -q -- "$1" "$CAPS_FILE" 2>/dev/null
+}
+
 # ---------------- AP 接口 ----------------
 # Android 的 sed 是 toybox 版，不支持 \{1,\} 之类 BRE 扩展，用 grep+cut
 ap_iface() {
@@ -214,6 +238,16 @@ read_skin() {
         if (match($0, /mValue=[0-9.]+/)) { print substr($0, RSTART+7, RLENGTH-7); exit }
       }')
   fi
+  # 兜底：名字不叫 skin 时，按 HAL 的类型取（mType=3 即 TEMPERATURE_TYPE_SKIN），取最大值
+  if [ -z "$v" ]; then
+    v=$(dumpsys thermalservice 2>/dev/null | awk '
+      /^Current temperatures from HAL:/ { hal=1; next }
+      /^[A-Za-z].*:$/ { hal=0 }
+      hal && /mType=3/ && /mValue=[0-9.]+/ {
+        c++; x=substr($0, index($0,"mValue=")+7); sub(/,.*/, "", x); if (x+0 > max) max=x+0
+      }
+      END { if (c>0) printf "%.1f", max }')
+  fi
   echo "$v"
 }
 
@@ -235,6 +269,8 @@ soc_max_temp() {
     case "$n" in
       *trip*|*ibat*|*vbat*|*sys-therm*|*flash*) continue ;;
       cpu*|cpullc*|qmx*|gpu*|nsp*) ;;
+      # 其他平台（MTK / Exynos / 通用）常见命名；本题不命中，行为不变
+      mtkts*|mtk_t*|tsens*|soc_thermal*|soc-thermal*|ap_thermal*|ap-thermal*|exynos*|big*|little*|mid*|cluster*|npu*|s5e*) ;;
       *) continue ;;
     esac
     raw=$(cat "$z/temp" 2>/dev/null)
@@ -326,7 +362,11 @@ check_geo() {
   fi
 
   if [ "$src" = "实时" ]; then
-    out=$(su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null)
+    if uid_su_ok; then
+      out=$(su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null)
+    else
+      out=""
+    fi
     lat2=""; lon2=""
     case "$out" in
       NONE|ERR:*|"") ;;
@@ -416,6 +456,12 @@ apply_forced_channel() {
 
   [ -z "$HOTSPOT_CHANNEL_FREQ" ] && return 0
 
+  # 老版本 Android 的 cmd wifi 没有 force-softap-channel，直接放弃固定信道
+  if ! cmd_wifi_has 'force-softap-channel'; then
+    log_group ch "unsupported" "· 本机 cmd wifi 不支持 force-softap-channel，已忽略固定信道设置"
+    return 0
+  fi
+
   if [ -n "$HOTSPOT_CHANNEL_WIDTH" ]; then
     want="${HOTSPOT_CHANNEL_FREQ}/${HOTSPOT_CHANNEL_WIDTH}MHz"
   else
@@ -486,7 +532,12 @@ enable_hotspot() {
   # 优先 TetheringManager（与"设置"同路径，沿用系统保存的热点配置并建立 DHCP/NAT）
   log "→ 开启热点（TetheringManager）"
   local msg
-  msg=$(su 1000 -c "$TETHER_SH start" 2>&1)
+  msg=""
+  if uid_su_ok; then
+    msg=$(su 1000 -c "$TETHER_SH start" 2>&1)
+  else
+    log "  · 跳过 TetheringManager（root 方案不支持 su <uid>）"
+  fi
   log "  tethering: $msg"
   case "$msg" in
     OK) ;;
@@ -521,7 +572,7 @@ disable_hotspot() {
     return 0
   fi
   log "→ 关闭热点"
-  su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
+  uid_su_ok && su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
   sleep 3
   if is_hotspot_on; then
     cmd wifi stop-softap >/dev/null 2>&1

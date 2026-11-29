@@ -76,6 +76,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 | [08 诊断命令速查](docs/08-commands.md) | 手机侧 / 电脑侧常用命令 |
 | [09 快速自检表](docs/09-checklist.md) | 现象 → 优先查 → 常见原因 |
 | [12 热点流量走 VPN](docs/12-vpn-share.md) | 原理、配置、`ah vpn` 用法、实测证据、排障 |
+| [14 跨 ROM / 跨设备兼容性](docs/14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单 |
 
 **附加文档**（原有的排查记录）
 
