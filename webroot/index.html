@@ -1,0 +1,1739 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Auto Hotspot</title>
+<style>
+/* ============ Material 3 取色板（可被管理器注入的 --primary 等覆盖）============ */
+:root{
+  --m3-primary: var(--primary, #6750A4);
+  --m3-on-primary: var(--onPrimary, #FFFFFF);
+  --m3-primary-container: var(--primaryContainer, #EADDFF);
+  --m3-on-primary-container: var(--onPrimaryContainer, #21005D);
+  --m3-secondary-container: var(--secondaryContainer, #E8DEF8);
+  --m3-on-secondary-container: var(--onSecondaryContainer, #1D192B);
+  --m3-tertiary-container: var(--tertiaryContainer, #FFD8E4);
+  --m3-on-tertiary-container: var(--onTertiaryContainer, #31111D);
+  --m3-surface: var(--surface, #FEF7FF);
+  --m3-surface-1: var(--surfaceContainerLow, #F7F2FA);
+  --m3-surface-2: var(--surfaceContainer, #F3EDF7);
+  --m3-surface-3: var(--surfaceContainerHigh, #ECE6F0);
+  --m3-surface-variant: var(--surfaceVariant, #E7E0EC);
+  --m3-on-surface: var(--onSurface, #1D1B20);
+  --m3-on-surface-variant: var(--onSurfaceVariant, #49454F);
+  --m3-outline: var(--outline, #79747E);
+  --m3-outline-variant: var(--outlineVariant, #CAC4D0);
+  --m3-error: var(--error, #B3261E);
+  --m3-on-error: #FFFFFF;
+  --m3-error-container: var(--errorContainer, #F9DEDC);
+  --m3-on-error-container: var(--onErrorContainer, #410E0B);
+  --m3-inverse-surface: var(--inverseSurface, #322F35);
+  --m3-inverse-on-surface: var(--inverseOnSurface, #F5EFF7);
+  --m3-ok: #2A6B33;
+  --m3-ok-container: #C6EBC9;
+  --m3-warn: #8A5100;
+  --m3-shadow: 0 1px 2px rgba(0,0,0,.30), 0 1px 3px 1px rgba(0,0,0,.15);
+  --pad-top: var(--safe-area-inset-top, 0px);
+  --pad-bottom: var(--safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --m3-primary: var(--primary, #D0BCFF);
+    --m3-on-primary: var(--onPrimary, #381E72);
+    --m3-primary-container: var(--primaryContainer, #4F378B);
+    --m3-on-primary-container: var(--onPrimaryContainer, #EADDFF);
+    --m3-secondary-container: var(--secondaryContainer, #4A4458);
+    --m3-on-secondary-container: var(--onSecondaryContainer, #E8DEF8);
+    --m3-tertiary-container: var(--tertiaryContainer, #633B48);
+    --m3-on-tertiary-container: var(--onTertiaryContainer, #FFD8E4);
+    --m3-surface: var(--surface, #141218);
+    --m3-surface-1: var(--surfaceContainerLow, #1D1B20);
+    --m3-surface-2: var(--surfaceContainer, #211F26);
+    --m3-surface-3: var(--surfaceContainerHigh, #2B2930);
+    --m3-surface-variant: var(--surfaceVariant, #49454F);
+    --m3-on-surface: var(--onSurface, #E6E0E9);
+    --m3-on-surface-variant: var(--onSurfaceVariant, #CAC4D0);
+    --m3-outline: var(--outline, #938F99);
+    --m3-outline-variant: var(--outlineVariant, #49454F);
+    --m3-error: var(--error, #F2B8B5);
+    --m3-on-error: #601410;
+    --m3-error-container: var(--errorContainer, #8C1D18);
+    --m3-on-error-container: var(--onErrorContainer, #F9DEDC);
+    --m3-inverse-surface: var(--inverseSurface, #E6E0E9);
+    --m3-inverse-on-surface: var(--inverseOnSurface, #313033);
+    --m3-ok: #9BD5A2;
+    --m3-ok-container: #204A28;
+    --m3-warn: #FFB95C;
+  }
+}
+/* 强制浅色 / 深色：写在这里（@media 之后），选择器优先级更高，能压过系统配色 */
+html[data-theme="light"]{color-scheme:light;--m3-primary: var(--primary, #6750A4);
+  --m3-on-primary: var(--onPrimary, #FFFFFF);
+  --m3-primary-container: var(--primaryContainer, #EADDFF);
+  --m3-on-primary-container: var(--onPrimaryContainer, #21005D);
+  --m3-secondary-container: var(--secondaryContainer, #E8DEF8);
+  --m3-on-secondary-container: var(--onSecondaryContainer, #1D192B);
+  --m3-tertiary-container: var(--tertiaryContainer, #FFD8E4);
+  --m3-on-tertiary-container: var(--onTertiaryContainer, #31111D);
+  --m3-surface: var(--surface, #FEF7FF);
+  --m3-surface-1: var(--surfaceContainerLow, #F7F2FA);
+  --m3-surface-2: var(--surfaceContainer, #F3EDF7);
+  --m3-surface-3: var(--surfaceContainerHigh, #ECE6F0);
+  --m3-surface-variant: var(--surfaceVariant, #E7E0EC);
+  --m3-on-surface: var(--onSurface, #1D1B20);
+  --m3-on-surface-variant: var(--onSurfaceVariant, #49454F);
+  --m3-outline: var(--outline, #79747E);
+  --m3-outline-variant: var(--outlineVariant, #CAC4D0);
+  --m3-error: var(--error, #B3261E);
+  --m3-on-error: #FFFFFF;
+  --m3-error-container: var(--errorContainer, #F9DEDC);
+  --m3-on-error-container: var(--onErrorContainer, #410E0B);
+  --m3-inverse-surface: var(--inverseSurface, #322F35);
+  --m3-inverse-on-surface: var(--inverseOnSurface, #F5EFF7);
+  --m3-ok: #2A6B33;
+  --m3-ok-container: #C6EBC9;
+  --m3-warn: #8A5100;
+  --m3-shadow: 0 1px 2px rgba(0,0,0,.30), 0 1px 3px 1px rgba(0,0,0,.15);
+  --pad-top: var(--safe-area-inset-top, 0px);
+  --pad-bottom: var(--safe-area-inset-bottom, 0px);}
+html[data-theme="dark"]{color-scheme:dark;--m3-primary: var(--primary, #D0BCFF);
+    --m3-on-primary: var(--onPrimary, #381E72);
+    --m3-primary-container: var(--primaryContainer, #4F378B);
+    --m3-on-primary-container: var(--onPrimaryContainer, #EADDFF);
+    --m3-secondary-container: var(--secondaryContainer, #4A4458);
+    --m3-on-secondary-container: var(--onSecondaryContainer, #E8DEF8);
+    --m3-tertiary-container: var(--tertiaryContainer, #633B48);
+    --m3-on-tertiary-container: var(--onTertiaryContainer, #FFD8E4);
+    --m3-surface: var(--surface, #141218);
+    --m3-surface-1: var(--surfaceContainerLow, #1D1B20);
+    --m3-surface-2: var(--surfaceContainer, #211F26);
+    --m3-surface-3: var(--surfaceContainerHigh, #2B2930);
+    --m3-surface-variant: var(--surfaceVariant, #49454F);
+    --m3-on-surface: var(--onSurface, #E6E0E9);
+    --m3-on-surface-variant: var(--onSurfaceVariant, #CAC4D0);
+    --m3-outline: var(--outline, #938F99);
+    --m3-outline-variant: var(--outlineVariant, #49454F);
+    --m3-error: var(--error, #F2B8B5);
+    --m3-on-error: #601410;
+    --m3-error-container: var(--errorContainer, #8C1D18);
+    --m3-on-error-container: var(--onErrorContainer, #F9DEDC);
+    --m3-inverse-surface: var(--inverseSurface, #E6E0E9);
+    --m3-inverse-on-surface: var(--inverseOnSurface, #313033);
+    --m3-ok: #9BD5A2;
+    --m3-ok-container: #204A28;
+    --m3-warn: #FFB95C;}
+
+*,*::before,*::after{box-sizing:border-box}
+html{ -webkit-text-size-adjust:100%; }
+body{
+  margin:0; min-height:100vh;
+  font-family: Roboto, system-ui, -apple-system, "Noto Sans SC", "PingFang SC", sans-serif;
+  background: var(--m3-surface);
+  color: var(--m3-on-surface);
+  -webkit-tap-highlight-color: transparent;
+  padding-top: var(--pad-top);
+  padding-bottom: calc(28px + var(--pad-bottom));
+}
+svg{display:block;width:24px;height:24px;fill:currentColor;flex:none}
+h1,h2,h3,p{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+/* ---------- 顶栏 ---------- */
+.appbar{
+  position:sticky; top:0; z-index:30;
+  display:flex; align-items:center; gap:4px;
+  padding:10px 8px 10px 20px;
+  background:var(--m3-surface);
+  border-bottom:1px solid transparent;
+  transition:background .2s, border-color .2s;
+}
+.appbar.scrolled{background:var(--m3-surface-1);border-bottom-color:var(--m3-outline-variant)}
+.ab-text{flex:1;min-width:0}
+.ab-text h1{font-size:22px;line-height:28px;font-weight:400;letter-spacing:0}
+.ab-text p{font-size:12px;line-height:16px;color:var(--m3-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.icon-btn{
+  width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
+  color:var(--m3-on-surface-variant);transition:background .15s;
+}
+.icon-btn:active{background:var(--m3-surface-3)}
+.icon-btn .badge{position:absolute}
+
+/* ---------- 标签页 ---------- */
+.tabs{
+  position:sticky; top:var(--ab-h, 64px); z-index:29;
+  display:flex; gap:0; padding:0 8px;
+  background:var(--m3-surface);
+  border-bottom:1px solid var(--m3-outline-variant);
+  overflow-x:auto; scrollbar-width:none;
+}
+.tabs::-webkit-scrollbar{display:none}
+.tab{
+  position:relative; flex:1 0 auto; min-width:76px; height:48px; padding:0 12px;
+  font-size:14px; font-weight:500; letter-spacing:.1px;
+  color:var(--m3-on-surface-variant);
+  transition:color .15s, background .15s;
+}
+.tab.sel{color:var(--m3-primary)}
+.tab.sel::after{
+  content:''; position:absolute; left:12px; right:12px; bottom:0; height:3px;
+  background:var(--m3-primary); border-radius:3px 3px 0 0;
+}
+.tab:active{background:var(--m3-surface-2)}
+
+/* ---------- 页面 ---------- */
+.page{max-width:760px;margin:0 auto;padding:12px 16px 0}
+.pane{animation:fade .18s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+.card{
+  background:var(--m3-surface-2);
+  border-radius:20px;
+  padding:16px;
+  margin:0 0 12px;
+}
+.card.outlined{background:var(--m3-surface);border:1px solid var(--m3-outline-variant)}
+.card-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.card-head h2{font-size:15px;font-weight:500;letter-spacing:.15px;flex:1}
+.card-head .sub{font-size:12px;color:var(--m3-on-surface-variant)}
+.hero{
+  background:var(--m3-primary-container);
+  color:var(--m3-on-primary-container);
+}
+.hero .big{font-size:34px;line-height:40px;font-weight:400;letter-spacing:0}
+.hero .cap{font-size:12px;opacity:.8;margin-top:2px}
+.hero-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}
+.hero-cell{background:rgba(255,255,255,.16);border-radius:14px;padding:10px 12px;min-width:0}
+html[data-theme="dark"] .hero-cell{background:rgba(0,0,0,.18)}
+@media (prefers-color-scheme: dark){ html[data-theme="auto"] .hero-cell{background:rgba(0,0,0,.18)} }
+.hero-cell .k{font-size:11px;opacity:.75;letter-spacing:.2px}
+.hero-cell .v{font-size:15px;font-weight:500;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 状态条目 ---------- */
+.row{display:flex;align-items:flex-start;gap:12px;padding:10px 0}
+.row + .row{border-top:1px solid var(--m3-outline-variant)}
+.row .ico{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;margin-top:1px}
+.ico.ok{color:var(--m3-ok);background:var(--m3-ok-container)}
+.ico.bad{color:var(--m3-error);background:var(--m3-error-container)}
+.ico.unknown{color:var(--m3-on-surface-variant);background:var(--m3-surface-3)}
+.ico svg{width:18px;height:18px}
+.row .body{flex:1;min-width:0}
+.row .t{font-size:14px;font-weight:500;letter-spacing:.1px}
+.row .s{font-size:12px;line-height:17px;color:var(--m3-on-surface-variant);margin-top:2px;word-break:break-word}
+.row .tail{font-size:13px;font-variant-numeric:tabular-nums;color:var(--m3-on-surface-variant);flex:none;text-align:right}
+
+/* ---------- 芯片 / 标签 ---------- */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{
+  display:inline-flex;align-items:center;gap:6px;
+  height:32px;padding:0 12px;border-radius:8px;
+  font-size:12px;font-weight:500;
+  background:var(--m3-surface-3);color:var(--m3-on-surface-variant);
+}
+.chip.ok{background:var(--m3-ok-container);color:var(--m3-ok)}
+.chip.bad{background:var(--m3-error-container);color:var(--m3-error)}
+.chip.on{background:var(--m3-primary-container);color:var(--m3-on-primary-container)}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+
+/* ---------- 按钮 ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:40px;padding:0 22px;border-radius:20px;
+  font-size:14px;font-weight:500;letter-spacing:.1px;
+  color:var(--m3-primary);transition:filter .15s, background .15s;
+}
+.btn svg{width:18px;height:18px}
+.btn.filled{background:var(--m3-primary);color:var(--m3-on-primary)}
+.btn.tonal{background:var(--m3-secondary-container);color:var(--m3-on-secondary-container)}
+.btn.outlined{border:1px solid var(--m3-outline)}
+.btn.text{padding:0 12px}
+.btn.danger{color:var(--m3-error)}
+.btn:active{filter:brightness(.92)}
+.btn:disabled{opacity:.38;filter:none}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+
+/* ---------- 开关 ---------- */
+.sw{
+  position:relative;width:52px;height:32px;border-radius:16px;flex:none;
+  background:var(--m3-surface-variant);border:2px solid var(--m3-outline);
+  transition:background .18s, border-color .18s;
+}
+.sw::after{
+  content:'';position:absolute;top:50%;left:6px;transform:translateY(-50%);
+  width:16px;height:16px;border-radius:50%;background:var(--m3-outline);
+  transition:left .18s, width .18s, height .18s, background .18s;
+}
+.sw[aria-checked="true"]{background:var(--m3-primary);border-color:var(--m3-primary)}
+.sw[aria-checked="true"]::after{left:22px;width:24px;height:24px;background:var(--m3-on-primary)}
+
+/* ---------- 分段按钮 ---------- */
+.seg{display:flex;border:1px solid var(--m3-outline);border-radius:20px;overflow:hidden}
+.seg button{
+  flex:1;height:40px;padding:0 6px;font-size:13px;font-weight:500;
+  color:var(--m3-on-surface);transition:background .15s;white-space:nowrap;
+}
+.seg button + button{border-left:1px solid var(--m3-outline)}
+.seg button.sel{background:var(--m3-secondary-container);color:var(--m3-on-secondary-container)}
+.seg button:active{filter:brightness(.94)}
+
+/* ---------- 输入框 ---------- */
+.field{position:relative;margin-top:6px}
+.field input{
+  width:100%;height:56px;padding:20px 12px 6px;
+  border:1px solid var(--m3-outline);border-radius:8px;
+  background:transparent;color:var(--m3-on-surface);
+  font-size:16px;font-family:inherit;
+}
+.field input:focus{outline:none;border:2px solid var(--m3-primary);padding:19px 11px 5px}
+.field input.bad{border-color:var(--m3-error)}
+.field label{
+  position:absolute;left:8px;top:16px;padding:0 4px;
+  font-size:16px;color:var(--m3-on-surface-variant);
+  pointer-events:none;transition:top .15s, font-size .15s, color .15s;
+  background:var(--m3-surface-2);
+}
+.field input:focus ~ label,
+.field input:not(:placeholder-shown) ~ label{top:-8px;font-size:12px;color:var(--m3-primary)}
+.field input.bad ~ label{color:var(--m3-error)}
+.field .hint{font-size:11px;line-height:16px;color:var(--m3-on-surface-variant);margin:6px 2px 0}
+.field .err{font-size:11px;line-height:16px;color:var(--m3-error);margin:6px 2px 0}
+
+/* ---------- 代码块 / 日志 ---------- */
+pre{
+  margin:0;padding:12px;border-radius:12px;
+  background:var(--m3-surface-3);
+  font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size:11.5px;line-height:17px;
+  white-space:pre-wrap;word-break:break-all;
+  max-height:340px;overflow:auto;
+  -webkit-overflow-scrolling:touch;
+}
+pre.log{max-height:58vh}
+.lg-ok{color:var(--m3-ok)}
+.lg-err{color:var(--m3-error)}
+.lg-vpn{color:var(--m3-primary)}
+.lg-dim{color:var(--m3-on-surface-variant)}
+
+/* ---------- 底部保存条 ---------- */
+.savebar{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:10px 16px calc(10px + var(--pad-bottom));
+  background:var(--m3-surface-3);
+  border-top:1px solid var(--m3-outline-variant);
+  box-shadow:var(--m3-shadow);
+  transform:translateY(110%);transition:transform .22s ease;
+}
+.savebar.show{transform:none}
+.savebar .txt{flex:1;font-size:12px;color:var(--m3-on-surface-variant);min-width:120px}
+
+/* ---------- Snackbar ---------- */
+.snack{
+  position:fixed;left:16px;right:16px;bottom:calc(16px + var(--pad-bottom));z-index:60;
+  display:flex;align-items:center;gap:12px;
+  padding:14px 16px;border-radius:12px;
+  background:var(--m3-inverse-surface);color:var(--m3-inverse-on-surface);
+  font-size:13.5px;line-height:19px;
+  box-shadow:var(--m3-shadow);
+  transform:translateY(160%);transition:transform .24s cubic-bezier(.2,0,0,1);
+}
+.snack.show{transform:none}
+.snack .act{color:var(--m3-inverse-on-surface);font-weight:500;font-size:13px;margin-left:auto;white-space:nowrap;opacity:.9}
+
+/* ---------- 忙碌遮罩 ---------- */
+.busy{
+  position:fixed;inset:0;z-index:70;display:grid;place-items:center;
+  background:rgba(0,0,0,.42);backdrop-filter:blur(2px);
+}
+.busy-card{
+  min-width:min(300px,80vw);padding:24px;border-radius:24px;
+  background:var(--m3-surface-3);color:var(--m3-on-surface);
+  display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;
+}
+.busy-card p{font-size:14px;line-height:20px;color:var(--m3-on-surface-variant)}
+.spin{
+  width:36px;height:36px;border-radius:50%;
+  border:3px solid var(--m3-outline-variant);border-top-color:var(--m3-primary);
+  animation:spin .9s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 顶栏进度条 */
+.progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:80;overflow:hidden;background:transparent}
+.progress i{
+  display:block;height:100%;width:40%;background:var(--m3-primary);
+  border-radius:3px;animation:indet 1.1s ease-in-out infinite;
+}
+@keyframes indet{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}
+
+/* ---------- 杂项 ---------- */
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.muted{color:var(--m3-on-surface-variant)}
+.small{font-size:12px;line-height:17px}
+.sect-title{font-size:12px;font-weight:500;letter-spacing:.5px;color:var(--m3-primary);margin:18px 4px 8px;text-transform:uppercase}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:13px}
+.kv + .kv{border-top:1px solid var(--m3-outline-variant)}
+.kv .k{color:var(--m3-on-surface-variant)}
+.kv .v{text-align:right;font-variant-numeric:tabular-nums;word-break:break-all}
+.space{height:8px}
+.banner{
+  display:flex;gap:10px;align-items:flex-start;
+  padding:12px 14px;border-radius:16px;margin-bottom:12px;
+  background:var(--m3-error-container);color:var(--m3-on-error-container);
+  font-size:12.5px;line-height:18px;
+}
+.banner.info{background:var(--m3-primary-container);color:var(--m3-on-primary-container)}
+.hidden{display:none!important}
+#pane-cfg{padding-bottom:104px}
+hr.sep{border:0;border-top:1px solid var(--m3-outline-variant);margin:12px 0}
+</style>
+</head>
+<body>
+
+<header class="appbar" id="appbar">
+  <div class="ab-text">
+    <h1>Auto Hotspot</h1>
+    <p id="ab-sub">正在读取…</p>
+  </div>
+  <button class="icon-btn" data-act="lang" aria-label="Language" title="Language"><svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg></button>
+  <button class="icon-btn" data-act="theme" aria-label="切换主题" title="主题"><svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg></button>
+  <button class="icon-btn" data-act="refresh" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08a5.99 5.99 0 0 1-5.65 4c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab sel" data-tab="status">状态</button>
+  <button class="tab" data-tab="ctrl">控制</button>
+  <button class="tab" data-tab="cfg">配置</button>
+  <button class="tab" data-tab="log">日志</button>
+</nav>
+
+<div class="progress hidden" id="prog"><i></i></div>
+
+<main class="page">
+  <section class="pane" id="pane-status"></section>
+  <section class="pane hidden" id="pane-ctrl"></section>
+  <section class="pane hidden" id="pane-cfg"></section>
+  <section class="pane hidden" id="pane-log"></section>
+</main>
+
+<div class="savebar" id="savebar">
+  <span class="txt" id="savebar-txt">已修改 0 项</span>
+  <button class="btn text" data-act="cfg-discard">放弃</button>
+  <button class="btn tonal" data-act="cfg-save">保存</button>
+  <button class="btn filled" data-act="cfg-save-restart">保存并重启</button>
+</div>
+
+<div class="snack" id="snack"><span id="snack-txt"></span><button class="act" data-act="snack-hide">好</button></div>
+
+<div class="busy hidden" id="busy">
+  <div class="busy-card">
+    <div class="spin"></div>
+    <p id="busy-txt">处理中…</p>
+    <button class="btn text" data-act="busy-hide">后台运行</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* =======================================================================
+   Auto Hotspot · KernelSU Module WebUI
+   - 纯前端，无外部依赖、无 CDN
+   - 所有系统操作都走 window.ksu 桥（root shell）
+   - 后端只调用模块里已有的脚本：webroot/api.sh
+   ======================================================================= */
+
+const MOD_DIR = '/data/adb/modules/auto_hotspot';
+const API     = MOD_DIR + '/webroot/api.sh';
+const TMP_NEW = '/data/local/tmp/ah_webui.conf.new';
+const HAS_KSU = (typeof window.ksu !== 'undefined');
+
+/* ---------------- 图标 ---------------- */
+const ICON = {
+  check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  help:  'M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z',
+  power: 'M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.99 6.99 0 0 1 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.19 1.01-4.14 2.58-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z',
+  bolt:  'M7 2v11h3v9l7-12h-4l4-8z',
+  temp:  'M15 13V5c0-1.66-1.34-3-3-3S9 3.34 9 5v8c-1.21.91-2 2.37-2 4 0 2.76 2.24 5 5 5s5-2.24 5-5c0-1.63-.79-3.09-2-4zm-4-8c0-.55.45-1 1-1s1 .45 1 1v4h-2V5z',
+  pin:   'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z',
+  wifi:  'M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 5.07 7.07 5.07 1 9zm8 8 3 3 3-3a4.237 4.237 0 0 0-6 0zm-4-4 2 2a7.074 7.074 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z',
+  lock:  'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z',
+  sync:  'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+  list:  'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z',
+  clock: 'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z',
+  refresh:'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08a5.99 5.99 0 0 1-5.65 4c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'
+};
+const svg = (n, cls) => '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + '><path d="' + ICON[n] + '"/></svg>';
+
+/* ---------------- 工具 ---------------- */
+const $  = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
+const esc = s => String(s === null || s === undefined ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+function parseKV(text) {
+  const o = {};
+  String(text || '').split('\n').forEach(line => {
+    const i = line.indexOf('=');
+    if (i <= 0) return;
+    o[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  });
+  return o;
+}
+function fmtClock(ts) {
+  if (!ts) return '—';
+  const d = new Date((+ts) * 1000);
+  const p = n => String(n).padStart(2, '0');
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return (sameDay ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function fmtAge(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + ' 秒前';
+  if (sec < 3600) return Math.round(sec / 60) + ' 分钟前';
+  if (sec < 86400) return Math.round(sec / 3600) + ' 小时前';
+  return Math.round(sec / 86400) + ' 天前';
+}
+function haversine(la1, lo1, la2, lo2) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLa = (la2 - la1) * rad, dLo = (lo2 - lo1) * rad;
+  const a = Math.sin(dLa / 2) * Math.sin(dLa / 2) +
+            Math.cos(la1 * rad) * Math.cos(la2 * rad) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+function verdictOf(line) {
+  if (!line) return 'unknown';
+  if (line.indexOf('\u2713') >= 0) return 'ok';
+  if (line.indexOf('\u2717') >= 0) return 'bad';
+  return 'unknown';
+}
+const stripTs = line => String(line || '').replace(/^\[[^\]]*\]\s*/, '');
+const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+
+
+/* =======================================================================
+   i18n —— 中文是源文；en/ja 通过「文本节点精确匹配 + 动态模式正则」翻译
+   （不改渲染逻辑：渲染完对文本节点做一次替换即可）
+   ======================================================================= */
+const DICT = {
+  '状态': ['Status','状態'], '控制': ['Control','操作'], '配置': ['Config','設定'], '日志': ['Logs','ログ'],
+  '刷新': ['Refresh','更新'], '电量': ['Battery','バッテリー'], '热点': ['Hotspot','ホットスポット'],
+  '客户端': ['Clients','クライアント'], '条件判定': ['Conditions','条件判定'],
+  '充电 + 电量': ['Charging + level','充電 + 残量'], '温度三源': ['Temperatures','温度（3 系統）'],
+  '地理围栏': ['Geo fence','ジオフェンス'], '网络与热点': ['Network & hotspot','ネットワークとホットスポット'],
+  'AP 接口': ['AP interface','AP インターフェース'], '手机地址': ['Phone address','端末アドレス'],
+  '固定入口': ['Fixed alias','固定アドレス'], '热点所有权': ['Ownership','所有権'],
+  'VPN 共享': ['VPN sharing','VPN 共有'], '最近动作': ['Last action','最後の動作'],
+  '查看客户端': ['Show clients','クライアント表示'], '收起客户端': ['Hide clients','クライアントを隠す'],
+  '快捷操作': ['Quick actions','クイック操作'], '强制开热点': ['Force hotspot on','強制オン'],
+  '退出强制模式': ['Exit force mode','強制モード解除'], '重启守护': ['Restart daemon','デーモン再起動'],
+  '强制模式': ['Force mode','強制モード'], '守护进程': ['Daemon','デーモン'],
+  '运行日志': ['Runtime log','実行ログ'], '客户端与 AP': ['Clients & AP','クライアントと AP'],
+  '读取客户端': ['Read clients','クライアント取得'], '读取 AP 配置': ['Read AP config','AP 設定を取得'],
+  '热点流量走 VPN': ['Hotspot over VPN','ホットスポットを VPN 経由'],
+  '接口 / 规则': ['Interface / rules','インターフェース / ルール'],
+  '立即开启': ['Enable now','今すぐ有効化'], '临时关闭': ['Disable temporarily','一時的に無効化'],
+  '探测环境': ['Detect environment','環境を検出'], '定位': ['Location','位置情報'],
+  '最近坐标': ['Last fix','最新の座標'], '距圆心': ['Distance','中心からの距離'],
+  '缓存时间': ['Cached at','キャッシュ時刻'], '立即定位': ['Locate now','今すぐ測位'],
+  '复制地图链接': ['Copy map link','地図リンクをコピー'], '设为围栏圆心': ['Set as fence centre','フェンス中心に設定'],
+  '配置修改于': ['Config modified','設定の更新'], '修改配置': ['Edit config','設定を編集'],
+  '已修改': ['Changed','変更'],
+  '触发条件': ['Trigger','トリガー'], '温度上限': ['Temperature limits','温度上限'],
+  '热点参数': ['Hotspot params','ホットスポット設定'], '手机固定地址': ['Fixed phone address','端末の固定アドレス'],
+  '行为': ['Behaviour','動作'], '通知': ['Notifications','通知'], '其它（原样保留）': ['Others (kept as-is)','その他（そのまま保持）'],
+  '最低电量': ['Min battery','最低バッテリー'], '电池温度': ['Battery temp','バッテリー温度'],
+  '机身温度': ['Skin temp','筐体温度'], '芯片温度（平均）': ['SoC temp (avg)','SoC 温度（平均）'],
+  '芯片瞬时硬上限': ['SoC hard limit','SoC 瞬時上限'], '滑动窗口': ['Window','ウィンドウ'],
+  '窗口样本数': ['Samples','サンプル数'], '圆心纬度': ['Centre latitude','中心の緯度'],
+  '圆心经度': ['Centre longitude','中心の経度'], '围栏半径': ['Radius','半径'],
+  '热点开着时沿用定位': ['Reuse fix while on','稼働中は前回の測位を使用'],
+  '定位“新鲜”上限': ['Fresh fix limit','測位の鮮度上限'],
+  '定位不可用时回退': ['Fallback when no fix','測位不可時のフォールバック'],
+  '最后兜底时长': ['Last-resort window','最終フォールバック'], '安全类型': ['Security','セキュリティ'],
+  '密码': ['Password','パスワード'], '强制信道频率': ['Forced channel freq','強制チャネル周波数'],
+  '信道带宽': ['Bandwidth','帯域幅'], '别名 IP': ['Alias IP','エイリアス IP'],
+  '前缀长度': ['Prefix length','プレフィックス長'], '轮询间隔': ['Poll interval','ポーリング間隔'],
+  '关闭确认轮数': ['Close confirm rounds','クローズ確認回数'],
+  '常驻状态通知': ['Persistent status','常駐ステータス通知'],
+  '隐藏系统热点通知': ['Hide system hotspot notice','システム通知を隠す'],
+  '自动共享': ['Auto share','自動共有'], '指定 VPN 接口': ['VPN interface','VPN インターフェース'],
+  'DNS 劫持目标': ['DNS target','DNS 転送先'], '阻断 IPv6 转发': ['Block IPv6 forwarding','IPv6 転送を遮断'],
+  '隧道消失后等待': ['Wait after tunnel loss','トンネル消失後の待機'],
+  '开启': ['On','オン'], '关闭': ['Off','オフ'], '阻断': ['Block','遮断'], '放行': ['Allow','許可'],
+  '隐藏': ['Hide','隠す'], '保留': ['Keep','保持'], '自动': ['Auto','自動'],
+  '自动判定': ['Auto','自動判定'], '强制模式': ['Force mode','強制モード'],
+  '热点已开': ['Hotspot on','ホットスポット稼働中'], '热点待命': ['Standby','待機中'],
+  '忽略条件': ['Ignoring rules','条件を無視'], '守护运行中': ['Daemon running','デーモン稼働中'],
+  '守护未运行': ['Daemon stopped','デーモン停止'], '运行中': ['Running','稼働中'], '未运行': ['Stopped','停止'],
+  '已生效': ['Active','有効'], '未启用': ['Disabled','無効'], '已临时关闭': ['Temporarily off','一時停止中'],
+  '待下发': ['Pending','適用待ち'], '模块开启（会按条件关闭）': ['Opened by module','モジュールが起動'],
+  '手动开启（不干预）': ['Opened manually','手動で起動'],
+  '充电中且电量大于此值才开热点。': ['Open only when charging and level is above this.','充電中かつ残量がこの値超のときだけ起動。'],
+  '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。': ['Uses the HAL skin sensor; first OEM thermal step is 60℃.','thermalservice HAL の skin を使用。最初の温度制限は 60℃。'],
+  '对滑动平均判定，空闲就有 75~79℃，别设太低。': ['Compared against a moving average; idle is already 75~79℃.','移動平均で判定。アイドルでも 75~79℃。'],
+  '瞬时值一超过立刻关热点，不等平均。': ['Closes immediately when the instant value exceeds this.','瞬時値が超えたら即座に停止。'],
+  '防止 STA 断开导致坐标漂移抖动。': ['Avoids jitter when the STA disconnects.','STA 切断による座標の揺れを防ぐ。'],
+  '0 = 严格模式：拿不到定位就不开热点。': ['0 = strict: no fix, no hotspot.','0 = 厳格：測位できなければ起動しない。'],
+  '仅在 TetheringManager 开启失败、回退 cmd wifi 时使用。': ['Only used when the TetheringManager path fails.','TetheringManager 失敗時のフォールバックでのみ使用。'],
+  '留空 = 固件自动选。5745 = ch149。': ['Empty = firmware auto. 5745 = ch149.','空 = ファームウェア自動。5745 = ch149。'],
+  '留空 = 不改动。热点开启后加到 AP 接口，电脑可直接访问。': ['Empty = keep default. Added to the AP interface once the hotspot is up.','空 = 変更しない。起動後に AP インターフェースへ追加。'],
+  '非温度类条件连续失败几轮才关热点（防抖动）。': ['Rounds of failure before closing (anti-jitter).','連続失敗がこの回数に達したら停止（揺れ防止）。'],
+  '由模块自带 App 发原生通知，显示速率和客户端数；改完重启守护生效。': ['Native notification from the bundled app with rates and client count; restart the daemon to apply.','同梱アプリがネイティブ通知を表示（速度と台数）。デーモン再起動で反映。'],
+  '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。': ['Snoozes the system hotspot notice every round; uninstall restores it.','毎回システムの通知を snooze。アンインストールで元に戻る。'],
+  'auto / off / 具体 IPv4。off 会有 DNS 泄漏。': ['auto / off / an IPv4. off leaks DNS.','auto / off / IPv4。off は DNS リークあり。'],
+  '留空自动挑。装了多个 VPN 时例如 tun0。': ['Empty = auto pick (e.g. tun0 when several VPNs).','空 = 自動選択（複数 VPN なら tun0 など）。'],
+  '防止客户端 v6 绕过 VPN 直接走蜂窝。': ['Stops clients bypassing the VPN over IPv6.','クライアントの IPv6 直抜けを防ぐ。'],
+  '立即定位最多要等 30~40 秒（会依次询问 passive/fused/gps/network）。': ['Locating can take 30~40s (queries passive/fused/gps/network).','測位は最大 30~40 秒（passive/fused/gps/network の順）。'],
+  '只改你动过的键，注释、顺序、其余内容原样保留。保存前会做': ['Only the keys you edit are rewritten; comments and order are kept. Before saving it runs','変更したキーだけ書き換えます。コメントと順序は保持。保存前に'],
+  '语法校验，并自动备份为': ['syntax check and makes a backup named','の構文チェックを行い、次としてバックアップします'],
+  'config.conf.bak.日期时间': ['config.conf.bak.<datetime>','config.conf.bak.<日時>'],
+  '这些键不在界面里，但保存时不会被改动。': ['These keys are not in the UI and are left untouched.','これらは UI に無く、保存時も変更されません。'],
+  '改 config.conf 后必须重启守护才生效；重启会清空状态键与温度历史。': ['Restart the daemon after editing config.conf; it clears state and temperature history.','config.conf の変更はデーモン再起動で反映。状態と温度履歴は消えます。'],
+  '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。等价于': ['Ignores charging/temperature/location and keeps the hotspot on until you exit. Same as','充電/温度/位置を無視して手動解除まで維持。同等：'],
+  '退出强制模式会同时关闭热点，之后由守护按条件重新判定。': ['Exiting force mode also turns the hotspot off; the daemon then applies the rules again.','強制モード解除でホットスポットも停止し、以降は条件判定に戻ります。'],
+  '强制模式中：下面的 ✓/✗ 是进入强制模式前的最后一次判定，仅供参考。': ['Force mode: the ✓/✗ below are from before force mode was enabled.','強制モード中：下の ✓/✗ は強制モード前の最後の判定です。'],
+  '当前不是 KernelSU 管理器的 WebUI 环境（预览模式）。下面的数据是示例，所有操作都不会执行。': ['Not running inside the KernelSU manager (preview). Data below is sample and nothing is executed.','KernelSU マネージャー内ではありません（プレビュー）。表示はサンプルで実行されません。'],
+  '守护超过 1200 行会自动滚动到最近 300 行。': ['The log rolls to the last 300 lines past 1200.','1200 行を超えると直近 300 行に切り詰めます。'],
+  '来源': ['Source','取得元'], '行': ['lines','行'],
+  '暂无已关联设备': ['No associated devices','接続中の端末なし'], '邻居表（IP ↔ MAC）': ['Neighbours (IP ↔ MAC)','近隣テーブル（IP ↔ MAC）'],
+  '热点未开启': ['Hotspot is off','ホットスポット停止中'], '正在读取状态…': ['Reading status…','状態を読み込み中…'],
+  '正在读取配置…': ['Reading config…','設定を読み込み中…'], '读取中…': ['Loading…','読み込み中…'],
+  '正在读取…': ['Reading…','読み込み中…'], '处理中…': ['Working…','処理中…'],
+  '只看错误': ['Errors only','エラーのみ'], '实时跟随': ['Follow live','リアルタイム追従'],
+  '跟随中 · 停止': ['Following · stop','追従中 · 停止'], '放弃': ['Discard','破棄'], '保存': ['Save','保存'],
+  '保存并重启': ['Save & restart','保存して再起動'], '后台运行': ['Run in background','バックグラウンドで実行'],
+  '好': ['OK','OK'], '预览模式，不执行': ['Preview mode: not executed','プレビューのため実行しません'],
+  '正在开启热点（10~20 秒）…': ['Opening hotspot (10~20s)…','ホットスポット起動中（10~20 秒）…'],
+  '正在关闭热点…': ['Closing hotspot…','ホットスポット停止中…'], '正在重启守护…': ['Restarting daemon…','デーモン再起動中…'],
+  '正在下发 VPN 共享…': ['Applying VPN sharing…','VPN 共有を適用中…'],
+  '正在撤销 VPN 共享…': ['Reverting VPN sharing…','VPN 共有を解除中…'],
+  '正在探测环境…': ['Detecting environment…','環境を検出中…'],
+  '定位中，最多 40 秒…': ['Locating, up to 40s…','測位中、最大 40 秒…'],
+  '写入配置…': ['Writing config…','設定を書き込み中…'],
+  '已保存': ['Saved','保存しました'], '已放弃修改': ['Changes discarded','変更を破棄しました'],
+  '已进入强制模式': ['Force mode enabled','強制モードを有効化'], '已退出强制模式': ['Force mode disabled','強制モードを解除'],
+  '已开启热点 VPN 共享': ['Hotspot VPN sharing on','ホットスポットの VPN 共有を有効化'],
+  '已临时关闭（重启失效）': ['Temporarily off (until reboot)','一時停止（再起動まで）'],
+  '守护已重启': ['Daemon restarted','デーモンを再起動しました'],
+  '已填入围栏圆心，记得保存': ['Fence centre filled in — remember to save','フェンス中心を入力しました。保存を忘れずに'],
+  '地图链接已复制': ['Map link copied','地図リンクをコピーしました'],
+  '还没有可用的定位缓存': ['No cached fix yet','利用できる測位キャッシュがありません'],
+  '有字段格式不对，先修好再保存': ['Some fields are invalid — fix them first','不正な項目があります。修正してください'],
+  '已转到后台，完成后状态会自动刷新': ['Moved to background; status refreshes when done','バックグラウンドへ。完了後に自動更新されます'],
+  '，重启守护后生效': [', restart the daemon to apply', '（再起動で反映）'],
+  '，会同时关闭热点。': [' (also turns the hotspot off).','（ホットスポットも停止します）'],
+  '；退出 =': ['; exit =',' / 解除 ='],
+  '强制模式 =': ['Force mode =','強制モード ='],
+  '缓存坐标 ·': ['Cached fix ·','キャッシュ座標 ·'],
+  '阈值 电池': ['Limits battery','上限 バッテリー'],
+  '暂无可用定位': ['No fix available','利用可能な測位なし'],
+  '没有可用的 VPN 接口': ['No usable VPN interface','利用可能な VPN インターフェースなし'],
+  '检测到': ['Detected','検出：'], '重启或点“开启”恢复': ['Reboot or tap "Enable" to restore','再起動か「有効化」で復帰'],
+  '（室内可到窗边再试）': [' (try near a window)','（窓際で再試行）'],
+  '立即重启': ['Restart now','今すぐ再起動'],
+  '未设置': ['Not set','未設定'],
+  '守护只负责保持热点，不再判定充电/温度/位置': ['The daemon only keeps the hotspot on; charging/temperature/location are not evaluated','デーモンはホットスポット維持のみ。充電/温度/位置は判定しません'],
+  '阈值 电池 ': ['Limits battery ','上限 バッテリー '],
+  '最低电量（%）': ['Min battery (%)','最低バッテリー（%）'],
+  '电池温度（℃）': ['Battery temp (℃)','バッテリー温度（℃）'],
+  '机身温度（℃）': ['Skin temp (℃)','筐体温度（℃）'],
+  '芯片温度（平均）（℃）': ['SoC temp, avg (℃)','SoC 温度・平均（℃）'],
+  '芯片瞬时硬上限（℃）': ['SoC hard limit (℃)','SoC 瞬時上限（℃）'],
+  '滑动窗口（秒）': ['Window (s)','ウィンドウ（秒）'],
+  '窗口样本数（个）': ['Samples (count)','サンプル数（個）'],
+  '围栏半径（米）': ['Radius (m)','半径（m）'],
+  '热点开着时沿用定位（秒）': ['Reuse fix while on (s)','稼働中の測位再利用（秒）'],
+  '定位“新鲜”上限（秒）': ['Fresh fix limit (s)','測位の鮮度上限（秒）'],
+  '定位不可用时回退（秒）': ['Fallback when no fix (s)','測位不可時の代替（秒）'],
+  '最后兜底时长（秒）': ['Last-resort window (s)','最終フォールバック（秒）'],
+  '强制信道频率（MHz）': ['Forced channel freq (MHz)','強制チャネル周波数（MHz）'],
+  '轮询间隔（秒）': ['Poll interval (s)','ポーリング間隔（秒）'],
+  '关闭确认轮数（轮）': ['Close confirm (rounds)','クローズ確認（回）'],
+  '隧道消失后等待（秒）': ['Wait after tunnel loss (s)','トンネル消失後の待機（秒）'],
+  '热点走 VPN': ['Hotspot over VPN','ホットスポットを VPN 経由'],
+  '充电 + 电量 + 温度 + 围栏 全部满足才开热点': ['Opens only when charging, level, temperature and location all pass','充電・残量・温度・位置がすべて満たされたときだけ起動'],
+  '，守护超过 1200 行会自动滚动到最近 300 行。': [', it rolls to the last 300 lines past 1200.', '。1200 行を超えると直近 300 行に切り詰めます。'],
+  '语言：': ['Language: ', 'Language: '],
+  '自动待命': ['Standby','待機中']
+};
+
+/* 动态文本的模式规则：[正则, en, ja]；用 {1}{2} 引用捕获组 */
+const RULES = [
+  [/^每 (\d+) 秒一轮$/, 'every {1}s', '{1} 秒ごと'],
+  [/^(\d+) 台$/, '{1} client(s)', '{1} 台'],
+  [/^(\d+) 米 \/ 半径 (\d+) 米$/, '{1} m / radius {2} m', '{1} m / 半径 {2} m'],
+  [/^(\d+) 米$/, '{1} m', '{1} m'],
+  [/^(\d+) 行$/, '{1} lines', '{1} 行'],
+  [/^(\d+) 条规则$/, '{1} rules', '{1} ルール'],
+  [/^(.+) · (\d+) 条规则$/, '{1} · {2} rules', '{1} · {2} ルール'],
+  [/^已修改 (\d+) 项$/, '{1} changed', '{1} 件変更'],
+  [/^（备份 (.*)）$/, '(backup {1})', '（バックアップ {1}）'],
+  [/^(\d+) 秒前$/, '{1}s ago', '{1} 秒前'],
+  [/^(\d+) 分钟前$/, '{1}m ago', '{1} 分前'],
+  [/^(\d+) 小时前$/, '{1}h ago', '{1} 時間前'],
+  [/^(\d+) 天前$/, '{1}d ago', '{1} 日前'],
+  [/^每 (\d+) 秒$/, 'every {1}s', '{1} 秒ごと'],
+  [/^(\d+) 秒$/, '{1}s', '{1} 秒'],
+  [/^电池 (.+)$/, 'Battery {1}', 'バッテリー {1}'],
+  [/^\u2713 已接电\((.+)\), 电量 (.+)% > (.+)% \(功率 (.+)W\)$/, '\u2713 Charging ({1}), {2}% > {3}% ({4}W)', '\u2713 充電中（{1}）{2}% > {3}%（{4}W）'],
+  [/^\u2713 已充满 \(status=5\), 电量 (.+)%$/, '\u2713 Full ({1}%)', '\u2713 満充電（{1}%）'],
+  [/^\u2717 电量不足: 充电中但 (.+)% <= (.+)%$/, '\u2717 Level low: {1}% <= {2}%', '\u2717 残量不足：{1}% <= {2}%'],
+  [/^\u2717 未接充电器 \(status=(.+)\)$/, '\u2717 No charger (status={1})', '\u2717 充電器なし（status={1}）'],
+  [/^\u2713 温度 电池 (.+)\u2103 \/ 机身 (.+)\u2103 \/ 芯片 均(.+)\u2103\(瞬(.+)\u2103\)$/, '\u2713 Temp battery {1}\u2103 / skin {2}\u2103 / SoC avg {3}\u2103 (peak {4}\u2103)', '\u2713 温度 バッテリー {1}\u2103 / 筐体 {2}\u2103 / SoC 平均 {3}\u2103（瞬間 {4}\u2103）'],
+  [/^\u2713 位置\((.+)\) (.+) 在 (.+)m 内$/, '\u2713 Location ({1}) {2} within {3}m', '\u2713 位置（{1}）{2} は {3}m 以内'],
+  [/^\u2717 位置\((.+)\) (.+) 超出 (.+)m 围栏$/, '\u2717 Location ({1}) {2} outside {3}m', '\u2717 位置（{1}）{2} は {3}m の外'],
+  [/^\u2717 位置不可用: (.*)$/, '\u2717 Location unavailable: {1}', '\u2717 測位不可：{1}'],
+  [/^· 条件满足，热点保持（本脚本开启）$/, '· Conditions met, keeping hotspot (module)', '· 条件を満たし継続（モジュールが起動）'],
+  [/^· 强制模式（忽略充电\/温度\/位置条件）$/, '· Force mode (conditions ignored)', '· 強制モード（条件を無視）'],
+  [/^· 热点状态：本脚本开启$/, '· Hotspot opened by module', '· モジュールがホットスポットを起動']
+
+];
+
+let LANG = 'auto';
+function curLang() {
+  if (LANG !== 'auto') return LANG;
+  const l = String((navigator && navigator.language) || 'en').toLowerCase();
+  if (l.indexOf('ja') === 0) return 'ja';
+  if (l.indexOf('zh') === 0) return 'zh';
+  return 'en';
+}
+function trNode(s) {
+  const lg = curLang();
+  if (lg === 'zh' || !s) return s;
+  if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][lg === 'ja' ? 1 : 0];
+  for (let i = 0; i < RULES.length; i++) {
+    const m = s.match(RULES[i][0]);
+    if (m) return RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  return s;
+}
+/* 整段文本（snackbar 之类拼接出来的）用片段替换 */
+function trFrag(s) {
+  const lg = curLang();
+  if (lg === 'zh' || !s) return s;
+  let out = String(s);
+  Object.keys(DICT).sort((a, b) => b.length - a.length).forEach(k => {
+    if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][lg === 'ja' ? 1 : 0]);
+  });
+  for (let i = 0; i < RULES.length; i++) {
+    out = out.replace(RULES[i][0], RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, '$$$1'));
+  }
+  if (lg === 'en') out = out.split('，').join(', ');
+  return out;
+}
+/* 把一棵子树里的文本节点批量翻译 */
+function localize(root, force) {
+  if (!root) return;
+  const lg = curLang();
+  if (lg === 'zh' && !force) return;
+  if (!document.createTreeWalker || !window.NodeFilter) return;
+  try {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    let n;
+    while ((n = w.nextNode())) {
+      const t = n.nodeValue;
+      if (!t || !t.trim()) continue;
+      const trimmed = t.trim();
+      const nv = trNode(trimmed);
+      if (nv !== trimmed) n.nodeValue = t.replace(trimmed, nv);
+    }
+  } catch (e) { /* 预览环境没有 DOM 时忽略 */ }
+}
+
+/* ---------------- KernelSU 桥 ---------------- */
+let cbSeq = 0;
+
+/* 老版本管理器只有同步 exec：把回调式接口包成 Promise */
+function execRun(cmd) {
+  return new Promise((resolve, reject) => {
+    const name = '__ahx' + (++cbSeq) + '_' + Date.now();
+    window[name] = (errno, stdout, stderr) => {
+      delete window[name];
+      resolve({ code: errno, out: stdout || '', err: stderr || '' });
+    };
+    try { ksu.exec(cmd, '{}', name); }
+    catch (e) { delete window[name]; reject(e); }
+  });
+}
+
+/* 优先用 spawn：异步流式拿输出，不冻结页面 */
+function spawnRun(cmd) {
+  return new Promise((resolve) => {
+    const name = '__ahs' + (++cbSeq) + '_' + Date.now();
+    const out = [], err = [];
+    let settled = false;
+    const finish = (code, error) => {
+      if (settled) return;
+      settled = true;
+      delete window[name];
+      resolve({ code: code | 0, out: out.join('\n'), err: err.join('\n'), error: error || null });
+    };
+    const stdio = arr => ({ emit: (ev, data) => { if (ev === 'data' && data !== undefined) arr.push(String(data)); }, on: () => {} });
+    window[name] = {
+      stdout: stdio(out),
+      stderr: stdio(err),
+      emit: (type, arg) => {
+        if (type === 'exit') finish(arg);
+        else if (type === 'error') finish(arg && arg.exitCode ? arg.exitCode : -1, arg);
+      }
+    };
+    try { ksu.spawn(cmd, '[]', '{}', name); }
+    catch (e) { finish(-1, e); }
+    setTimeout(() => { if (!settled) finish(-2, new Error('timeout')); }, 180000);
+  });
+}
+
+function run(cmd) {
+  if (!HAS_KSU) return Promise.resolve({ code: 127, out: '', err: 'no ksu' });
+  try {
+    if (typeof ksu.spawn === 'function') return spawnRun(cmd);
+    return execRun(cmd);
+  } catch (e) { return Promise.reject(e); }
+}
+
+function api(sub, arg) {
+  return run('sh ' + API + ' ' + sub + (arg ? ' ' + arg : ''));
+}
+
+/* ---------------- 全局状态 ---------------- */
+const S = {
+  st: null,            // api.sh status 的结果
+  cfgText: '',         // config.conf 原文
+  cfg: null,           // { lines, map }
+  edits: {},           // 未保存的修改 key -> value
+  tab: 'status',
+  busy: 0,
+  logText: '',
+  logFollow: false,
+  followTimer: null,
+  pollTimer: null,
+  clientsOpen: false,
+  vpnDetail: '',
+  apText: ''
+};
+
+function cfgVal(k, d) {
+  if (k in S.edits) return S.edits[k];
+  if (S.cfg && S.cfg.map[k]) return S.cfg.map[k].val;
+  return d;
+}
+
+function snack(msg, actLabel, actFn) {
+  const box = $('#snack');
+  $('#snack-txt').textContent = trFrag(msg);
+  const btn = $('.act', box);
+  btn.textContent = actLabel || '好';
+  btn.onclick = () => { box.classList.remove('show'); if (actFn) actFn(); };
+  box.classList.add('show');
+  clearTimeout(snack._t);
+  snack._t = setTimeout(() => box.classList.remove('show'), actLabel ? 8000 : 3200);
+}
+
+function setBusy(on, text) {
+  const box = $('#busy');
+  if (on) {
+    $('#busy-txt').textContent = trFrag(text || '处理中…');
+    box.classList.remove('hidden');
+    S.busy++;
+  } else {
+    S.busy = Math.max(0, S.busy - 1);
+    if (S.busy === 0) box.classList.add('hidden');
+  }
+}
+const progOn  = () => $('#prog').classList.remove('hidden');
+const progOff = () => $('#prog').classList.add('hidden');
+
+/* =======================================================================
+   状态页
+   ======================================================================= */
+function parseFix(raw) {
+  const p = String(raw || '').trim().split(/\s+/);
+  if (p.length < 3) return null;
+  const ts = +p[0], la = +p[1], lo = +p[2];
+  if (!isFinite(ts) || !isFinite(la) || !isFinite(lo)) return null;
+  return { ts: ts, lat: la, lon: lo };
+}
+
+function vpnSummary(st) {
+  if (st.vpn_off === '1') return { text: '已临时关闭', cls: 'bad', note: '重启或点“开启”恢复' };
+  const rules = num(st.vpn_rules, 0);
+  if (rules > 0) return { text: '已生效', cls: 'ok', note: (st.vpn_iface || '?') + ' · ' + rules + ' 条规则' };
+  if (st.vpn_iface) return { text: '待下发', cls: '', note: '检测到 ' + st.vpn_iface };
+  return { text: '未启用', cls: '', note: '没有可用的 VPN 接口' };
+}
+
+function rowHTML(v, iconName, title, sub, tail) {
+  const cls = v === 'ok' ? 'ok' : v === 'bad' ? 'bad' : 'unknown';
+  const ic = v === 'ok' ? svg('check') : v === 'bad' ? svg('close') : svg('help');
+  return '<div class="row">' +
+    '<div class="ico ' + cls + '">' + ic + '</div>' +
+    '<div class="body"><div class="t">' + title + '</div>' +
+    (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>' +
+    (tail ? '<div class="tail">' + tail + '</div>' : '') +
+  '</div>';
+}
+
+function kvHTML(k, v, cls) {
+  return '<div class="kv"><span class="k">' + k + '</span>' +
+         '<span class="v ' + (cls || '') + '">' + v + '</span></div>';
+}
+
+function renderStatus() {
+  const pane = $('#pane-status');
+  const st = S.st;
+  if (!st) { pane.innerHTML = '<div class="card"><p class="muted small">正在读取状态…</p></div>'; return; }
+
+  const force = st.force === '1', owned = st.owned === '1';
+  const apUp = st.ap_up === '1', alive = st.alive === '1';
+  const lvl = num(st.batt_level, NaN);
+  const minB = num(cfgVal('MIN_BATTERY_LEVEL'), 50);
+  const radius = num(cfgVal('GEO_RADIUS_M'), 200);
+  const fix = parseFix(st.lastfix);
+  const dist = fix ? haversine(fix.lat, fix.lon,
+      num(cfgVal('GEO_CENTER_LAT'), 0), num(cfgVal('GEO_CENTER_LON'), 0)) : null;
+  const fixAge = fix ? (num(st.now, Date.now() / 1000) - fix.ts) : null;
+  const v = vpnSummary(st);
+
+  let html = '';
+
+  if (!HAS_KSU) {
+    html += '<div class="banner"><span>当前不是 KernelSU 管理器的 WebUI 环境（预览模式）。' +
+            '下面的数据是示例，所有操作都不会执行。</span></div>';
+  }
+
+  /* ---- 顶部主卡 ---- */
+  html += '<div class="card hero">' +
+    '<div style="display:flex;align-items:flex-start;gap:12px">' +
+      '<div style="flex:1;min-width:0">' +
+        '<div class="cap">' + (force ? '强制模式' : '自动判定') + '</div>' +
+        '<div class="big">' + (force ? '忽略条件' : (apUp ? '热点已开' : '待命中')) + '</div>' +
+        '<div class="cap">' + (force
+            ? '守护只负责保持热点，不再判定充电/温度/位置'
+            : '充电 + 电量 + 温度 + 围栏 全部满足才开热点') + '</div>' +
+      '</div>' +
+      '<span class="chip ' + (alive ? 'ok' : 'bad') + '"><span class="dot"></span>' +
+        (alive ? '守护运行中' : '守护未运行') + '</span>' +
+    '</div>' +
+    '<div class="hero-grid">' +
+      '<div class="hero-cell"><div class="k">电量</div><div class="v">' +
+        (isFinite(lvl) ? lvl + '%' : '—') + '</div></div>' +
+      '<div class="hero-cell"><div class="k">热点</div><div class="v">' +
+        (apUp ? esc(st.ap) : '关闭') + '</div></div>' +
+      '<div class="hero-cell"><div class="k">客户端</div><div class="v">' +
+        (num(st.clients, 0)) + ' 台</div></div>' +
+    '</div></div>';
+
+  /* ---- 条件 ---- */
+  html += '<div class="card"><div class="card-head"><h2>条件判定</h2>' +
+    '<span class="sub">每 ' + esc(st.poll || cfgVal('POLL_INTERVAL', '30')) + ' 秒一轮</span></div>';
+
+  if (force) {
+    html += '<div class="banner info" style="margin:0 0 8px">' +
+      '<span>强制模式中：下面的 ✓/✗ 是进入强制模式前的最后一次判定，仅供参考。</span></div>';
+  }
+
+  const chargeSub = stripTs(st.last_charge) ||
+    ('当前 ' + (st.batt_status || '?') + ' · ' + (isFinite(lvl) ? lvl + '%' : '?'));
+  html += rowHTML(verdictOf(st.last_charge), 'bolt', '充电 + 电量',
+    esc(chargeSub) + (isFinite(lvl) ? '<br>电池 ' + esc(st.batt_temp || '?') + '℃' : ''),
+    (isFinite(lvl) ? lvl + '% > ' + minB + '%' : '—'));
+
+  const tempSub = stripTs(st.last_temp) ||
+    ('阈值 电池 ' + cfgVal('MAX_BATTERY_TEMP_C', 45) + '℃ / 机身 ' +
+     cfgVal('MAX_SKIN_TEMP_C', 55) + '℃ / 芯片 ' + cfgVal('MAX_DIE_TEMP_C', 90) + '℃');
+  html += rowHTML(verdictOf(st.last_temp), 'temp', '温度三源', esc(tempSub),
+    esc(st.batt_temp || '?') + '℃');
+
+  const geoSub = stripTs(st.last_geo) || (fix
+    ? ('缓存坐标 · ' + fmtAge(fixAge) + ' · ' + fix.lat.toFixed(5) + ', ' + fix.lon.toFixed(5))
+    : '暂无可用定位');
+  html += rowHTML(verdictOf(st.last_geo), 'pin', '地理围栏', esc(geoSub),
+    dist === null ? '—' : Math.round(dist) + ' / ' + radius + ' m');
+
+  html += '</div>';
+
+  /* ---- 网络 ---- */
+  html += '<div class="card"><div class="card-head"><h2>网络与热点</h2>' +
+    '<span class="chip ' + (apUp ? 'ok' : '') + '">' + (apUp ? 'UP' : 'DOWN') + '</span></div>';
+
+  const addrs = String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean);
+  html += kvHTML('AP 接口', apUp ? esc(st.ap) : '—');
+  html += kvHTML('手机地址', addrs.length ? addrs.map(esc).join(' · ') : '—');
+  html += kvHTML('固定入口', cfgVal('PHONE_ALIAS_IP')
+      ? esc(cfgVal('PHONE_ALIAS_IP')) + '/' + esc(cfgVal('PHONE_ALIAS_PREFIX', '24')) : '未设置');
+  html += kvHTML('热点所有权', owned ? '模块开启（会按条件关闭）'
+      : (apUp ? '手动开启（不干预）' : '—'));
+  html += kvHTML('VPN 共享', '<span class="chip ' + v.cls + '" style="height:26px">' +
+      v.text + '</span> <span class="small muted">' + esc(v.note) + '</span>');
+  html += kvHTML('最近动作', esc(stripTs(st.last_act) || '—'));
+
+  html += '<div class="btn-row">' +
+    '<button class="btn tonal" data-act="clients">' + svg('list') + (S.clientsOpen ? '收起客户端' : '查看客户端') + '</button>' +
+    '<button class="btn text" data-act="go-log">' + svg('clock') + '日志</button>' +
+  '</div><div id="clients-box"' + (S.clientsOpen ? '' : ' class="hidden"') + '>' +
+    (S.clientsOpen ? S.clientsHTML || '<p class="small muted" style="margin-top:12px">读取中…</p>' : '') +
+  '</div></div>';
+
+  /* ---- 快捷操作 ---- */
+  html += '<div class="card outlined"><div class="card-head"><h2>快捷操作</h2></div>' +
+    '<div class="btn-row">' +
+      (force
+        ? '<button class="btn filled" data-act="force-off">' + svg('power') + '退出强制模式</button>'
+        : '<button class="btn filled" data-act="force-on">' + svg('power') + '强制开热点</button>') +
+      '<button class="btn outlined" data-act="restart">' + svg('sync') + '重启守护</button>' +
+    '</div>' +
+    '<p class="small muted" style="margin-top:10px">强制模式 = <span class="mono">ah on</span>；' +
+    '退出 = <span class="mono">ah off</span>，会同时关闭热点。</p></div>';
+
+  pane.innerHTML = html;
+  localize(pane);
+
+  /* 顶栏副标题 */
+  $('#ab-sub').textContent = trFrag((force ? '强制模式' : (apUp ? '热点已开' : '自动待命')) +
+    ' · 电量 ' + (isFinite(lvl) ? lvl + '%' : '?') +
+    (alive ? ' · PID ' + st.pid : ' · 守护未运行'));
+}
+
+function renderClients(kv) {
+  const ifc = kv.ifc || '';
+  const stas = [], neigh = [];
+  String(kv._raw || '').split('\n').forEach(line => {
+    if (line.indexOf('sta=') === 0) stas.push(line.slice(4).split('|'));
+    else if (line.indexOf('neigh=') === 0) neigh.push(line.slice(6).split('|'));
+  });
+  if (!ifc) return '<p class="small muted" style="margin-top:12px">热点未开启</p>';
+  let h = '<div style="margin-top:12px">';
+  if (!stas.length) {
+    h += '<p class="small muted">暂无已关联设备</p>';
+  } else {
+    stas.forEach(s => {
+      h += kvHTML(esc(s[0]), '信号 ' + esc(s[1]) + ' dBm · 空闲 ' + esc(s[2] || '?'));
+    });
+  }
+  const v4 = neigh.filter(n => n[0] && n[0].indexOf(':') < 0);
+  if (v4.length) {
+    h += '<div class="sect-title" style="margin:14px 0 4px">邻居表（IP ↔ MAC）</div>';
+    v4.forEach(n => { h += kvHTML(esc(n[0]), esc(n[1] && n[1] !== '-' ? n[1] : '未解析')); });
+  }
+  h += '</div>';
+  return h;
+}
+
+/* =======================================================================
+   控制页
+   ======================================================================= */
+function renderCtrl() {
+  const st = S.st || {};
+  const force = st.force === '1';
+  const alive = st.alive === '1';
+  const apUp = st.ap_up === '1';
+  const v = vpnSummary(st);
+  const fix = parseFix(st.lastfix);
+  const now = num(st.now, Date.now() / 1000);
+  const radius = num(cfgVal('GEO_RADIUS_M'), 200);
+  const dist = fix ? haversine(fix.lat, fix.lon,
+      num(cfgVal('GEO_CENTER_LAT'), 0), num(cfgVal('GEO_CENTER_LON'), 0)) : null;
+
+  let h = '';
+
+  /* 强制模式 */
+  h += '<div class="card"><div class="card-head"><h2>强制模式</h2>' +
+       '<span class="chip ' + (force ? 'on' : '') + '">' + (force ? '开启中' : '关闭') + '</span></div>' +
+       '<div style="display:flex;align-items:center;gap:14px">' +
+         '<p class="small muted" style="flex:1;margin:0">无视充电 / 温度 / 位置条件，保持热点开启，' +
+         '直到手动退出。等价于 <span class="mono">ah on</span> / <span class="mono">ah off</span>。</p>' +
+         '<button class="sw" role="switch" aria-checked="' + force + '" data-act="force-toggle" ' +
+         'aria-label="强制模式"></button>' +
+       '</div>' +
+       '<p class="small" style="margin-top:10px;color:var(--m3-warn)">退出强制模式会同时关闭热点，' +
+       '之后由守护按条件重新判定。</p></div>';
+
+  /* 守护 */
+  h += '<div class="card"><div class="card-head"><h2>守护进程</h2>' +
+       '<span class="chip ' + (alive ? 'ok' : 'bad') + '">' + (alive ? '运行中' : '未运行') + '</span></div>';
+  h += kvHTML('PID', alive ? esc(st.pid) : '—');
+  h += kvHTML('轮询间隔', esc(st.poll || cfgVal('POLL_INTERVAL', '30')) + ' 秒');
+  h += kvHTML('配置修改于', fmtClock(st.cfg_mtime));
+  h += '<div class="btn-row" style="margin-top:10px">' +
+         '<button class="btn tonal" data-act="restart">' + svg('sync') + '重启守护</button>' +
+         '<button class="btn text" data-act="go-cfg">' + svg('list') + '修改配置</button>' +
+       '</div>' +
+       '<p class="small muted" style="margin-top:8px">改 config.conf 后必须重启守护才生效；' +
+       '重启会清空状态键与温度历史。</p></div>';
+
+  /* VPN */
+  h += '<div class="card"><div class="card-head"><h2>热点流量走 VPN</h2>' +
+       '<span class="chip ' + v.cls + '">' + v.text + '</span></div>';
+  h += kvHTML('接口 / 规则', esc(v.note));
+  h += kvHTML('配置', 'VPN_SHARE=' + esc(cfgVal('VPN_SHARE', 'auto')) +
+       ' · DNS=' + esc(cfgVal('VPN_SHARE_DNS', 'auto')) +
+       ' · BLOCK_V6=' + esc(cfgVal('VPN_SHARE_BLOCK_V6', '1')));
+  h += '<div class="btn-row" style="margin-top:10px">' +
+         '<button class="btn tonal" data-act="vpn-on">' + svg('lock') + '立即开启</button>' +
+         '<button class="btn outlined" data-act="vpn-off">临时关闭</button>' +
+         '<button class="btn text" data-act="vpn-detect">探测环境</button>' +
+       '</div>';
+  if (S.vpnDetail) h += '<pre style="margin-top:12px">' + esc(S.vpnDetail) + '</pre>';
+  h += '</div>';
+
+  /* 定位 */
+  h += '<div class="card"><div class="card-head"><h2>定位</h2>' +
+       '<span class="chip ' + (fix ? 'ok' : 'bad') + '">' + (fix ? fmtAge(now - fix.ts) : '无缓存') + '</span></div>';
+  h += kvHTML('最近坐标', fix ? (fix.lat.toFixed(6) + ', ' + fix.lon.toFixed(6)) : '—');
+  h += kvHTML('距圆心', dist === null ? '—' : (Math.round(dist) + ' 米 / 半径 ' + radius + ' 米'));
+  h += kvHTML('缓存时间', fix ? fmtClock(fix.ts) : '—');
+  h += '<div class="btn-row" style="margin-top:10px">' +
+         '<button class="btn tonal" data-act="loc-now">' + svg('pin') + '立即定位</button>' +
+         '<button class="btn outlined" data-act="loc-copy">复制地图链接</button>' +
+         (fix ? '<button class="btn text" data-act="geo-use">设为围栏圆心</button>' : '') +
+       '</div>' +
+       '<p class="small muted" style="margin-top:8px">立即定位最多要等 30~40 秒（会依次询问 passive/fused/gps/network）。</p></div>';
+
+  /* 客户端 / AP */
+  h += '<div class="card"><div class="card-head"><h2>客户端与 AP</h2>' +
+       '<span class="chip ' + (apUp ? 'ok' : '') + '">' + (apUp ? esc(st.ap) : '未开启') + '</span></div>' +
+       '<div class="btn-row">' +
+         '<button class="btn tonal" data-act="clients">' + svg('list') + '读取客户端</button>' +
+         '<button class="btn outlined" data-act="read-ap">读取 AP 配置</button>' +
+       '</div>' +
+       (S.clientsHTML ? '<div style="margin-top:12px">' + S.clientsHTML + '</div>' : '') +
+       (S.apText ? '<pre style="margin-top:12px">' + esc(S.apText) + '</pre>' : '') +
+       '</div>';
+
+  $('#pane-ctrl').innerHTML = h;
+  localize($('#pane-ctrl'));
+}
+
+/* =======================================================================
+   配置页
+   ======================================================================= */
+const SCHEMA = [
+  { id: 'trig', title: '触发条件', items: [
+    { k: 'MIN_BATTERY_LEVEL', label: '最低电量', unit: '%', type: 'int',
+      hint: '充电中且电量大于此值才开热点。' }
+  ]},
+  { id: 'temp', title: '温度上限', items: [
+    { k: 'MAX_BATTERY_TEMP_C', label: '电池温度', unit: '℃', type: 'num' },
+    { k: 'MAX_SKIN_TEMP_C', label: '机身温度', unit: '℃', type: 'num',
+      hint: '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。' },
+    { k: 'MAX_DIE_TEMP_C', label: '芯片温度（平均）', unit: '℃', type: 'num',
+      hint: '对滑动平均判定，空闲就有 75~79℃，别设太低。' },
+    { k: 'DIE_HARD_C', label: '芯片瞬时硬上限', unit: '℃', type: 'num',
+      hint: '瞬时值一超过立刻关热点，不等平均。' },
+    { k: 'DIE_WIN', label: '滑动窗口', unit: '秒', type: 'int' },
+    { k: 'DIE_AVG_N', label: '窗口样本数', unit: '个', type: 'int' }
+  ]},
+  { id: 'geo', title: '地理围栏', items: [
+    { k: 'GEO_CENTER_LAT', label: '圆心纬度', type: 'num' },
+    { k: 'GEO_CENTER_LON', label: '圆心经度', type: 'num' },
+    { k: 'GEO_RADIUS_M', label: '围栏半径', unit: '米', type: 'int' },
+    { k: 'LOC_TTL', label: '热点开着时沿用定位', unit: '秒', type: 'int',
+      hint: '防止 STA 断开导致坐标漂移抖动。' },
+    { k: 'LOC_FRESH_MAX', label: '定位“新鲜”上限', unit: '秒', type: 'int' },
+    { k: 'LOC_FALLBACK_TTL', label: '定位不可用时回退', unit: '秒', type: 'int' },
+    { k: 'LOC_LAST_RESORT_TTL', label: '最后兜底时长', unit: '秒', type: 'int',
+      hint: '0 = 严格模式：拿不到定位就不开热点。' }
+  ]},
+  { id: 'ap', title: '热点参数', items: [
+    { k: 'HOTSPOT_SSID', label: 'SSID', type: 'text',
+      hint: '仅在 TetheringManager 开启失败、回退 cmd wifi 时使用。' },
+    { k: 'HOTSPOT_SECURITY', label: '安全类型', type: 'enum',
+      options: ['open', 'wpa2', 'wpa3', 'wpa3_transition', 'owe', 'owe_transition'] },
+    { k: 'HOTSPOT_PASSWORD', label: '密码', type: 'secret' },
+    { k: 'HOTSPOT_BAND', label: '频段', type: 'enum',
+      options: ['2', '5', '6'], labels: ['2.4G', '5G', '6G'] },
+    { k: 'HOTSPOT_CHANNEL_FREQ', label: '强制信道频率', unit: 'MHz', type: 'int',
+      hint: '留空 = 固件自动选。5745 = ch149。' },
+    { k: 'HOTSPOT_CHANNEL_WIDTH', label: '信道带宽', unit: 'MHz', type: 'enum',
+      options: ['20', '40', '80', '160'] }
+  ]},
+  { id: 'addr', title: '手机固定地址', items: [
+    { k: 'PHONE_ALIAS_IP', label: '别名 IP', type: 'text',
+      hint: '留空 = 不改动。热点开启后加到 AP 接口，电脑可直接访问。' },
+    { k: 'PHONE_ALIAS_PREFIX', label: '前缀长度', type: 'int' }
+  ]},
+  { id: 'beh', title: '行为', items: [
+    { k: 'POLL_INTERVAL', label: '轮询间隔', unit: '秒', type: 'int' },
+    { k: 'CLOSE_CONFIRM', label: '关闭确认轮数', unit: '轮', type: 'int',
+      hint: '非温度类条件连续失败几轮才关热点（防抖动）。' }
+  ]},
+  { id: 'vpn', title: '热点走 VPN', items: [
+    { k: 'VPN_SHARE', label: '自动共享', type: 'enum',
+      options: ['auto', 'off'], labels: ['自动', '关闭'] },
+    { k: 'VPN_SHARE_IFACE', label: '指定 VPN 接口', type: 'text',
+      hint: '留空自动挑。装了多个 VPN 时例如 tun0。' },
+    { k: 'VPN_SHARE_DNS', label: 'DNS 劫持目标', type: 'text',
+      hint: 'auto / off / 具体 IPv4。off 会有 DNS 泄漏。' },
+    { k: 'VPN_SHARE_BLOCK_V6', label: '阻断 IPv6 转发', type: 'bool', def: '1', on: '阻断', off: '放行',
+      hint: '防止客户端 v6 绕过 VPN 直接走蜂窝。' },
+    { k: 'VPN_SHARE_IDLE_TEARDOWN', label: '隧道消失后等待', unit: '秒', type: 'int' }
+  ]},
+  { id: 'notify', title: '通知', items: [
+    { k: 'NOTIFY', label: '常驻状态通知', type: 'bool', def: '1', on: '开启', off: '关闭',
+      hint: '由模块自带 App 发原生通知，显示速率和客户端数；改完重启守护生效。' },
+    { k: 'NOTIFY_HIDE_SYSTEM', label: '隐藏系统热点通知', type: 'bool', def: '1', on: '隐藏', off: '保留',
+      hint: '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。' }
+  ]},
+];
+
+function unquote(raw) {
+  const t = String(raw === undefined ? '' : raw).trim();
+  if (t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0]) return t.slice(1, -1);
+  return t;
+}
+function parseConfigText(text) {
+  const norm = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = norm.split('\n');
+  const map = {};
+  lines.forEach((line, i) => {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (m) map[m[1]] = { idx: i, raw: m[2], val: unquote(m[2]) };
+  });
+  return { lines: lines, map: map };
+}
+
+function itemValid(it) {
+  const v = cfgVal(it.k, it.def === undefined ? '' : it.def);
+  if (it.type === 'int') return /^-?\d+$/.test(String(v).trim());
+  if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(String(v).trim());
+  if (it.type === 'enum') return it.options.indexOf(String(v)) >= 0;
+  if (it.type === 'bool') return v === '0' || v === '1';
+  return String(v).indexOf('\n') < 0;
+}
+function anyInvalid() {
+  return SCHEMA.some(g => g.items.some(it => !itemValid(it)));
+}
+
+function fieldHTML(it) {
+  const v = cfgVal(it.k, it.def === undefined ? '' : it.def);
+  const bad = itemValid(it) ? '' : ' bad';
+  let ctrl = '';
+  if (it.type === 'enum') {
+    ctrl = '<div class="seg" style="margin-top:8px">' +
+      it.options.map((o, i) => {
+        const sel = String(v) === o ? ' sel' : '';
+        const label = (it.labels && it.labels[i]) || o;
+        return '<button class="' + (sel ? 'sel' : '') + '" data-act="enum" data-key="' + it.k +
+               '" data-val="' + esc(o) + '">' + esc(label) + '</button>';
+      }).join('') + '</div>';
+  } else if (it.type === 'bool') {
+    ctrl = '<div style="display:flex;align-items:center;gap:12px;margin-top:10px">' +
+      '<button class="sw" role="switch" aria-checked="' + (String(v) === '1') + '" ' +
+      'data-act="bool" data-key="' + it.k + '" aria-label="' + esc(it.label) + '"></button>' +
+      '<span class="small muted">' + (String(v) === '1' ? (it.on || '阻断') : (it.off || '不阻断')) + '</span></div>';
+  } else {
+    const type = it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'number');
+    const mode = it.type === 'int' ? 'numeric' : 'decimal';
+    ctrl = '<div class="field"><input type="' + type + '"' +
+      (it.type === 'int' || it.type === 'num' ? ' inputmode="' + mode + '" step="any"' : '') +
+      ' class="' + bad.trim() + '" data-in="' + it.k + '" placeholder=" "' +
+      ' value="' + esc(v) + '" autocomplete="off" spellcheck="false">' +
+      '<label>' + esc(it.label) + (it.unit ? '（' + esc(it.unit) + '）' : '') + '</label></div>';
+  }
+  return '<div style="margin:0 0 18px">' + ctrl +
+    (it.hint ? '<div class="hint">' + esc(it.hint) + '</div>' : '') +
+    (itemValid(it) ? '' : '<div class="err">格式不对：' +
+      (it.type === 'int' ? '需要整数' : it.type === 'num' ? '需要数字' : '取值非法') + '</div>') +
+    '</div>';
+}
+
+function renderCfg() {
+  const pane = $('#pane-cfg');
+  if (!S.cfg) { pane.innerHTML = '<div class="card"><p class="muted small">正在读取配置…</p></div>'; return; }
+
+  let h = '<div class="card outlined"><div class="card-head"><h2>config.conf</h2>' +
+    '<span class="sub">' + (S.cfg.lines.length) + ' 行</span></div>' +
+    '<p class="small muted">只改你动过的键，注释、顺序、其余内容原样保留。' +
+    '保存前会做 <span class="mono">sh -n</span> 语法校验，并自动备份为 ' +
+    '<span class="mono">config.conf.bak.日期时间</span>。</p></div>';
+
+  SCHEMA.forEach(g => {
+    h += '<div class="sect-title">' + esc(g.title) + '</div><div class="card">';
+    g.items.forEach(it => { h += fieldHTML(it); });
+    h += '</div>';
+  });
+
+  /* 未识别的键 */
+  const known = {};
+  SCHEMA.forEach(g => g.items.forEach(it => { known[it.k] = 1; }));
+  const extra = Object.keys(S.cfg.map).filter(k => !known[k]);
+  if (extra.length) {
+    h += '<div class="sect-title">其它（原样保留）</div><div class="card">';
+    extra.forEach(k => { h += kvHTML(esc(k), esc(S.cfg.map[k].val) || '（空）'); });
+    h += '<p class="small muted" style="margin-top:8px">这些键不在界面里，但保存时不会被改动。</p></div>';
+  }
+
+  h += '<div class="space"></div>';
+  pane.innerHTML = h;
+  localize(pane);
+  updateSavebar();
+}
+
+function setEdit(k, val) {
+  const orig = S.cfg && S.cfg.map[k] ? S.cfg.map[k].val : '';
+  if (val === orig) delete S.edits[k];
+  else S.edits[k] = val;
+  updateSavebar();
+}
+function updateSavebar() {
+  const n = Object.keys(S.edits).length;
+  const bar = $('#savebar');
+  $('#savebar-txt').textContent = n ? trFrag('已修改 ' + n + ' 项') : '';
+  bar.classList.toggle('show', n > 0);
+  const bad = anyInvalid();
+  $$('#savebar button').forEach(b => { if (b.dataset.act !== 'cfg-discard') b.disabled = bad; });
+}
+
+function fmtValue(val, origRaw) {
+  const wasQuoted = /^\s*["']/.test(origRaw || '');
+  const bare = /^[A-Za-z0-9._:\/+\-]+$/.test(val);
+  if (wasQuoted || !bare) return '"' + String(val).replace(/"/g, '') + '"';
+  return String(val);
+}
+function buildConfig() {
+  const lines = S.cfg.lines.slice();
+  Object.keys(S.edits).forEach(k => {
+    const rec = S.cfg.map[k];
+    const raw = k + '=' + fmtValue(S.edits[k], rec ? rec.raw : '');
+    if (rec) lines[rec.idx] = raw;
+    else lines.push(raw);
+  });
+  return lines.join('\n');
+}
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return btoa(bin);
+}
+
+/* =======================================================================
+   日志页
+   ======================================================================= */
+function logCls(line) {
+  if (line.indexOf('\u2713') >= 0) return 'lg-ok';
+  if (line.indexOf('\u2717') >= 0 || /ERR|失败/.test(line)) return 'lg-err';
+  if (line.indexOf('[vpn]') >= 0) return 'lg-vpn';
+  if (line.indexOf('====') >= 0 || line.indexOf('\u00b7') === 0) return 'lg-dim';
+  return '';
+}
+function renderLogShell() {
+  const n = S.logText.split('\n').filter(function (x) { return x !== ''; }).length;
+  $('#pane-log').innerHTML =
+    '<div class="card"><div class="card-head"><h2>运行日志</h2>' +
+      '<span class="sub">' + n + ' 行</span></div>' +
+      '<div class="btn-row">' +
+        '<button class="btn tonal" data-act="log-refresh">' + svg('refresh') + '刷新</button>' +
+        '<button class="btn outlined" data-act="log-err">只看错误</button>' +
+        '<button class="btn ' + (S.logFollow ? 'filled' : 'outlined') + '" data-act="log-follow">' +
+          (S.logFollow ? '跟随中 · 停止' : '实时跟随') + '</button>' +
+      '</div>' +
+      '<pre class="log" id="log-pre"></pre>' +
+      '<p class="small muted" style="margin-top:10px">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span>，' +
+      '守护超过 1200 行会自动滚动到最近 300 行。</p>' +
+    '</div>';
+  localize($('#pane-log'));
+  paintLog();
+}
+function paintLog() {
+  const pre = $('#log-pre');
+  if (!pre) return;
+  const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 48;
+  pre.innerHTML = S.logText.split('\n').map(function (l) {
+    return '<span class="' + logCls(l) + '">' + esc(l) + '</span>';
+  }).join('\n');
+  if (S.logFollow || nearBottom) pre.scrollTop = pre.scrollHeight;
+}
+async function refreshLog(err) {
+  if (err) S.logErr = true;
+  const r = err ? await api('log', 'err') : await api('log', '160');
+  if (r.out !== undefined) S.logText = r.out || '（空）';
+  if (!S.logText) S.logText = '（空）';
+  if (S.tab === 'log') renderLogShell();
+}
+
+/* =======================================================================
+   动作
+   ======================================================================= */
+const lastLine = txt => String(txt || '').trim().split('\n').filter(Boolean).pop() || '';
+
+async function refreshStatus(quiet) {
+  if (!quiet) progOn();
+  const r = await api('status');
+  if (!quiet) progOff();
+  if (!r.out) { if (!quiet) snack('读取状态失败：' + (r.err || '无输出')); return; }
+  S.st = parseKV(r.out);
+  if (S.tab === 'status') renderStatus();
+  if (S.tab === 'ctrl') renderCtrl();
+}
+
+async function doForce(on) {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  setBusy(true, on ? '正在开启热点（10~20 秒）…' : '正在关闭热点…');
+  const r = await api('forceap', on ? 'on' : 'off');
+  setBusy(false);
+  if (r.code === 0) snack(on ? '已进入强制模式' : '已退出强制模式', null, null);
+  else snack('失败：' + (lastLine(r.out) || lastLine(r.err) || ('exit ' + r.code)));
+  await refreshStatus(true);
+}
+
+async function doRestart() {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  setBusy(true, '正在重启守护…');
+  const r = await api('restart');
+  setBusy(false);
+  const m = /PID\s+(\d+)/.exec(r.out || '');
+  if (/已启动/.test(r.out || '')) snack('守护已重启' + (m ? '，PID ' + m[1] : ''));
+  else snack('重启失败：' + (lastLine(r.out) || lastLine(r.err) || ('exit ' + r.code)));
+  await refreshStatus(true);
+}
+
+async function doVpn(cmd) {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  const txt = cmd === 'on' ? '正在下发 VPN 共享…' : cmd === 'off' ? '正在撤销 VPN 共享…' : '正在探测环境…';
+  setBusy(true, txt);
+  const r = await api('vpn', cmd);
+  setBusy(false);
+  if (cmd === 'detect') {
+    S.vpnDetail = r.out || r.err || '(无输出)';
+    renderCtrl();
+  } else {
+    snack(cmd === 'on' ? '已开启热点 VPN 共享' : '已临时关闭（重启失效）');
+    await refreshStatus(true);
+  }
+}
+
+async function doLoc() {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  setBusy(true, '定位中，最多 40 秒…');
+  const r = await api('loc');
+  setBusy(false);
+  const out = String(r.out || '').trim();
+  if (!out || out === 'NONE' || out.indexOf('ERR') === 0) {
+    snack('定位不可用：' + (out || '无输出') + '（室内可到窗边再试）');
+    return;
+  }
+  const p = out.split(',');
+  snack('定位成功：' + (+p[0]).toFixed(6) + ', ' + (+p[1]).toFixed(6) +
+        (p[2] ? '，±' + Math.round(+p[2]) + ' 米' : ''));
+  await refreshStatus(true);
+}
+
+async function doClients() {
+  const r = await api('clients');
+  const kv = parseKV(r.out);
+  kv._raw = r.out;
+  S.clientsHTML = renderClients(kv);
+  S.clientsOpen = true;
+  if (S.tab === 'ctrl') renderCtrl(); else renderStatus();
+}
+
+async function doReadAp() {
+  const r = await api('ap');
+  S.apText = (r.out || r.err || '(无输出)').trim();
+  renderCtrl();
+}
+
+async function saveCfg(restart) {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  if (anyInvalid()) return snack('有字段格式不对，先修好再保存');
+  const text = buildConfig();
+  setBusy(true, '写入配置…');
+  const b = b64encode(text);
+  const w = await run("printf '%s' '" + b + "' | base64 -d > " + TMP_NEW);
+  if (w.code !== 0) {
+    setBusy(false);
+    snack('写入临时文件失败：' + (lastLine(w.err) || lastLine(w.out) || ('exit ' + w.code)));
+    return;
+  }
+  const r = await api('save');
+  setBusy(false);
+  if (/^OK/.test(r.out || '')) {
+    const bk = String(r.out).trim().split(/\s+/)[1] || '';
+    S.edits = {};
+    await loadConfig();
+    rerenderAll();
+    snack('已保存' + (bk ? '（备份 ' + bk.replace(/^.*\//, '') + '）' : '') +
+          (restart ? '' : '，重启守护后生效'), restart ? null : '立即重启', function () { doRestart(); });
+    if (restart) doRestart();
+  } else {
+    snack('保存失败：' + (lastLine(r.out) || lastLine(r.err) || ('exit ' + r.code)));
+  }
+}
+
+/* =======================================================================
+   配置读写
+   ======================================================================= */
+async function loadConfig() {
+  let text = '';
+  if (HAS_KSU) {
+    const r = await api('config');
+    text = r.out || '';
+    if (!text) { snack('读取 config.conf 失败：' + (r.err || '空内容')); }
+  } else {
+    text = demoConfigText();
+  }
+  S.cfgText = text;
+  S.cfg = parseConfigText(text);
+  S.edits = {};
+  renderCfg();
+}
+
+/* =======================================================================
+   事件绑定
+   ======================================================================= */
+function syncAppbarHeight() {
+  const h = $('#appbar').offsetHeight || 64;
+  document.documentElement.style.setProperty('--ab-h', h + 'px');
+}
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  try { localStorage.setItem('ah.theme', t); } catch (e) {}
+}
+function cycleLang() {
+  const order = ['auto', 'zh', 'en', 'ja'];
+  const names = { auto: '语言：跟随系统', zh: '语言：中文', en: 'Language: English', ja: 'Language: 日本語' };
+  LANG = order[(order.indexOf(LANG) + 1) % order.length];
+  try { localStorage.setItem('ah.lang', LANG); } catch (e) {}
+  rerenderAll();
+  snack(names[LANG]);
+}
+function rerenderAll() {
+  if (S.st) { renderStatus(); renderCtrl(); }
+  if (S.cfg) renderCfg();
+  renderLogShell();
+  localize(document.body);
+}
+function cycleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'auto';
+  const next = cur === 'auto' ? 'light' : cur === 'light' ? 'dark' : 'auto';
+  applyTheme(next);
+  snack('主题：' + (next === 'auto' ? '跟随系统' : next === 'light' ? '浅色' : '深色'));
+}
+
+function switchTab(n) {
+  S.tab = n;
+  $$('#tabs .tab').forEach(function (b) { b.classList.toggle('sel', b.dataset.tab === n); });
+  ['status', 'ctrl', 'cfg', 'log'].forEach(function (t) {
+    $('#pane-' + t).classList.toggle('hidden', t !== n);
+  });
+  if (n === 'cfg' && !S.cfg) loadConfig();
+  if (n === 'log') refreshLog(!!S.logErr);
+  window.scrollTo(0, 0);
+}
+
+function bindEvents() {
+  document.addEventListener('click', function (e) {
+    const tabBtn = e.target.closest('.tab[data-tab]');
+    if (tabBtn) { switchTab(tabBtn.dataset.tab); return; }
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act;
+
+    switch (act) {
+      case 'theme': cycleTheme(); break;
+      case 'lang': cycleLang(); break;
+      case 'refresh': refreshStatus(); break;
+      case 'snack-hide': $('#snack').classList.remove('show'); break;
+      case 'busy-hide':
+        S.busy = 0; $('#busy').classList.add('hidden');
+        snack('已转到后台，完成后状态会自动刷新'); break;
+
+      case 'force-on': doForce(true); break;
+      case 'force-off': doForce(false); break;
+      case 'force-toggle':
+        doForce(el.getAttribute('aria-checked') !== 'true'); break;
+      case 'restart': doRestart(); break;
+
+      case 'vpn-on': doVpn('on'); break;
+      case 'vpn-off': doVpn('off'); break;
+      case 'vpn-detect': doVpn('detect'); break;
+
+      case 'loc-now': doLoc(); break;
+      case 'loc-copy': {
+        const fix = parseFix((S.st || {}).lastfix);
+        if (!fix) { snack('还没有可用的定位缓存'); break; }
+        const url = 'https://www.google.com/maps?q=' + fix.lat + ',' + fix.lon;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () { snack('地图链接已复制'); },
+            function () { snack(url); });
+        } else snack(url);
+        break;
+      }
+      case 'geo-use': {
+        const fix = parseFix((S.st || {}).lastfix);
+        if (!fix) { snack('还没有可用的定位缓存'); break; }
+        if (!S.cfg) { loadConfig(); }
+        setTimeout(function () {
+          S.edits.GEO_CENTER_LAT = String(fix.lat);
+          S.edits.GEO_CENTER_LON = String(fix.lon);
+          renderCfg(); switchTab('cfg');
+          snack('已填入围栏圆心，记得保存');
+        }, 60);
+        break;
+      }
+
+      case 'clients': doClients(); break;
+      case 'read-ap': doReadAp(); break;
+      case 'go-log': switchTab('log'); break;
+      case 'go-cfg': switchTab('cfg'); break;
+
+      case 'log-refresh': S.logErr = false; refreshLog(false); break;
+      case 'log-err': S.logErr = true; refreshLog(true); break;
+      case 'log-follow':
+        S.logFollow = !S.logFollow;
+        if (S.logFollow) refreshLog(!!S.logErr);
+        renderLogShell();
+        break;
+
+      case 'enum':
+        setEdit(el.dataset.key, el.dataset.val);
+        (function () { const y = window.scrollY; renderCfg(); window.scrollTo(0, y); })();
+        break;
+      case 'bool':
+        setEdit(el.dataset.key, el.getAttribute('aria-checked') === 'true' ? '0' : '1');
+        (function () { const y = window.scrollY; renderCfg(); window.scrollTo(0, y); })();
+        break;
+
+      case 'cfg-discard':
+        S.edits = {}; renderCfg();
+        snack('已放弃修改'); break;
+      case 'cfg-save': saveCfg(false); break;
+      case 'cfg-save-restart': saveCfg(true); break;
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    const k = e.target && e.target.dataset ? e.target.dataset.in : null;
+    if (!k) return;
+    setEdit(k, e.target.value);
+    const it = findItem(k);
+    if (it) e.target.classList.toggle('bad', !itemValid(it));
+  });
+
+  document.addEventListener('change', function (e) {
+    const k = e.target && e.target.dataset ? e.target.dataset.in : null;
+    if (!k) return;
+    const y = window.scrollY;
+    renderCfg();
+    window.scrollTo(0, y);
+  });
+
+  window.addEventListener('scroll', function () {
+    $('#appbar').classList.toggle('scrolled', window.scrollY > 4);
+  }, { passive: true });
+}
+
+function findItem(k) {
+  for (let i = 0; i < SCHEMA.length; i++) {
+    const g = SCHEMA[i];
+    for (let j = 0; j < g.items.length; j++) if (g.items[j].k === k) return g.items[j];
+  }
+  return null;
+}
+
+/* =======================================================================
+   预览模式（没有 KernelSU 桥时用来查看布局）
+   ======================================================================= */
+const DEMO_RAW = {
+  MIN_BATTERY_LEVEL: '50',
+  MAX_BATTERY_TEMP_C: '45', MAX_SKIN_TEMP_C: '55', MAX_DIE_TEMP_C: '90',
+  DIE_HARD_C: '95', DIE_WIN: '300', DIE_AVG_N: '10',
+  GEO_CENTER_LAT: '39.90870000', GEO_CENTER_LON: '116.39750000', GEO_RADIUS_M: '300',
+  LOC_TTL: '900', LOC_FRESH_MAX: '600', LOC_FALLBACK_TTL: '1800', LOC_LAST_RESORT_TTL: '43200',
+  HOTSPOT_SSID: '"DEMO-SSID"', HOTSPOT_SECURITY: '"wpa2"',
+  HOTSPOT_PASSWORD: '"example-pass"', HOTSPOT_BAND: '"5"',
+  HOTSPOT_CHANNEL_FREQ: '5745', HOTSPOT_CHANNEL_WIDTH: '80',
+  PHONE_ALIAS_IP: '"192.168.1.1"', PHONE_ALIAS_PREFIX: '24',
+  POLL_INTERVAL: '30', CLOSE_CONFIRM: '2',
+  VPN_SHARE: 'auto', VPN_SHARE_IFACE: '""', VPN_SHARE_DNS: 'auto',
+  VPN_SHARE_BLOCK_V6: '1', VPN_SHARE_IDLE_TEARDOWN: '120',
+  NOTIFY: '1', NOTIFY_HIDE_SYSTEM: '1'
+};
+function demoConfigText() {
+  let out = '# 预览模式示例配置（不是真实文件）\n\n';
+  SCHEMA.forEach(function (g) {
+    out += '# ---------- ' + g.title + ' ----------\n';
+    g.items.forEach(function (it) { out += it.k + '=' + (DEMO_RAW[it.k] !== undefined ? DEMO_RAW[it.k] : '""') + '\n'; });
+    out += '\n';
+  });
+  return out;
+}
+function loadDemo() {
+  const now = Math.floor(Date.now() / 1000);
+  S.st = {
+    now: String(now), alive: '1', pid: '22886', force: '0', owned: '1',
+    ap: 'wlan2', ap_up: '1', clients: '2',
+    alias_ip: '10.0.0.15 192.168.1.1', alias_cfg: '192.168.1.1',
+    batt_status: 'Charging', batt_level: '75', batt_temp: '36.0',
+    last_charge: '[11-29 11:26:28] \u2713 \u5df2\u63a5\u7535(2), \u7535\u91cf 75% > 50% (\u529f\u7387 12.4W)',
+    last_temp: '[11-29 11:26:30] \u2713 \u6e29\u5ea6 \u7535\u6c60 36.0\u2103 / \u673a\u8eab 41.2\u2103 / \u82af\u7247 \u574778\u2103(\u77ac80\u2103)',
+    last_geo: '[11-29 11:26:32] \u2713 \u4f4d\u7f6e(fused) 39.9087000,116.3975000 \u5728 300m \u5185',
+    last_act: '[11-29 11:26:35] \u00b7 \u6761\u4ef6\u6ee1\u8db3\uff0c\u70ed\u70b9\u4fdd\u6301\uff08\u672c\u811a\u672c\u5f00\u542f\uff09',
+    lastfix: (now - 90) + ' 39.9087000 116.3975000',
+    vpn_off: '0', vpn_rules: '3', vpn_iface: 'tun0',
+    vpn_state: (now - 120) + '|tun0|tun0|198.19.255.254|wlan2|auto/1',
+    cfg_mtime: String(now - 3600), log_lines: '312', poll: '30', geo_r: '300'
+  };
+  S.logText = [
+    '[11-29 11:25:49] [vpn] \u2713 \u5df2\u5171\u4eab\uff1awlan2 \u2192 tun0\uff08\u8868 tun0\uff09\uff0cDNS 198.19.255.254\uff0cIPv6 1 \u62e6\u622a',
+    '[11-29 11:26:28] ================ \u5b88\u62a4\u542f\u52a8 ================',
+    '[11-29 11:26:28] \u56f4\u680f 39.90870000,116.39750000 r=300m | \u7535\u91cf>50% | \u7535\u6c6045\u2103 \u673a\u8eab55\u2103 \u82af\u724790\u2103 | \u95f4\u9694 30s',
+    '[11-29 11:26:28] \u2713 \u5df2\u63a5\u7535(2), \u7535\u91cf 75% > 50% (\u529f\u7387 12.4W)',
+    '[11-29 11:26:30] \u2713 \u6e29\u5ea6 \u7535\u6c60 36.0\u2103 / \u673a\u8eab 41.2\u2103 / \u82af\u7247 \u574778\u2103(\u77ac80\u2103)',
+    '[11-29 11:26:32] \u2713 \u4f4d\u7f6e(fused) 39.9087000,116.3975000 \u5728 300m \u5185',
+    '[11-29 11:26:33] \u2713 \u70ed\u70b9\u5df2\u5f00\u542f\uff08\u6807\u8bb0\u4e3a\u672c\u811a\u672c\u5f00\u542f\uff09',
+    '[11-29 11:26:33] \u2713 \u5df2\u4e3a wlan2 \u6dfb\u52a0\u56fa\u5b9a\u5730\u5740 192.168.1.1',
+    '[11-29 11:26:33] \u2713 \u5df2\u6dfb\u52a0\u8def\u7531 192.168.1.0/24 \u2192 local_network',
+    '[11-29 11:26:34] \u2713 \u9632\u706b\u5899\u5df2\u653e\u884c 10.0.0.0/24 \u2192 8022',
+    '[11-29 11:26:35] \u00b7 \u6761\u4ef6\u6ee1\u8db3\uff0c\u70ed\u70b9\u4fdd\u6301\uff08\u672c\u811a\u672c\u5f00\u542f\uff09',
+    '[11-29 11:26:49] [vpn] \u2713 \u5df2\u5171\u4eab\uff1awlan2 \u2192 tun0\uff08\u8868 tun0\uff09\uff0cDNS 198.19.255.254\uff0cIPv6 1 \u62e6\u622a',
+    '[11-29 11:27:05] \u2717 \u673a\u8eab\u6e29\u5ea6 55.8\u2103 > 55\u2103',
+    '[11-29 11:27:05] \u00b7 \u70ed\u70b9\u72b6\u6001\uff1a\u5df2\u5173\u95ed',
+    '[11-29 11:28:19] [vpn] \u00b7 \u624b\u52a8\u5173\u95ed\u5171\u4eab\uff08\u4e34\u65f6\uff0c\u91cd\u542f\u6216 vpn on \u89e3\u9664\uff09'
+  ].join('\n');
+  S.cfgText = demoConfigText();
+  S.cfg = parseConfigText(S.cfgText);
+  renderStatus();
+  renderCtrl();
+  renderCfg();
+  renderLogShell();
+}
+
+/* ---------------- 启动 ---------------- */
+(function boot() {
+  let t = 'auto';
+  try { t = localStorage.getItem('ah.theme') || 'auto'; } catch (e) {}
+  applyTheme(t);
+  try { LANG = localStorage.getItem('ah.lang') || 'auto'; } catch (e) {}
+  bindEvents();
+  localize(document.body);
+  syncAppbarHeight();
+  window.addEventListener('resize', syncAppbarHeight);
+  window.addEventListener('orientationchange', function () { setTimeout(syncAppbarHeight, 120); });
+
+  if (HAS_KSU) {
+    refreshStatus(false)
+      .then(function () { return loadConfig(); })
+      .then(function () { rerenderAll(); });
+    S.pollTimer = setInterval(function () {
+      if (document.hidden || S.busy) return;
+      if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus(true);
+    }, 6000);
+    S.followTimer = setInterval(function () {
+      if (document.hidden || S.busy) return;
+      if (S.tab === 'log' && S.logFollow) refreshLog(!!S.logErr);
+    }, 3000);
+  } else {
+    loadDemo();
+  }
+})();
+</script>
+</body>
+</html>
