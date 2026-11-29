@@ -136,7 +136,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
-| 1.15 | **修**：客户端管控只封了 IPv4，被拒设备仍可经热点下发的公网 IPv6 上网 —— `clients.sh` 现在把 `AH_CLIENTS` 链镜像到 `ip6tables`；`clients.sh status` 增加 v4/v6 的 DROP 计数，并修正「`clients.allow` 不存在时误报允许」 |
+| 1.15 | **修**：客户端管控只封了 IPv4，被拒设备仍可经热点下发的公网 IPv6 上网 —— `clients.sh` 现在把 `AH_CLIENTS` 链镜像到 `ip6tables`；`clients.sh status` 增加 v4/v6 的 DROP 计数，并修正「`clients.allow` 不存在时误报允许」；WebUI 端口转发表单改成两列网格（原来一行硬塞 5 个元素，窄屏会挤成三行，且分段按钮比输入框矮 16px） |
 | 1.14 | WebUI 新增「设备」页，把客户端管控、端口转发、统计、备份全部搬进图形界面（`api.sh dev` / `devact`）；新增**受限提示页**：白名单开启后未授权设备访问 HTTP 会被 DNAT 到 `portal/index.html`（`tools/portal.sh`，toybox `nc`）；白名单默认**关闭** |
 | 1.13 | 客户端管控（白名单 / 上限 / 踢人）、LAN 端口转发、按天耗电统计、配置备份恢复，并集成进守护循环；新增 [docs/15](docs/15-advanced.md) |
 | 1.12 | 跨 ROM 兼容层：`su <uid>` 能力探测（Magisk 下降级并提示）、`cmd wifi` 能力缓存、温度源 `mType=3` 兜底、SoC 热区白名单扩展（MTK/Exynos/通用簇）；WebUI 活动类依次尝试 KernelSU Next / KernelSU / APatch。新增 [docs/14 移植与兼容](docs/14-portability.md) |

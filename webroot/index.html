@@ -277,6 +277,15 @@ html[data-theme="dark"] .hero-cell{background:rgba(0,0,0,.18)}
 .seg button.sel{background:var(--m3-secondary-container);color:var(--m3-on-secondary-container)}
 .seg button:active{filter:brightness(.94)}
 
+/* ---------- 端口转发表单：两列网格 ---------- */
+/* 原来是一行 flex 硬塞 5 个元素（40px 的 seg + 三个 56px 输入框 + 按钮），
+   窄屏必然换行、且 seg 比输入框矮 16px，看起来像错位。改网格后左右对齐、行高一致。 */
+.pf-form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;align-items:stretch}
+.pf-form .field{margin-top:0}
+.pf-form .full{grid-column:1 / -1}
+.seg.lg{height:56px;border-radius:12px}
+.seg.lg button{height:auto;align-self:stretch;font-size:14px}
+
 /* ---------- 输入框 ---------- */
 .field{position:relative;margin-top:6px}
 .field input{
@@ -1287,8 +1296,8 @@ function renderDev() {
   h += kvHTML('监听端口', 'tcp/' + esc(k.portal_port || '8088'));
 
   h += '<hr class="sep">';
-  h += '<div style="display:flex;align-items:flex-end;gap:10px">' +
-       '<div class="field" style="flex:1"><input id="dev-max" type="number" min="0" step="1" placeholder=" " ' +
+  h += '<div style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap">' +
+       '<div class="field" style="flex:1 1 160px"><input id="dev-max" type="number" min="0" step="1" placeholder=" " ' +
        'value="' + esc(k.max_clients || '0') + '"><label>客户端上限（0 = 不限）</label></div>' +
        '<button class="btn tonal" data-act="dev-max-save">' + svg('check') + '应用</button></div>';
 
@@ -1317,8 +1326,8 @@ function renderDev() {
     });
   }
   h += '<hr class="sep">' +
-       '<div style="display:flex;align-items:flex-end;gap:8px">' +
-       '<div class="field" style="flex:1"><input id="dev-mac" type="text" placeholder=" " autocomplete="off" ' +
+       '<div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">' +
+       '<div class="field" style="flex:1 1 160px"><input id="dev-mac" type="text" placeholder=" " autocomplete="off" ' +
        'spellcheck="false"><label>手动输入 MAC（aa:bb:cc:11:22:33）</label></div>' +
        '<button class="btn tonal" data-act="dev-allow">' + svg('check') + '放行</button>' +
        '<button class="btn outlined" data-act="dev-kick">' + svg('close') + '封禁</button>' +
@@ -1367,25 +1376,24 @@ function renderDev() {
   } else {
     h += '<p class="small muted" style="margin-top:8px">还没有规则。</p>';
   }
-  h += '<hr class="sep">' +
-       '<div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">' +
-       '<div class="seg" role="radiogroup" aria-label="协议" style="flex:0 0 auto">' +
+  h += '<hr class="sep"><div class="pf-form">' +
+       '<div class="seg lg" role="radiogroup" aria-label="协议">' +
        ['tcp', 'udp'].map(function (p) {
          const on = S.pfProto === p;
          return '<button role="radio" aria-checked="' + on + '" class="' +
                 (on ? 'sel' : '') + '" data-act="pf-proto" data-val="' + p + '">' +
                 p.toUpperCase() + '</button>';
        }).join('') + '</div>' +
-       '<div class="field" style="flex:1 1 96px"><input id="pf-lport" type="number" min="1" max="65535" placeholder=" " ' +
+       '<div class="field"><input id="pf-lport" type="number" min="1" max="65535" placeholder=" " ' +
        'inputmode="numeric" data-dev="pf-lport" value="' + esc(draft('pf-lport')) +
        '"><label>手机端口</label></div>' +
-       '<div class="field" style="flex:1 1 120px"><input id="pf-dip" type="text" placeholder=" " ' +
+       '<div class="field"><input id="pf-dip" type="text" placeholder=" " ' +
        'data-dev="pf-dip" value="' + esc(draft('pf-dip', peerIp())) +
        '"><label>目标 IP</label></div>' +
-       '<div class="field" style="flex:1 1 96px"><input id="pf-dport" type="number" min="1" max="65535" placeholder=" " ' +
+       '<div class="field"><input id="pf-dport" type="number" min="1" max="65535" placeholder=" " ' +
        'inputmode="numeric" data-dev="pf-dport" value="' + esc(draft('pf-dport')) +
        '"><label>目标端口</label></div>' +
-       '<button class="btn tonal" data-act="dev-pf-add">' + svg('check') + '添加</button>' +
+       '<button class="btn filled full" data-act="dev-pf-add">' + svg('check') + '添加</button>' +
        '</div></div>';
 
   /* ---- 统计 ---- */
