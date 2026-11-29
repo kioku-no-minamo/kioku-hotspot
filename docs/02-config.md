@@ -28,6 +28,11 @@
 | `PHONE_ALIAS_PREFIX` | `24` | 上面的前缀长度 |
 | `CLOSE_CONFIRM` | `2` | 非温度类条件连续失败几轮才关闭热点（防抖动误关） |
 | `POLL_INTERVAL` | `30` | 轮询间隔（秒） |
+| `AIRPLANE_GUARD` | `1` | 飞行模式守护：飞行模式打开时接管，**优先级高于强制模式** |
+| `AIRPLANE_OFF_HOTSPOT` | `1` | 飞行模式下关闭热点（`0` = 只关射频，保留热点） |
+| `AIRPLANE_OFF_WIFI` | `1` | 飞行模式下关闭 Wi-Fi 射频 |
+| `AIRPLANE_OFF_BT` | `1` | 飞行模式下关闭蓝牙 |
+| `AIRPLANE_OFF_DATA` | `1` | 飞行模式下关闭移动数据 |
 
 修改后需重启守护（见 [日常操作](03-operations.md)），配置在守护启动时一次性读取。
 

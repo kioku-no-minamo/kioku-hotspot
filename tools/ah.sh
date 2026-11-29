@@ -89,7 +89,12 @@ cmd_status() {
   local owned
   [ "$(r "test -f $T/auto_hotspot.owned && echo 1")" = "1" ] && owned="有（脚本开启）" || owned="无"
 
+  local apm apg
+  apm=$(r "settings get global airplane_mode_on")
+  [ "$apm" = "1" ] && apm="开启" || apm="关闭"
+  apg=$(r "grep -q '^AIRPLANE_GUARD=0' $MOD/config.conf 2>/dev/null && echo 关闭 || echo 开启")
   echo "模式    强制: $force    所有权标记: $owned"
+  echo "飞行模式  $apm    守护: $apg"
   echo "守护    $alive"
   echo "电池    ${batt:-?} ${lvl:-?}%    机身 ${skin:-?}℃"
   echo "热点    $hs    客户端: ${ncli} 台"

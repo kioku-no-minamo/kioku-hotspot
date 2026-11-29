@@ -575,8 +575,10 @@ enable_hotspot() {
 }
 
 disable_hotspot() {
+  local cause="$1"
   # 竞态保护：如果这期间已进入强制模式，就别关
-  if [ -f "$FORCE_FILE" ]; then
+  # 例外：飞行模式守护（cause=airplane）优先级高于强制模式，必须关
+  if [ -f "$FORCE_FILE" ] && [ "$cause" != "airplane" ]; then
     log "· force mode active, cancelling hotspot shutdown"
     return 0
   fi
@@ -598,6 +600,79 @@ disable_hotspot() {
     log "✓ hotspot disabled"
     log_group act "off" "· hotspot state: off"
   fi
+}
+
+# ---------------- 飞行模式守护 ----------------
+# 飞行模式一旦打开：热点让位（优先级高于强制模式），并把 Wi-Fi / 蓝牙 / 移动数据关掉。
+# 飞行模式关闭后自动恢复原逻辑（强制模式会重新开热点）。
+airplane_on() {
+  local v
+  v=$(settings get global airplane_mode_on 2>/dev/null)
+  case "$v" in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  # 设置项读不到时，改问 connectivity 服务
+  v=$(cmd connectivity airplane-mode 2>/dev/null)
+  case "$v" in
+    enabled)  return 0 ;;
+    disabled) return 1 ;;
+  esac
+  return 1
+}
+
+# 关掉某一路射频（已经是关闭状态就连命令都不发）
+airplane_radio_off() {
+  case "$1" in
+    wifi)
+      case "$(cmd wifi status 2>/dev/null)" in
+        *"Wifi is enabled"*)
+          log "· ✈ airplane mode: turning Wi-Fi off"
+          svc wifi disable >/dev/null 2>&1 || cmd wifi set-wifi-enabled disabled >/dev/null 2>&1
+          ;;
+      esac ;;
+    bt)
+      case "$(settings get global bluetooth_on 2>/dev/null)" in
+        1)
+          log "· ✈ airplane mode: turning Bluetooth off"
+          svc bluetooth disable >/dev/null 2>&1
+          ;;
+      esac ;;
+    data)
+      case "$(settings get global mobile_data 2>/dev/null)" in
+        1)
+          log "· ✈ airplane mode: turning mobile data off"
+          svc data disable >/dev/null 2>&1
+          ;;
+      esac ;;
+  esac
+  return 0
+}
+
+# 返回 0 = 飞行模式已接管，本轮跳过；返回 1 = 继续按原逻辑走
+airplane_guard() {
+  if [ "${AIRPLANE_GUARD:-1}" != "1" ] || ! airplane_on; then
+    # 清掉去重状态，下次进入飞行模式能重新记一行
+    [ -f "$STATE_DIR/air" ] && rm -f "$STATE_DIR/air"
+    return 1
+  fi
+
+  log_group air "on" "· ✈ airplane mode on: hotspot held off, radios released"
+
+  if is_hotspot_on; then
+    if [ "${AIRPLANE_OFF_HOTSPOT:-1}" = "1" ] || [ -f "$OWNED" ] || [ -f "$FORCE_FILE" ]; then
+      log "→ airplane mode: disabling hotspot (force mode overridden)"
+      disable_hotspot airplane
+    else
+      log_group air "manual" "· ✈ hotspot was opened manually, left alone (AIRPLANE_OFF_HOTSPOT=0)"
+    fi
+  fi
+
+  [ "${AIRPLANE_OFF_WIFI:-1}" = "1" ] && airplane_radio_off wifi
+  [ "${AIRPLANE_OFF_BT:-1}" = "1" ] && airplane_radio_off bt
+  [ "${AIRPLANE_OFF_DATA:-1}" = "1" ] && airplane_radio_off data
+
+  return 0
 }
 
 # ---------------- 主循环 ----------------
@@ -630,6 +705,13 @@ is_hotspot_on && apply_alias
 i=0
 fail_count=0
 while true; do
+  # ---------- 飞行模式守护：优先级最高，连强制模式也让位 ----------
+  if airplane_guard; then
+    fail_count=0
+    sleep "$POLL_INTERVAL"
+    continue
+  fi
+
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
   if [ -f "$FORCE_FILE" ]; then
     fail_count=0

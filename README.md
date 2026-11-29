@@ -20,6 +20,7 @@ A KernelSU-based Android module that turns the hotspot on automatically only whe
 | SSH allow-list | The hotspot subnet is inserted into the `TERMUX_SSHD` allow-list automatically |
 | Reusable location | `loc` / `loc --raw` returns the current coordinates at any time |
 | Force mode | `ah on` / `ah off` — keep the hotspot on regardless of conditions until you switch it off |
+| Airplane-mode guard | Turning airplane mode on overrides force mode: the hotspot is closed and Wi-Fi / Bluetooth / mobile data are switched off; turning it off restores the normal logic (force mode re-opens the hotspot) |
 | Single entry point | `ah` subcommands: status / on / off / restart / log / loc / clients / ap / pcip / vpn |
 | Hotspot over VPN | When a VPN is detected, hotspot clients' **traffic and DNS** are pushed into the tunnel, with optional IPv6 blocking to prevent leaks; controlled at any time with `ah vpn` |
 | Client control | Allow-list / client limit / kick, all implemented with `iptables -m mac`; **off by default** (anyone with the password can join) — turn it on when you want "my devices only" |

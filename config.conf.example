@@ -103,3 +103,19 @@ PORTFWD_ENABLE=1
 
 # ============ 使用统计 ============
 STATS_ENABLE=1
+
+# ============ 飞行模式守护 ============
+# 1 = 检测到飞行模式打开时强制接管：关闭热点（优先级高于强制模式，即使 /data/local/tmp/
+#     auto_hotspot.force 存在也照关），并把 Wi-Fi / 蓝牙 / 移动数据一起关掉。
+#     飞行模式关闭后自动恢复原逻辑（强制模式下会重新开热点）。
+# 判定发生在每轮轮询，实际反应延迟约等于 POLL_INTERVAL（默认 30 秒）。
+AIRPLANE_GUARD=1
+
+# 1 = 飞行模式时关掉热点（包括手动打开的热点）。设 0 = 只关射频、不碰热点。
+AIRPLANE_OFF_HOTSPOT=1
+# 1 = 飞行模式时关闭 Wi-Fi 射频（否则守护为了定位会自己把 Wi-Fi 打开）
+AIRPLANE_OFF_WIFI=1
+# 1 = 飞行模式时关闭蓝牙
+AIRPLANE_OFF_BT=1
+# 1 = 飞行模式时关闭移动数据
+AIRPLANE_OFF_DATA=1
