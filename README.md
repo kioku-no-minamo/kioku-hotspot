@@ -142,6 +142,21 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 - 仓库里只提交 `config.conf.example`（坐标 `0.0`、密码 `CHANGE_ME`），`.gitignore` 已排除 `config.conf`
 - 分享排障日志前，先删掉 `围栏 ...` 那行和 `✓ 位置 ...` 坐标行
 
+## 开发说明
+
+本项目由作者独立设计，并在 AI 编程助手辅助下完成。
+
+- 架构设计、判定逻辑、调试排障：作者
+- 部分代码编写、文档整理、重构：AI 辅助，经作者审阅与实测
+- 所有代码均在真实设备（OnePlus 15T / Android 16 / KernelSU）上运行验证
+
+AI 是工具，责任在人。程序的正确性与安全性由作者负责。
+
+## 许可
+
+本项目以 [GNU General Public License v3.0](LICENSE) 发布。
+你可以自由使用、修改、分发；若分发修改版，须同样以 GPL-3.0 开源。
+
 ---
 
-*最后更新：2026-11-29（v1.6：热点流量走 VPN）*
+*最后更新：2026-11-29（v1.11）*

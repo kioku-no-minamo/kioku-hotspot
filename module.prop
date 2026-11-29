@@ -2,5 +2,5 @@ id=auto_hotspot
 name=Auto Hotspot Trigger
 version=1.11 (2026-11-29)
 versionCode=11
-author=M
+author=Meng
 description=Opens the hotspot automatically when charging, battery, temperature and location all pass (TetheringManager path); phone keeps 192.168.1.1 inside. Ships VPN sharing, a Material 3 WebUI, a home-screen icon and a persistent status notification. UI/notification follow the system language (zh/ja/en).
