@@ -65,10 +65,15 @@ NOTIFY=1
 NOTIFY_HIDE_SYSTEM=1
 
 # ============ 客户端管控（默认关闭） ============
-# 1 = 白名单模式：只放行 clients.allow 中列出的 MAC
+# 1 = 白名单模式：只放行 clients.allow 里列出的 MAC（默认关：知道密码的设备都能连）
 CLIENT_WHITELIST=0
 # 客户端数量上限，0 = 不限；超出后新设备会被拒绝（拿不到 DHCP、无法转发）
 MAX_CLIENTS=0
+# 1 = 未授权设备访问任意网页时，重定向到模块内的受限提示页（需同时开启 CLIENT_WHITELIST）
+#     只放行 DHCP / DNS / 提示页端口，其余全部丢弃
+CLIENT_PORTAL=1
+# 受限提示页监听端口（只绑定热点 AP 接口，不对外网开放）
+PORTAL_PORT=8088
 
 # ============ 端口转发（无规则时不产生任何效果） ============
 PORTFWD_ENABLE=1

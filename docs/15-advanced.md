@@ -1,10 +1,11 @@
-# 客户端管控 / 端口转发 / 统计 / 备份
+# 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份
 
 > [← 返回 README](../README.md) [← 跨 ROM / 跨设备兼容性](14-portability.md)
 
 ---
 
-本文的四个功能**默认全部处于"关闭/无效"状态**，不配置就不产生任何副作用。
+这些功能**默认都不产生副作用**：客户端管控默认关（知道密码就能连）、端口转发默认没有规则、
+统计只是记账；受限提示页虽然有开关，但只有在「白名单开启 + 确实有未授权设备」时才会真的启动。
 
 ## 1. 客户端管控（白名单 / 上限 / 踢人）
 
@@ -43,6 +44,59 @@ ah clients unkick AA:BB:CC:DD:EE:FF         # 立即解封
 - 允许列表 = **已连接设备 ∩ 白名单**；白名单设备接入后，下一轮（≤30s）自动放行
 - `mode` / `max` 会**写回 `config.conf`**，重启后仍生效
 - 关掉 `mode` 且 `max 0` 且无封禁 → 链会被自动删除，回到完全放行
+
+### 未授权设备的重定向（受限提示页）
+
+`CLIENT_PORTAL=1`（默认）时，白名单一旦开启，**不在白名单里的设备访问任意网页都会被转到一个本地说明页**，
+而不是干等超时。页面在 `portal/index.html`，文案可以自己改。
+
+```
+未授权设备
+  ├ DHCP   udp/67      放行   ← 先得拿到地址，才谈得上显示页面
+  ├ DNS    udp/tcp 53  放行   ← 域名能解析，浏览器才会真的发出 HTTP 请求
+  ├ HTTP   tcp/80      nat DNAT → AP_IP:8088（提示页）
+  ├ 提示页  tcp/8088    放行
+  └ 其余                DROP（含 443，见下面的「限制」）
+```
+
+实际下发的规则（`tools/clients.sh apply`，只在「白名单开 + 确有被拒设备」时才建）：
+
+```bash
+# filter：对每个被拒 MAC 先放行 DHCP / DNS / 提示页端口，其余由链尾 DROP 兜底
+iptables -A AH_CLIENTS -m mac --mac-source 02:00:00:00:00:02 -p udp --dport 67 -j RETURN
+iptables -A AH_CLIENTS -m mac --mac-source 02:00:00:00:00:02 -p udp --dport 53 -j RETURN
+iptables -A AH_CLIENTS -m mac --mac-source 02:00:00:00:00:02 -p tcp --dport 8088 -j RETURN
+
+# nat：访问 80 端口一律转到提示页
+iptables -t nat -N AH_PORTAL
+iptables -t nat -A AH_PORTAL -m mac --mac-source 02:00:00:00:00:02 -p tcp --dport 80 \
+    -j DNAT --to-destination 192.168.43.1:8088
+iptables -t nat -I PREROUTING 1 -i wlan2 -j AH_PORTAL
+```
+
+提示页由 `tools/portal.sh` 用系统自带的 toybox `nc` 提供（`nc -l -p 8088 -s AP_IP`），
+只绑定热点接口，不装 nginx、也不常驻多余进程：
+
+```bash
+ah clients portal on       # 开启重定向（写回 CLIENT_PORTAL=1）
+ah clients portal off      # 关闭：被拒设备直接断网
+sh tools/portal.sh status  # 服务是否在跑、页面多大
+```
+
+实测（本机 wlan2 = `192.168.43.1`，连发三次）：
+
+```
+$ curl -s -o /dev/null -w '%{http_code} %{size_download} %{content_type}\n' http://192.168.43.1:8088/
+200 2413 text/html; charset=utf-8
+（三次内容 md5 一致）
+```
+
+**限制 / 说明**
+
+- 只拦 **80 端口**。`https://`（443）会被直接丢弃，浏览器表现为转圈/超时 —— 本地页面没法冒充 TLS。
+- Android / Windows 的「联网检测」走明文 HTTP（如 `connectivitycheck.gstatic.com/generate_204`），
+  被转到我们页面后返回 200 而非 204，系统会弹「此网络需要登录」并允许点开提示页 —— 顺带的好处。
+- 关掉白名单（`ah clients mode off`）后 `apply` 发现策略不生效，会自动删链并停服务，不留残规则。
 
 ## 2. 端口转发
 
@@ -130,6 +184,54 @@ ah restart                      # 恢复后重启守护生效
 
 > ⚠ 备份包含**精确坐标与热点密码**，请勿外发；`.gitignore` 已排除 `*.tar.gz`? （未排除，若要把备份放仓库目录请先加规则）
 
+## 5. WebUI（「设备」页）
+
+上面这些功能都能在 KernelSU 管理器的模块 WebUI 里点，不用敲命令。
+打开模块 → 标签栏第 4 个「设备」：
+
+| 卡片 | 能做什么 | 落到的脚本 |
+| :--- | :--- | :--- |
+| 客户端访问控制 | 白名单开关、受限提示页开关、客户端上限 | `clients.sh mode / portal / max` |
+| 在线设备 | 每台的信号与空闲时间、放行、踢出、解封 | `allow / kick / unkick` |
+| 白名单与封禁 | 白名单芯片可单个移除；封禁显示剩余时间 | `deny / unkick` |
+| 端口转发 | 列规则、删规则、新增（协议 / 手机端口 / 目标 IP / 目标端口） | `portfwd.sh add \| del` |
+| 使用统计 | 最近 7 天：时长 / 会话 / 峰值 / 耗电 / 最高温 | `stats.sh report` |
+| 配置备份 | 立即备份、从列表里点恢复（带二次确认） | `backup.sh backup \| restore` |
+
+实现方式：WebUI 只调 `webroot/api.sh` 新增的两个子命令，不复制任何判定逻辑。
+
+```bash
+sh webroot/api.sh dev              # 分段 KV：#sta #allow #block #portfwd #stats #backup #portal
+sh webroot/api.sh devact <动作> …  # whitelist|portal|max|allow|deny|kick|unkick|pfadd|pfdel|backup|restore|statsreset
+```
+
+`dev` 输出示例（热点开着、一台设备在线）：
+
+```
+ifc=wlan2
+whitelist=1
+max_clients=0
+portal=1
+portal_port=8088
+ap_ip=192.168.43.1
+#sta
+sta=02:00:00:00:00:02|-52|1200
+#allow
+allow=02:00:00:00:00:02
+#block
+#portfwd
+pf=1|tcp|8080|192.168.1.2|80
+#stats
+st=2026-11-29|471|1|0|104.0|36.09
+#backup
+bk=ah_backup_20261129_145515.tar.gz|3607|1795935316
+#portal
+portal_line=状态: 未运行
+#end
+```
+
+> 白名单**默认是关的**：知道热点密码就能上网，跟以前一样。想「只认自己人」再去 WebUI 里打开开关。
+
 ## 与守护的集成
 
 | 时机 | 动作 |
@@ -137,6 +239,7 @@ ah restart                      # 恢复后重启守护生效
 | 每轮循环（热点在跑） | `clients apply`、`portfwd apply`（幂等，规则不变则不动） |
 | 热点关闭 | `clients clear`、`portfwd clear` |
 | 每轮 | `stats tick` |
+| 白名单开 + 有被拒设备 | 下 `AH_PORTAL` nat 链并 `portal.sh start`；条件不成立时整条链拆掉 |
 | 强制模式分支 | 同上（同样保证策略与统计生效） |
 
 ## 排障
@@ -147,3 +250,6 @@ ah restart                      # 恢复后重启守护生效
 | 设了上限但没生效 | 上限只影响**新接入**设备；已连接的老设备要等它们断开重连 |
 | 端口转发不生效 | `ah portfwd list` 看 nat 规则是否下发；目标设备是否允许该来源；`iptables -S FORWARD \| grep <目标IP>` |
 | 统计数字不动 | `grep STATS_ENABLE config.conf` 是否为 1；`ls /data/local/tmp/ah_stats/` |
+| 被拦设备看不到提示页 | `sh tools/portal.sh status` 是否运行；`iptables -t nat -S AH_PORTAL` 是否有 DNAT；试的是不是 `https://`（只拦 80） |
+| 提示页能开但点不了链接 | 正常：页面里没有外部链接；它只是说明页，不是真正的登录门户 |
+| 拆白名单后还有残规则 | `iptables -S AH_CLIENTS`、`iptables -t nat -S AH_PORTAL`，都应为空；有就 `ah clients apply` 或 `ah restart` |

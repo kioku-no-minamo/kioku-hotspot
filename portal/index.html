@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>访问受限</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+    background: linear-gradient(160deg, #101014, #1b1b22 60%, #24242e);
+    color: #ececf1; padding: 24px;
+  }
+  .card {
+    width: min(560px, 100%); background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.10); border-radius: 22px;
+    padding: 34px 30px; text-align: center;
+    box-shadow: 0 24px 60px rgba(0,0,0,.45);
+  }
+  .badge {
+    width: 64px; height: 64px; margin: 0 auto 18px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 30px;
+    background: rgba(255,138,76,.14); border: 1px solid rgba(255,138,76,.35);
+  }
+  h1 { font-size: 21px; margin: 0 0 10px; font-weight: 650; letter-spacing: .2px; }
+  p  { margin: 0 0 8px; line-height: 1.65; color: #b9b9c6; font-size: 14.5px; }
+  .mac {
+    margin: 18px auto 4px; display: inline-block; padding: 7px 14px; border-radius: 10px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.10);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; color: #ddd;
+  }
+  .tip { margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,.08);
+         font-size: 13px; color: #8d8d9c; }
+  .en { margin-top: 6px; font-size: 12.5px; color: #6f6f7f; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">🔒</div>
+    <h1>此设备未获授权接入</h1>
+    <p>该热点只允许白名单内的设备访问网络。</p>
+    <p>如需使用，请联系热点主人把你的 MAC 加入允许列表。</p>
+    <div class="mac" id="mac">MAC 未知</div>
+    <div class="tip">
+      加入白名单后重新连接即可正常上网。
+      <div class="en">This device is not on the allow-list. Ask the hotspot owner to add your MAC address.</div>
+    </div>
+  </div>
+  <script>
+    // 服务器会在响应头里带 X-Client-MAC，前端如有需要可读取；这里仅做占位展示
+    var m = new URLSearchParams(location.search).get('mac');
+    if (m) document.getElementById('mac').textContent = m;
+  </script>
+</body>
+</html>

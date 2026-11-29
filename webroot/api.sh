@@ -152,11 +152,102 @@ do_save() {
   fi
 }
 
+# ---- 设备页：一次输出 客户端 / 端口转发 / 统计 / 备份 ----
+do_dev() {
+  local ifc aip f
+  ifc=$(ap_iface)
+  kv ifc "$ifc"
+  kv whitelist "${CLIENT_WHITELIST:-0}"
+  kv max_clients "${MAX_CLIENTS:-0}"
+  kv portal "${CLIENT_PORTAL:-1}"
+  kv portal_port "${PORTAL_PORT:-8088}"
+  aip=""
+  [ -n "$ifc" ] && aip=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1)
+  kv ap_ip "$aip"
+
+  echo "#sta"
+  if [ -n "$ifc" ]; then
+    iw dev "$ifc" station dump 2>/dev/null | awk '
+      /^Station/ { if (m != "") printf "sta=%s|%s|%s\n", m, s, i; m = $2; s = "?"; i = "?"; next }
+      /signal:/ { s = $2 }
+      /inactive time:/ { i = $3 }
+      END { if (m != "") printf "sta=%s|%s|%s\n", m, s, i }'
+  fi
+
+  echo "#allow"
+  if [ -f "$MOD/clients.allow" ]; then
+    awk '{ gsub(/[ \t\r]/, "") }
+         $0 != "" && $0 !~ /^#/ { print "allow=" tolower($0) }' "$MOD/clients.allow" 2>/dev/null
+  fi
+
+  echo "#block"
+  if [ -f "$T/ah_clients.block" ]; then
+    awk -v now="$(date +%s)" '$2 + 0 > now { print "block=" tolower($1) "|" $2 }' \
+      "$T/ah_clients.block" 2>/dev/null
+  fi
+
+  echo "#portfwd"
+  if [ -f "$MOD/portfwd.conf" ]; then
+    awk -F'[:>]' '/^[ \t]*(#|$)/ { next }
+                 NF >= 4 { n++; printf "pf=%d|%s|%s|%s|%s\n", n, $1, $2, $3, $4 }' \
+      "$MOD/portfwd.conf" 2>/dev/null
+  fi
+
+  echo "#stats"
+  for f in $(ls -1 "$T"/ah_stats/*.tsv 2>/dev/null | sort | tail -n 7); do
+    set -- $(cat "$f" 2>/dev/null)
+    printf 'st=%s|%s|%s|%s|%s|%s\n' "$(basename "$f" .tsv)" \
+      "${1:-0}" "${2:-0}" "${3:-0}" "${4:-0}" "${5:-0}"
+  done
+
+  echo "#backup"
+  for f in $(ls -1t "$T"/ah_backup_*.tar.gz 2>/dev/null | head -n 8); do
+    printf 'bk=%s|%s|%s\n' "$(basename "$f")" \
+      "$(stat -c %s "$f" 2>/dev/null)" "$(stat -c %Y "$f" 2>/dev/null)"
+  done
+
+  echo "#portal"
+  if [ -x "$MOD/tools/portal.sh" ]; then
+    sh "$MOD/tools/portal.sh" status 2>/dev/null | sed -n '1,2p' | while read -r l; do
+      printf 'portal_line=%s\n' "$l"
+    done
+  fi
+  echo "#end"
+}
+
+# 设备页的动作：全部转给模块里已有的脚本，不在这里复刻逻辑
+do_devact() {
+  local a="$1"
+  [ $# -gt 0 ] && shift
+  case "$a" in
+    whitelist) sh "$MOD/tools/clients.sh" mode "$1" ;;
+    portal)    sh "$MOD/tools/clients.sh" portal "$1" ;;
+    max)       sh "$MOD/tools/clients.sh" max "$1" ;;
+    allow)     sh "$MOD/tools/clients.sh" allow "$1" ;;
+    deny)      sh "$MOD/tools/clients.sh" deny "$1" ;;
+    kick)      sh "$MOD/tools/clients.sh" kick "$1" "${2:-300}" ;;
+    unkick)    sh "$MOD/tools/clients.sh" unkick "$1" ;;
+    apply)     sh "$MOD/tools/clients.sh" apply ;;
+    pfadd)     sh "$MOD/tools/portfwd.sh" add "$1" "$2" "$3" "$4" ;;
+    pfdel)     sh "$MOD/tools/portfwd.sh" del "$1" ;;
+    backup)    sh "$MOD/tools/backup.sh" backup ;;
+    restore)
+      case "${1:-}" in
+        ah_backup_*.tar.gz) sh "$MOD/tools/backup.sh" restore "$T/$1" ;;
+        *) echo "ERR 备份文件名不合法" ; exit 2 ;;
+      esac ;;
+    statsreset) sh "$MOD/tools/stats.sh" reset ;;
+    *) echo "ERR 未知动作: $a" ; exit 2 ;;
+  esac
+}
+
 case "$1" in
   status)   do_status ;;
   config)   cat "$CFG" 2>/dev/null ;;
   save)     do_save ;;
   clients)  do_clients ;;
+  dev)      do_dev ;;
+  devact)   shift; do_devact "$@" ;;
   ap)       dumpsys wifi 2>/dev/null | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>12{exit}' ;;
   loc)      su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null || echo NONE ;;
   log)      shift; do_log "$@" ;;

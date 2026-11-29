@@ -18,6 +18,8 @@ ALLOW=$MODDIR/clients.allow
 BLOCK=/data/local/tmp/ah_clients.block      # 每行：MAC 过期时间戳
 ACTIVE=/data/local/tmp/ah_block_active
 CHAIN=AH_CLIENTS
+NAT_CHAIN=AH_PORTAL
+PORTAL_PORT=${PORTAL_PORT:-8088}
 SIG=/data/local/tmp/ah_clients.sig
 LOG=/data/local/tmp/auto_hotspot.log
 
@@ -31,6 +33,22 @@ ap_iface() {
 
 stations() { iw dev "$(ap_iface)" station dump 2>/dev/null | awk '/^Station/{print $2}'; }
 lc() { echo "$1" | tr 'A-Z' 'a-z'; }
+
+ap_ip() {
+  local ifc; ifc=$(ap_iface); [ -z "$ifc" ] && return 1
+  ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1
+}
+
+# 计算"已连接但不在允许列表"的设备
+build_blocked() {
+  local mac m out=""
+  for mac in $(stations); do
+    m=$(lc "$mac")
+    case " $(build_allowed) " in *" $m "*) continue ;; esac
+    out="$out $m"
+  done
+  echo $out
+}
 
 # 生成"当前允许的 MAC 列表"（空格分隔）
 build_allowed() {
@@ -67,7 +85,7 @@ policy_active() {
 }
 
 apply() {
-  local ifc allowed sig
+  local ifc allowed blocked sig ip portal=0
   ifc=$(ap_iface)
   [ -z "$ifc" ] && { clear; return 0; }
 
@@ -77,20 +95,57 @@ apply() {
     return 0
   fi
 
-  sig="$ifc|$allowed"
+  blocked=$(build_blocked)
+
+  # 白名单 + 开门户：未授权设备保留 DHCP/DNS，但 80 端口被转到受限页面
+  if [ "${CLIENT_WHITELIST:-0}" = "1" ] && [ "${CLIENT_PORTAL:-1}" = "1" ] && [ -n "$blocked" ]; then
+    ip=$(ap_ip)
+    [ -n "$ip" ] && portal=1
+  fi
+
+  sig="$ifc|$allowed|$blocked|$portal"
   [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] && return 0
 
+  # ---- filter 链 ----
   iptables -N $CHAIN 2>/dev/null
   iptables -F $CHAIN 2>/dev/null
   for m in $allowed; do
     iptables -A $CHAIN -m mac --mac-source "$m" -j RETURN 2>/dev/null
   done
+  if [ "$portal" = "1" ]; then
+    for m in $blocked; do
+      # 保留 DHCP / DNS / 受限页面端口，其余全丢
+      iptables -A $CHAIN -m mac --mac-source "$m" -p udp --dport 67 -j RETURN 2>/dev/null
+      iptables -A $CHAIN -m mac --mac-source "$m" -p udp --dport 53 -j RETURN 2>/dev/null
+      iptables -A $CHAIN -m mac --mac-source "$m" -p tcp --dport 53 -j RETURN 2>/dev/null
+      iptables -A $CHAIN -m mac --mac-source "$m" -p tcp --dport "$PORTAL_PORT" -j RETURN 2>/dev/null
+    done
+  fi
   iptables -A $CHAIN -j DROP
   iptables -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
   iptables -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
 
+  # ---- nat 链（把 80 转到受限页面） ----
+  if [ "$portal" = "1" ]; then
+    iptables -t nat -N $NAT_CHAIN 2>/dev/null
+    iptables -t nat -F $NAT_CHAIN 2>/dev/null
+    for m in $blocked; do
+      iptables -t nat -A $NAT_CHAIN -m mac --mac-source "$m" -p tcp --dport 80 \
+        -j DNAT --to-destination "$ip:$PORTAL_PORT" 2>/dev/null
+    done
+    iptables -t nat -C PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null \
+      || iptables -t nat -I PREROUTING 1 -i "$ifc" -j $NAT_CHAIN 2>/dev/null
+    [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" start >/dev/null 2>&1
+    log "受限访问已启用：拒绝 [$(echo $blocked | tr ' ' ',')]，80 端口 → $ip:$PORTAL_PORT"
+  else
+    iptables -t nat -D PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null
+    iptables -t nat -F $NAT_CHAIN 2>/dev/null
+    iptables -t nat -X $NAT_CHAIN 2>/dev/null
+    [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" stop >/dev/null 2>&1
+  fi
+
   echo "$sig" > "$SIG"
-  log "已应用客户端策略：允许 [${allowed:-无}]"
+  log "已应用客户端策略：允许 [${allowed:-无}] 拒绝 [${blocked:-无}]"
 }
 
 clear() {
@@ -102,13 +157,20 @@ clear() {
   fi
   iptables -F $CHAIN 2>/dev/null
   iptables -X $CHAIN 2>/dev/null
+  if [ -n "$ifc" ]; then
+    iptables -t nat -D PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null
+  fi
+  iptables -t nat -F $NAT_CHAIN 2>/dev/null
+  iptables -t nat -X $NAT_CHAIN 2>/dev/null
+  [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" stop >/dev/null 2>&1
   rm -f "$SIG"
 }
 
 show_list() {
   local mac m mark
   echo "接口: $(ap_iface)"
-  echo "模式: 白名单=$([ "${CLIENT_WHITELIST:-0}" = 1 ] && echo 开 || echo 关)  上限=${MAX_CLIENTS:-0}"
+  echo "模式: 白名单=$([ "${CLIENT_WHITELIST:-0}" = 1 ] && echo 开 || echo 关)  上限=${MAX_CLIENTS:-0}  受限页面=$([ "${CLIENT_PORTAL:-1}" = 1 ] && echo 开 || echo 关)"
+  [ -x "$MODDIR/tools/portal.sh" ] && { printf "门户: "; sh "$MODDIR/tools/portal.sh" status 2>/dev/null | head -1; }
   echo "已连接客户端:"
   for mac in $(stations); do
     m=$(lc "$mac")
@@ -164,6 +226,13 @@ case "$1" in
       *) echo "用法: clients.sh mode on|off" >&2; exit 2 ;;
     esac
     . "$MODDIR/config.conf"; apply ;;
+  portal)
+    case "$2" in
+      on|1)  set_cfg CLIENT_PORTAL 1; echo "受限页面：开（未授权设备访问网页会看到提示页）" ;;
+      off|0) set_cfg CLIENT_PORTAL 0; echo "受限页面：关（未授权设备完全断网）" ;;
+      *) echo "用法: clients.sh portal on|off" >&2; exit 2 ;;
+    esac
+    . "$MODDIR/config.conf"; apply ;;
   max)
     case "$2" in
       ''|*[!0-9]*) echo "用法: clients.sh max <N>（0=不限）" >&2; exit 2 ;;
@@ -171,6 +240,6 @@ case "$1" in
     set_cfg MAX_CLIENTS "$2"; echo "客户端上限：$2"
     . "$MODDIR/config.conf"; apply ;;
   *)
-    echo "用法: clients.sh apply|clear|list|status|allow <MAC>|deny <MAC>|kick <MAC> [秒]|unkick <MAC>|mode on|off|max <N>" >&2
+    echo "用法: clients.sh apply|clear|list|status|allow <MAC>|deny <MAC>|kick <MAC> [秒]|unkick <MAC>|mode on|off|max <N>|portal on|off" >&2
     exit 2 ;;
 esac

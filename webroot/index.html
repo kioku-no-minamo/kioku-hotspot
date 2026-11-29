@@ -385,6 +385,10 @@ pre.log{max-height:58vh}
 }
 .banner.info{background:var(--m3-primary-container);color:var(--m3-on-primary-container)}
 .hidden{display:none!important}
+.mini{background:var(--m3-surface-2);border:1px solid var(--m3-outline);border-radius:12px;
+  padding:10px 12px;font:inherit;font-size:13px;color:inherit;min-width:0;flex:1 1 88px;max-width:150px}
+.mini:focus{outline:none;border-color:var(--m3-primary)}
+select.mini{appearance:none;-webkit-appearance:none}
 #pane-cfg{padding-bottom:104px}
 hr.sep{border:0;border-top:1px solid var(--m3-outline-variant);margin:12px 0}
 </style>
@@ -405,6 +409,7 @@ hr.sep{border:0;border-top:1px solid var(--m3-outline-variant);margin:12px 0}
   <button class="tab sel" data-tab="status">状态</button>
   <button class="tab" data-tab="ctrl">控制</button>
   <button class="tab" data-tab="cfg">配置</button>
+  <button class="tab" data-tab="dev">设备</button>
   <button class="tab" data-tab="log">日志</button>
 </nav>
 
@@ -414,6 +419,7 @@ hr.sep{border:0;border-top:1px solid var(--m3-outline-variant);margin:12px 0}
   <section class="pane" id="pane-status"></section>
   <section class="pane hidden" id="pane-ctrl"></section>
   <section class="pane hidden" id="pane-cfg"></section>
+  <section class="pane hidden" id="pane-dev"></section>
   <section class="pane hidden" id="pane-log"></section>
 </main>
 
@@ -813,7 +819,8 @@ const S = {
   pollTimer: null,
   clientsOpen: false,
   vpnDetail: '',
-  apText: ''
+  apText: '',
+  dev: null
 };
 
 function cfgVal(k, d) {
@@ -1106,6 +1113,260 @@ function renderCtrl() {
 
   $('#pane-ctrl').innerHTML = h;
   localize($('#pane-ctrl'));
+}
+
+/* =======================================================================
+   设备页（客户端管控 / 端口转发 / 统计 / 备份）
+   ======================================================================= */
+function parseDev(text) {
+  const d = { kv: {}, sta: [], allow: [], block: [], pf: [], stats: [], bk: [], pl: [] };
+  let sect = 'kv';
+  String(text || '').split('\n').forEach(function (line) {
+    line = line.replace(/\r/g, '').trim();
+    if (!line) return;
+    if (line.charAt(0) === '#') { sect = line.slice(1); return; }
+    const i = line.indexOf('=');
+    if (i <= 0) return;
+    const k = line.slice(0, i), v = line.slice(i + 1);
+    if (sect === 'kv') d.kv[k] = v;
+    else if (sect === 'sta') { const p = v.split('|'); if (p[0]) d.sta.push(p); }
+    else if (sect === 'allow') d.allow.push(v.toLowerCase());
+    else if (sect === 'block') { const p = v.split('|'); if (p[0]) d.block.push(p); }
+    else if (sect === 'portfwd') d.pf.push(v.split('|'));
+    else if (sect === 'stats') d.stats.push(v.split('|'));
+    else if (sect === 'backup') d.bk.push(v.split('|'));
+    else if (sect === 'portal') d.pl.push(v);
+  });
+  return d;
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(+sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? (h + 'h' + String(m).padStart(2, '0') + 'm') : (m + ' 分钟');
+}
+function fmtSize(n) {
+  n = +n || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+
+/* 热点里「电脑」的固定地址：手机别名 IP 的最后一个字节换成 2 */
+function peerIp() {
+  const a = String(cfgVal('PHONE_ALIAS_IP', '') || '');
+  const m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(a);
+  return m ? m[1] + '.2' : '192.168.1.2';
+}
+
+/* 某台设备当前的处置：ok / deny（白名单外）/ blocked（临时封禁） */
+function devState(mac, d) {
+  const m = String(mac).toLowerCase();
+  for (let i = 0; i < d.block.length; i++) if (d.block[i][0] === m) return 'blocked';
+  if (d.kv.whitelist === '1') return d.allow.indexOf(m) >= 0 ? 'ok' : 'deny';
+  return 'ok';
+}
+
+function renderDev() {
+  const pane = $('#pane-dev');
+  const d = S.dev;
+  if (!d) { pane.innerHTML = '<div class="card"><p class="small muted">正在读取设备信息…</p></div>'; return; }
+
+  const k = d.kv;
+  const wl = k.whitelist === '1', pt = k.portal === '1';
+  let h = '';
+
+  if (!HAS_KSU) {
+    h += '<div class="banner"><span>预览模式：下面是示例数据，所有操作都不会执行。</span></div>';
+  }
+
+  /* ---- 访问控制 ---- */
+  h += '<div class="card"><div class="card-head"><h2>客户端访问控制</h2>' +
+       '<span class="chip ' + (wl ? 'on' : '') + '">' + (wl ? '白名单开' : '白名单关') + '</span></div>';
+
+  h += '<div style="display:flex;align-items:center;gap:14px">' +
+       '<p class="small muted" style="flex:1;margin:0">默认<b>关闭</b>：知道热点密码就能上网。' +
+       '开启后只有白名单里的 MAC 会放行，其他设备一律拦在门外。</p>' +
+       '<button class="sw" role="switch" aria-checked="' + wl + '" data-act="dev-wl" aria-label="白名单"></button>' +
+       '</div>';
+
+  h += '<hr class="sep">';
+  h += '<div style="display:flex;align-items:center;gap:14px">' +
+       '<p class="small muted" style="flex:1;margin:0">受限提示页：被拦下的设备访问<b>任意网页</b>都会看到本地提示页' +
+       '（<span class="mono">tcp/' + esc(k.portal_port || '8088') + '</span>）；关掉则完全断网。</p>' +
+       '<button class="sw" role="switch" aria-checked="' + pt + '" data-act="dev-portal" aria-label="受限页"></button>' +
+       '</div>';
+
+  h += '<hr class="sep">';
+  h += '<div style="display:flex;align-items:flex-end;gap:10px">' +
+       '<div class="field" style="flex:1"><input id="dev-max" type="number" min="0" step="1" placeholder=" " value="' +
+       esc(k.max_clients || '0') + '"><label>客户端上限（0 = 不限）</label></div>' +
+       '<button class="btn tonal" data-act="dev-max-save">' + svg('check') + '应用</button></div>';
+
+  h += kvHTML('热点接口', k.ifc ? esc(k.ifc) + ' · ' + esc(k.ap_ip || '—') : '未开启');
+  h += '</div>';
+
+  /* ---- 在线设备 ---- */
+  h += '<div class="card"><div class="card-head"><h2>在线设备</h2>' +
+       '<span class="sub">' + d.sta.length + ' 台</span></div>';
+  if (!d.sta.length) {
+    h += '<p class="small muted">暂无设备关联（热点未开启，或还没有设备连上）。</p>';
+  } else {
+    d.sta.forEach(function (s) {
+      const mac = String(s[0]).toLowerCase(), stt = devState(mac, d), ok = stt === 'ok';
+      const label = ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权');
+      h += '<div class="row">' +
+           '<div class="ico ' + (ok ? 'ok' : 'bad') + '">' + (ok ? svg('check') : svg('close')) + '</div>' +
+           '<div class="body"><div class="t mono">' + esc(mac) + '</div>' +
+           '<div class="s">' + label + ' · 信号 ' + esc(s[1] || '?') + ' dBm · 空闲 ' + esc(s[2] || '?') + '</div></div>' +
+           '<div class="tail" style="display:flex;gap:2px">' +
+           (ok ? '' : '<button class="btn text" data-act="dev-allow" data-mac="' + esc(mac) + '">允许</button>') +
+           (stt === 'blocked'
+             ? '<button class="btn text" data-act="dev-unkick" data-mac="' + esc(mac) + '">解封</button>'
+             : '<button class="btn text danger" data-act="dev-kick" data-mac="' + esc(mac) + '">踢出</button>') +
+           '</div></div>';
+    });
+  }
+  h += '<hr class="sep">' +
+       '<div style="display:flex;align-items:flex-end;gap:8px">' +
+       '<div class="field" style="flex:1"><input id="dev-mac" type="text" placeholder=" " autocomplete="off" ' +
+       'spellcheck="false"><label>手动输入 MAC（aa:bb:cc:11:22:33）</label></div>' +
+       '<button class="btn tonal" data-act="dev-allow">' + svg('check') + '放行</button>' +
+       '<button class="btn outlined" data-act="dev-kick">' + svg('close') + '封禁</button>' +
+       '</div></div>';
+
+  /* ---- 白名单 / 封禁 ---- */
+  h += '<div class="card"><div class="card-head"><h2>白名单与封禁</h2>' +
+       '<span class="sub">' + d.allow.length + ' / ' + d.block.length + '</span></div>';
+  if (!d.allow.length) {
+    h += '<p class="small muted">白名单为空。白名单关闭时这不影响任何设备上网。</p>';
+  } else {
+    h += '<div class="chips">';
+    d.allow.forEach(function (m) {
+      h += '<span class="chip">' + esc(m) +
+           '<button class="btn text danger" style="padding:0 2px;height:auto" ' +
+           'data-act="dev-deny" data-mac="' + esc(m) + '" aria-label="移出白名单">✕</button></span>';
+    });
+    h += '</div>';
+  }
+  if (d.block.length) {
+    h += '<div class="sect-title">临时封禁</div>';
+    d.block.forEach(function (b) {
+      const m = String(b[0]).toLowerCase();
+      const left = Math.max(0, (+b[1] || 0) - Math.floor(Date.now() / 1000));
+      h += '<div class="row"><div class="ico bad">' + svg('close') + '</div>' +
+           '<div class="body"><div class="t mono">' + esc(m) + '</div>' +
+           '<div class="s">' + fmtDur(left) + ' 后自动解封</div></div>' +
+           '<div class="tail"><button class="btn text" data-act="dev-unkick" data-mac="' + esc(m) + '">解封</button></div></div>';
+    });
+  }
+  h += '</div>';
+
+  /* ---- 端口转发 ---- */
+  h += '<div class="card"><div class="card-head"><h2>端口转发</h2>' +
+       '<span class="sub">' + d.pf.length + ' 条</span></div>';
+  h += '<p class="small muted">把手机的某个端口转到热点里的设备，例如 ' +
+       '<span class="mono">tcp 8080 → 192.168.1.2:80</span>，电脑就能用手机 IP 访问它自己。</p>';
+  if (d.pf.length) {
+    d.pf.forEach(function (r) {
+      h += '<div class="row"><div class="ico unknown">' + svg('list') + '</div>' +
+           '<div class="body"><div class="t mono">' + esc(r[1]) + ' ' + esc(r[2]) + ' → ' +
+           esc(r[3]) + ':' + esc(r[4]) + '</div>' +
+           '<div class="s">第 ' + esc(r[0]) + ' 条</div></div>' +
+           '<div class="tail"><button class="btn text danger" data-act="dev-pf-del" data-n="' +
+           esc(r[0]) + '">删除</button></div></div>';
+    });
+  } else {
+    h += '<p class="small muted" style="margin-top:8px">还没有规则。</p>';
+  }
+  h += '<hr class="sep"><div class="btn-row" style="align-items:flex-end">' +
+       '<select id="pf-proto" class="mini"><option value="tcp">tcp</option><option value="udp">udp</option></select>' +
+       '<input id="pf-lport" class="mini" type="number" inputmode="numeric" placeholder="手机端口">' +
+       '<input id="pf-dip" class="mini" type="text" placeholder="目标 IP" value="' +
+       esc(peerIp()) + '">' +
+       '<input id="pf-dport" class="mini" type="number" inputmode="numeric" placeholder="目标端口">' +
+       '<button class="btn tonal" data-act="dev-pf-add">' + svg('check') + '添加</button></div></div>';
+
+  /* ---- 统计 ---- */
+  h += '<div class="card"><div class="card-head"><h2>使用统计</h2>' +
+       '<span class="sub">最近 ' + d.stats.length + ' 天</span></div>';
+  if (!d.stats.length) {
+    h += '<p class="small muted">还没有数据（守护每轮记一次，需要热点开过）。</p>';
+  } else {
+    d.stats.slice().sort(function (a, b) { return a[0] < b[0] ? 1 : -1; }).forEach(function (r) {
+      h += '<div class="kv"><span class="k mono">' + esc(r[0]) + '</span>' +
+           '<span class="v">' + fmtDur(r[1]) + ' · ' + num(r[2], 0) + ' 次 · 峰值 ' + num(r[3], 0) + ' 台<br>' +
+           '<span class="muted small">' + num(r[4], 0).toFixed(1) + ' mAh · 最高 ' +
+           num(r[5], 0).toFixed(1) + '℃</span></span></div>';
+    });
+  }
+  h += '<div class="btn-row" style="margin-top:10px">' +
+       '<button class="btn text danger" data-act="dev-stats-reset">清空统计</button></div></div>';
+
+  /* ---- 备份 ---- */
+  h += '<div class="card"><div class="card-head"><h2>配置备份</h2>' +
+       '<span class="sub">' + d.bk.length + ' 个</span></div>';
+  h += '<p class="small muted">备份 <span class="mono">config.conf</span>、' +
+       '<span class="mono">clients.allow</span>、<span class="mono">portfwd.conf</span>。' +
+       '包内含热点密码与精确坐标，请自行保管。</p>';
+  h += '<div class="btn-row" style="margin-top:8px">' +
+       '<button class="btn tonal" data-act="dev-backup">' + svg('sync') + '立即备份</button></div>';
+  if (d.bk.length) {
+    h += '<div class="sect-title">已有备份</div>';
+    d.bk.forEach(function (b) {
+      const nm = String(b[0] || '');
+      h += '<div class="kv"><span class="k mono" style="word-break:break-all">' +
+           esc(nm.replace(/^ah_backup_/, '').replace(/\.tar\.gz$/, '')) + '</span>' +
+           '<span class="v"><span class="muted small">' + fmtSize(b[1]) + ' · ' + fmtClock(b[2]) + '</span> ' +
+           '<button class="btn text" data-act="dev-restore" data-f="' + esc(nm) + '">恢复</button></span></div>';
+    });
+  }
+  h += '</div>';
+
+  pane.innerHTML = h;
+  localize(pane);
+}
+
+async function refreshDev(quiet) {
+  if (!HAS_KSU) { if (!S.dev) renderDev(); return; }
+  if (!quiet) progOn();
+  const r = await api('dev');
+  if (!quiet) progOff();
+  if (!r.out) { if (!quiet) snack('读取设备信息失败：' + (r.err || '无输出')); return; }
+  S.dev = parseDev(r.out);
+  const ae = document.activeElement;
+  const typing = ae && ae.closest && ae.closest('#pane-dev');
+  if (S.tab === 'dev' && !(quiet && typing)) renderDev();
+}
+
+async function doDevAct(action, arg, okMsg) {
+  if (!HAS_KSU) return snack('预览模式，不执行');
+  setBusy(true, '执行中…');
+  const r = await api('devact', action + (arg ? ' ' + arg : ''));
+  setBusy(false);
+  const out = String(r.out || '').trim();
+  if (r.code === 0 && !/^ERR/.test(out)) snack(okMsg || lastLine(out) || '已完成');
+  else snack('失败：' + (lastLine(out) || lastLine(r.err) || ('exit ' + r.code)));
+  await refreshDev(true);
+  await refreshStatus(true);
+}
+
+/* 预览模式用的假数据 */
+function demoDev() {
+  const t = Math.floor(Date.now() / 1000);
+  return parseDev([
+    'ifc=wlan2', 'whitelist=0', 'max_clients=0', 'portal=1', 'portal_port=8088', 'ap_ip=192.168.1.1',
+    '#sta', 'sta=02:00:00:00:00:02|-52|1200', 'sta=02:00:00:00:00:03|-61|80',
+    '#allow', 'allow=02:00:00:00:00:02',
+    '#block',
+    '#portfwd', 'pf=1|tcp|8080|192.168.1.2|80',
+    '#stats',
+    'st=' + new Date((t - 86400) * 1000).toISOString().slice(0, 10) + '|5400|2|2|312.5|41.2',
+    'st=' + new Date(t * 1000).toISOString().slice(0, 10) + '|1800|1|1|96.0|38.4',
+    '#backup', 'bk=ah_backup_20261129_145515.tar.gz|3607|' + (t - 600),
+    '#portal', 'portal_line=状态: 未运行', '#end'
+  ].join('\n'));
 }
 
 /* =======================================================================
@@ -1506,6 +1767,7 @@ function cycleLang() {
 }
 function rerenderAll() {
   if (S.st) { renderStatus(); renderCtrl(); }
+  if (S.dev) renderDev();
   if (S.cfg) renderCfg();
   renderLogShell();
   localize(document.body);
@@ -1520,11 +1782,12 @@ function cycleTheme() {
 function switchTab(n) {
   S.tab = n;
   $$('#tabs .tab').forEach(function (b) { b.classList.toggle('sel', b.dataset.tab === n); });
-  ['status', 'ctrl', 'cfg', 'log'].forEach(function (t) {
+  ['status', 'ctrl', 'dev', 'cfg', 'log'].forEach(function (t) {
     $('#pane-' + t).classList.toggle('hidden', t !== n);
   });
   if (n === 'cfg' && !S.cfg) loadConfig();
   if (n === 'log') refreshLog(!!S.logErr);
+  if (n === 'dev') refreshDev(false);
   window.scrollTo(0, 0);
 }
 
@@ -1583,6 +1846,52 @@ function bindEvents() {
       case 'read-ap': doReadAp(); break;
       case 'go-log': switchTab('log'); break;
       case 'go-cfg': switchTab('cfg'); break;
+
+      /* ---- 设备页 ---- */
+      case 'dev-refresh': refreshDev(false); break;
+      case 'dev-wl':
+        doDevAct('whitelist', (S.dev && S.dev.kv.whitelist === '1') ? 'off' : 'on');
+        break;
+      case 'dev-portal':
+        doDevAct('portal', (S.dev && S.dev.kv.portal === '1') ? 'off' : 'on');
+        break;
+      case 'dev-max-save': {
+        const v = $('#dev-max') ? $('#dev-max').value.trim() : '';
+        if (!/^\d+$/.test(v)) { snack('上限要填 0 或正整数'); break; }
+        doDevAct('max', v);
+        break;
+      }
+      case 'dev-allow': case 'dev-deny': case 'dev-kick': case 'dev-unkick': {
+        const mac = String(el.dataset.mac ||
+          (($('#dev-mac') || {}).value || '')).trim().toLowerCase();
+        if (!MAC_RE.test(mac)) { snack('MAC 格式不对，应形如 aa:bb:cc:11:22:33'); break; }
+        const map = { 'dev-allow': 'allow', 'dev-deny': 'deny', 'dev-kick': 'kick', 'dev-unkick': 'unkick' };
+        doDevAct(map[act], mac);
+        break;
+      }
+      case 'dev-pf-del':
+        doDevAct('pfdel', String(el.dataset.n || ''));
+        break;
+      case 'dev-pf-add': {
+        const proto = ($('#pf-proto') || {}).value || 'tcp';
+        const lp = (($('#pf-lport') || {}).value || '').trim();
+        const dip = (($('#pf-dip') || {}).value || '').trim();
+        const dp = (($('#pf-dport') || {}).value || '').trim();
+        if (!/^\d+$/.test(lp) || !/^\d+$/.test(dp) || !/^\d+\.\d+\.\d+\.\d+$/.test(dip)) {
+          snack('端口要填数字，目标 IP 形如 192.168.1.2'); break;
+        }
+        doDevAct('pfadd', proto + ' ' + lp + ' ' + dip + ' ' + dp);
+        break;
+      }
+      case 'dev-backup': doDevAct('backup'); break;
+      case 'dev-restore': {
+        const f = String(el.dataset.f || '');
+        snack('会用备份覆盖当前配置，确定恢复？', '恢复', function () { doDevAct('restore', f); });
+        break;
+      }
+      case 'dev-stats-reset':
+        snack('清空全部统计记录？', '清空', function () { doDevAct('statsreset'); });
+        break;
 
       case 'log-refresh': S.logErr = false; refreshLog(false); break;
       case 'log-err': S.logErr = true; refreshLog(true); break;
@@ -1700,6 +2009,8 @@ function loadDemo() {
   ].join('\n');
   S.cfgText = demoConfigText();
   S.cfg = parseConfigText(S.cfgText);
+  S.dev = demoDev();
+  renderDev();
   renderStatus();
   renderCtrl();
   renderCfg();
@@ -1725,6 +2036,7 @@ function loadDemo() {
     S.pollTimer = setInterval(function () {
       if (document.hidden || S.busy) return;
       if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus(true);
+      if (S.tab === 'dev') refreshDev(true);
     }, 6000);
     S.followTimer = setInterval(function () {
       if (document.hidden || S.busy) return;

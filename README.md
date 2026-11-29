@@ -20,7 +20,9 @@
 | 强制模式 | `ah on` / `ah off` —— 无视所有条件保持热点，直到手动关闭 |
 | 统一入口 | `ah` 子命令：status / on / off / restart / log / loc / clients / ap / pcip / vpn |
 | 热点走 VPN | 检测到 VPN 时自动把热点客户端的**流量与 DNS** 塞进隧道，可选阻断 v6 防绕过；`ah vpn` 随时控制 |
-| 可视化界面 | 模块 WebUI（Material 3）：状态、强制模式、VPN、客户端、配置、日志，全部复用同一批脚本，没有第二份判定逻辑 |
+| 客户端管控 | 白名单 / 客户端上限 / 踢人，全用 `iptables -m mac` 实现；**默认关闭**（知道密码就能连），想「只认自己人」再打开 |
+| 受限提示页 | 白名单开启后，未授权设备访问任意网页（HTTP）会被转到模块自带的本地说明页，而不是静默断网；页面由系统自带 `nc` 提供，零额外依赖 |
+| 可视化界面 | 模块 WebUI（Material 3）：状态、控制、配置、日志，外加「设备」页（客户端管控 / 端口转发 / 统计 / 备份），全部复用同一批脚本，没有第二份判定逻辑 |
 | 桌面图标 | 安装模块时装一个约 21 KB 的小组件，应用抽屉里的图标点开直达 WebUI（不自动弹添加图标，需要桌面图标就从抽屉拖或跑 `tools/pin.sh`）；首次需在管理器里给一次 root |
 | 常驻通知 | 原生常驻条（自带 App 发）：状态、**客户端数**、**上下行速率**、电量、VPN + 「打开 WebUI」「强制开关」；自动顶掉系统那条 |
 | 多语言 | 中文 / 日本語 / English：App 名称、Toast、常驻通知、模块卡片描述、WebUI 全部跟随系统语言（WebUI 另有手动切换） |
@@ -77,7 +79,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 | [09 快速自检表](docs/09-checklist.md) | 现象 → 优先查 → 常见原因 |
 | [12 热点流量走 VPN](docs/12-vpn-share.md) | 原理、配置、`ah vpn` 用法、实测证据、排障 |
 | [14 跨 ROM / 跨设备兼容性](docs/14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单 |
-| [15 客户端管控 / 端口转发 / 统计 / 备份](docs/15-advanced.md) | 白名单/上限/踢人、DNAT 端口转发、耗电统计、配置备份 |
+| [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](docs/15-advanced.md) | 白名单/上限/踢人、未授权设备重定向提示页、DNAT 端口转发、耗电统计、配置备份、WebUI 设备页 |
 
 **附加文档**（原有的排查记录）
 
@@ -105,16 +107,25 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   └── src/ res/        Java 与资源
 ├── webroot/             WebUI（在管理器里打开，Material 3）
 │   ├── index.html       界面：单文件，无外部依赖
-│   └── api.sh           后端：只读状态 + 把动作转给已有脚本
+│   └── api.sh           后端：只读状态 + 把动作转给已有脚本（新功能不重写逻辑）
 ├── docs/                文档（本目录下 01~09）
+├── portal/
+│   └── index.html       受限提示页（未授权设备看到的那一页）
 ├── tools/
+│   ├── ah.sh            `ah` 的全部子命令
 │   ├── restart.sh       重启守护
 │   ├── killdaemon.sh    精确杀掉所有实例
 │   ├── status.sh        一眼看状态
 │   ├── forceap.sh       强制模式：忽略条件保持热点（on/off/status）
 │   ├── pcip.sh          按 MAC 查热点内设备当前 IP
+│   ├── clients.sh       客户端管控：白名单 / 上限 / 踢人 / 受限提示页
+│   ├── portal.sh        受限提示页服务（toybox nc，单端口）
+│   ├── portfwd.sh       端口转发（nat DNAT + FORWARD 放行）
+│   ├── stats.sh         按天累计：时长 / 会话 / 峰值 / 耗电 / 最高温
+│   ├── backup.sh        配置备份 / 恢复
 │   ├── notify.sh        常驻通知（广播给 App 画）+ 压掉系统热点通知
 │   ├── ui.sh            打开 WebUI（等价于点桌面图标）
+│   ├── pin.sh           手动往桌面加图标
 │   ├── l10n.sh          语言判定 / 让模块卡片描述跟随系统语言
 │   └── vpn.sh           热点走 VPN 的命令行入口
 ├── getloc/classes.dex   定位组件
@@ -125,6 +136,8 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.14 | WebUI 新增「设备」页，把客户端管控、端口转发、统计、备份全部搬进图形界面（`api.sh dev` / `devact`）；新增**受限提示页**：白名单开启后未授权设备访问 HTTP 会被 DNAT 到 `portal/index.html`（`tools/portal.sh`，toybox `nc`）；白名单默认**关闭** |
+| 1.13 | 客户端管控（白名单 / 上限 / 踢人）、LAN 端口转发、按天耗电统计、配置备份恢复，并集成进守护循环；新增 [docs/15](docs/15-advanced.md) |
 | 1.12 | 跨 ROM 兼容层：`su <uid>` 能力探测（Magisk 下降级并提示）、`cmd wifi` 能力缓存、温度源 `mType=3` 兜底、SoC 热区白名单扩展（MTK/Exynos/通用簇）；WebUI 活动类依次尝试 KernelSU Next / KernelSU / APatch。新增 [docs/14 移植与兼容](docs/14-portability.md) |
 | 1.11 | 修复「深色/浅色切换无效」：`data-theme` 现在会真正覆盖调色板（之前只改了 `color-scheme`），并修正配置未加载完就渲染导致围栏半径/阈值用默认值的问题 |
 | 1.10 | 中日英三语：App 资源（含 launcher 名称）、常驻通知文案、模块卡片描述（`override.description`）、WebUI（顶栏语言切换）；新增 `tools/l10n.sh` |
