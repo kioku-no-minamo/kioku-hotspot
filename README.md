@@ -124,6 +124,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.12 | 跨 ROM 兼容层：`su <uid>` 能力探测（Magisk 下降级并提示）、`cmd wifi` 能力缓存、温度源 `mType=3` 兜底、SoC 热区白名单扩展（MTK/Exynos/通用簇）；WebUI 活动类依次尝试 KernelSU Next / KernelSU / APatch。新增 [docs/14 移植与兼容](docs/14-portability.md) |
 | 1.11 | 修复「深色/浅色切换无效」：`data-theme` 现在会真正覆盖调色板（之前只改了 `color-scheme`），并修正配置未加载完就渲染导致围栏半径/阈值用默认值的问题 |
 | 1.10 | 中日英三语：App 资源（含 launcher 名称）、常驻通知文案、模块卡片描述（`override.description`）、WebUI（顶栏语言切换）；新增 `tools/l10n.sh` |
 | 1.9 | 通知改为**原生**（自带 App 的 `Notification.Builder`）：显示客户端数与上下行速率；按钮走 App 内 `BroadcastReceiver`，去掉 Termux:API 与 `allow-external-apps` 依赖；通知权限由安装脚本预授权；修复"点图标一闪就退"（`WebUIActivity` 只认 `id`/`name` 两个 extra，不解析 `kernelsu://`） |
