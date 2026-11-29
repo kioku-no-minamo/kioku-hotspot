@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.m.autohotspot"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- 只有一个通知权限：负责拉 WebUI + 画常驻状态通知 -->
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".OpenUiActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 守护进程广播状态 → 这里发常驻通知 -->
+        <receiver
+            android:name=".StatusReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.m.autohotspot.STATUS" />
+                <action android:name="com.m.autohotspot.CANCEL" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 常驻通知的持有者（前台服务，防止被系统冻结） -->
+        <service
+            android:name=".StatusService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 通知按钮 / 点击通知 -->
+        <receiver
+            android:name=".ActionReceiver"
+            android:exported="false" />
+
+        <!-- 安装时由 customize.sh 以 root 拉起，弹一次“添加到主屏幕” -->
+        <activity
+            android:name=".PinActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/Transparent" />
+    </application>
+</manifest>
