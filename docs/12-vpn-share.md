@@ -216,6 +216,7 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 | 限制 | 说明 / 绕过 |
 | :--- | :--- |
+| 客户端 v6 只能"黑洞式"阻断，做不到秒失败 | 实测本机（OnePlus/Android 16）上 `ip6tables` 的 REJECT 和 AP 接口 `disable_ipv6` 都只能让客户端的 v6 卡到超时，收不到让浏览器立刻放弃的 ICMPv6。**最佳实践是客户端自己关掉 IPv6**（Windows：网卡属性里取消 `Internet 协议版本 6`），次优是把它当作泄漏兜底 |
 | 只管 IPv4 | VPN 的 v6 一般是黑洞（Astrill 直接给 `::/0 unreachable`）。默认用规则⑥把热点侧 v6 转发 DROP 掉，逼客户端回落 v4。代价：访问纯 v6 站点会先失败再回落，偶发多几百毫秒。想放行就设 `VPN_SHARE_BLOCK_V6=0`（等于允许 v6 绕过 VPN） |
 | 手机自己 ping 热点客户端仍不通 | 这是 VPN 应用"全路由 + uidrange 规则（`pref 13000 iif lo`）"造成的，与本模块无关。需要的话自己加一条（实测有效，`12500` 必须小于 `13000`）：<br>`ip rule add pref 12500 to 192.168.1.0/24 lookup local_network` |
 | 客户端 DNS 被迫用 VPN 的 DNS | 想要指定就改 `VPN_SHARE_DNS` |

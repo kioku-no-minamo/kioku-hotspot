@@ -36,8 +36,8 @@ TAG=autohs-vpn
 PREF_LAN=20400          # LAN 例外：必须比 PREF_VPN 先命中
 PREF_VPN=20500          # 必须小于系统 tethering 规则（21000）
 IP=/system/bin/ip
-IPT=/system/bin/iptables
-IPT6=/system/bin/ip6tables
+IPT="/system/bin/iptables -w 5"     # -w：撞到 xtables 锁时等 5 秒，而不是直接失败
+IPT6="/system/bin/ip6tables -w 5"
 LOG=${LOG:-/data/local/tmp/auto_hotspot.log}
 STATE=/data/local/tmp/auto_hotspot.vpn          # ts|tun|tbl|dns|ifc|cfg
 OFF_FLAG=/data/local/tmp/auto_hotspot.vpn.off   # 存在 => 临时关闭（重启失效）
