@@ -1,0 +1,185 @@
+[English](README.md) | **简体中文** | [日本語](README.ja.md)
+
+# Auto Hotspot Trigger
+
+基于 **KernelSU** 的 Android 自动热点模块：当**充电状态/电量**、**温度**、**地理围栏**条件同时满足时自动开启热点；任一条件不满足则自动关闭（只关由本模块开启的热点，**不干扰手动开启的热点**）。
+
+- 测试设备：OnePlus 15T (PLZ110) / Android 16 / KernelSU
+- 不依赖 Termux 软件包，运行时只用系统自带的 `sh`、`ip`、`dumpsys`、`cmd`、`app_process`
+- 热点走 **TetheringManager**（与「设置」同路径），DHCP/NAT 正常，电脑能真正上网
+- 热点内手机固定地址 **`192.168.1.1`**，可直接 SSH
+
+## 特性
+
+| 能力 | 说明 |
+| :--- | :--- |
+| 条件触发 | 充电中且电量 > 50% 且 温度安全 且 在围栏内 |
+| 拒绝抖动 | 非温度类条件需连续 2 轮失败才关；温度类立即关 |
+| 不干扰手动热点 | 用状态标记区分"脚本开的"和"用户开的" |
+| 固定入口 | 别名 `192.168.1.1` + `local_network` 路由，随热点自动维护 |
+| 自动放行 SSH | 自动把热点网段插入 `TERMUX_SSHD` 白名单 |
+| 定位可复用 | `loc` / `loc --raw` 随时查当前坐标 |
+| 强制模式 | `ah on` / `ah off` —— 无视所有条件保持热点，直到手动关闭 |
+| 统一入口 | `ah` 子命令：status / on / off / restart / log / loc / clients / ap / pcip / vpn |
+| 热点走 VPN | 检测到 VPN 时自动把热点客户端的**流量与 DNS** 塞进隧道，可选阻断 v6 防绕过；`ah vpn` 随时控制 |
+| 客户端管控 | 白名单 / 客户端上限 / 踢人，全用 `iptables -m mac` 实现；**默认关闭**（知道密码就能连），想「只认自己人」再打开 |
+| 受限提示页 | 白名单开启后，未授权设备访问任意网页（HTTP）会被转到模块自带的本地说明页，而不是静默断网；页面由系统自带 `nc` 提供，零额外依赖 |
+| 可视化界面 | 模块 WebUI（Material 3）：状态、控制、配置、日志，外加「设备」页（客户端管控 / 端口转发 / 统计 / 备份），全部复用同一批脚本，没有第二份判定逻辑 |
+| 桌面图标 | 安装模块时装一个约 21 KB 的小组件，应用抽屉里的图标点开直达 WebUI（不自动弹添加图标，需要桌面图标就从抽屉拖或跑 `tools/pin.sh`）；首次需在管理器里给一次 root |
+| 常驻通知 | 原生常驻条（自带 App 发）：状态、**客户端数**、**上下行速率**、电量、VPN + 「打开 WebUI」「强制开关」；自动顶掉系统那条 |
+| 多语言 | 中文 / 日本語 / English：App 名称、Toast、常驻通知、模块卡片描述、WebUI 全部跟随系统语言（WebUI 另有手动切换） |
+
+## 快速开始
+
+日常操作都收在 `ah` 一个命令里（Termux 里直接敲）：
+
+```bash
+ah status     # 总览：模式/守护/电池/热点/地址/客户端/定位
+ah on         # 强制开热点（忽略所有条件）
+ah off        # 退出强制模式
+ah vpn status # 热点流量是否走 VPN（on / off / detect）
+ah restart    # 改配置后重启守护
+ah loc        # 当前定位
+ah help       # 全部子命令
+```
+
+详细用法见 [03 日常操作](docs/03-operations.md)；不想敲命令时，直接在 **KernelSU 管理器 → 模块 → Auto Hotspot Trigger → WebUI** 里点（WebUI 用法与排障见 § 6.2）。
+
+装完模块会安装「自动热点」组件，应用抽屉里出现图标；点它即打开 WebUI。
+不会主动弹「添加到主屏幕」——想把图标放到桌面，从抽屉里拖出来，或跑 `tools/pin.sh`。
+若提示需要 root，到管理器「超级用户」里给「自动热点」打开开关，之后就秒开。详见 § 6.3。
+
+> **从仓库自行安装时注意**：`companion/AutoHotspot.apk` 被 `.gitignore` 排除，clone 下来是没有的，上面那个桌面图标会**静默跳过**（模块本身照常工作）。需要图标就先编译一次：`cd companion && ./build.sh`，详见 [05 重新编译组件](docs/05-build.md) §9。
+
+```bash
+# 1) 改配置：围栏圆心/半径、电量阈值、温度阈值
+vi /data/adb/modules/auto_hotspot/config.conf
+
+# 2) 重启守护（改配置后必须执行）
+su -c 'sh /data/adb/modules/auto_hotspot/tools/restart.sh'
+
+# 3) 看日志
+tail -f /data/local/tmp/auto_hotspot.log
+
+# 4) 看状态（实例/电池/热点/定位/最近日志）
+su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
+```
+
+开机自动运行，无需其他操作。
+
+## 文档导航
+
+完整索引见 **[docs/README.md](docs/README.md)**（按用途查找 / 按编号浏览 / 推荐阅读路径）。
+
+| 文档 | 内容 |
+| :--- | :--- |
+| [01 工作原理与目录结构](docs/01-architecture.md) | 执行流程、模块文件树、运行时文件 |
+| [02 配置与判定逻辑](docs/02-config.md) | 全部配置项、充电/温度/位置算法、热点所有权 |
+| [03 日常操作](docs/03-operations.md) | 重启、查状态、自测定位、卸载、WebUI 用法与排障 |
+| [04 技术要点与踩坑](docs/04-internals.md) | 18 条实现细节（脱敏、uid 1000、路由表、热区单位…） |
+| [05 重新编译组件](docs/05-build.md) | `GetLoc` / `StartTether` 源码与编译步骤 |
+| [06 常见问题 / 隐私 / 兼容性](docs/06-faq.md) | 故障对照表、隐私提醒、版本兼容 |
+| [07 排障手册（实战案例）](docs/07-troubleshooting.md) | 15 个真实故障：现象 → 判断 → 处理 |
+| [08 诊断命令速查](docs/08-commands.md) | 手机侧 / 电脑侧常用命令 |
+| [09 快速自检表](docs/09-checklist.md) | 现象 → 优先查 → 常见原因 |
+| [12 热点流量走 VPN](docs/12-vpn-share.md) | 原理、配置、`ah vpn` 用法、实测证据、排障 |
+| [14 跨 ROM / 跨设备兼容性](docs/14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单 |
+| [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](docs/15-advanced.md) | 白名单/上限/踢人、未授权设备重定向提示页、DNAT 端口转发、耗电统计、配置备份、WebUI 设备页 |
+
+**附加文档**（原有的排查记录）
+
+| 文档 | 内容 |
+| :--- | :--- |
+| [10 Wi-Fi 延迟尖刺排查记录](docs/10-latency-case.md) | 实战记录：根因是 Windows WLAN AutoConfig 后台扫描；`netsh wlan set autoconfig enabled=no` 后 p90 从 100ms 降到 6ms |
+| [11 网络延迟 · 指纹手册](docs/11-latency-fingerprints.md) | 「现象 → 怀疑对象 → 验证命令」速查清单 |
+
+## 模块结构
+
+```
+/data/adb/modules/auto_hotspot/
+├── module.prop
+├── README.md            本文件（索引）
+├── config.conf          配置（含坐标与密码，勿公开）
+├── config.conf.example  配置模板
+├── daemon.sh            主循环：判定 + 开关热点
+├── vpnshare.sh          热点流量走 VPN（下发/撤销/状态/探测）
+├── service.sh           开机入口：准备运行时并拉起守护
+├── customize.sh         安装钩子：装图标/通知组件 + 预授权通知权限
+├── uninstall.sh         卸载钩子：撤通知 + 卸图标组件
+├── companion/           桌面图标组件（源码 + 预编译 APK）
+│   ├── AutoHotspot.apk  约 21 KB，点图标 → root 打开 WebUI；同时持有原生通知
+│   ├── build.sh         aapt2 + d8 + apksigner 一键构建
+│   └── src/ res/        Java 与资源
+├── webroot/             WebUI（在管理器里打开，Material 3）
+│   ├── index.html       界面：单文件，无外部依赖
+│   └── api.sh           后端：只读状态 + 把动作转给已有脚本（新功能不重写逻辑）
+├── docs/                文档（本目录下 01~09）
+├── portal/
+│   └── index.html       受限提示页（未授权设备看到的那一页）
+├── tools/
+│   ├── ah.sh            `ah` 的全部子命令
+│   ├── restart.sh       重启守护
+│   ├── killdaemon.sh    精确杀掉所有实例
+│   ├── status.sh        一眼看状态
+│   ├── forceap.sh       强制模式：忽略条件保持热点（on/off/status）
+│   ├── pcip.sh          按 MAC 查热点内设备当前 IP
+│   ├── clients.sh       客户端管控：白名单 / 上限 / 踢人 / 受限提示页
+│   ├── portal.sh        受限提示页服务（toybox nc，单端口）
+│   ├── portfwd.sh       端口转发（nat DNAT + FORWARD 放行）
+│   ├── stats.sh         按天累计：时长 / 会话 / 峰值 / 耗电 / 最高温
+│   ├── backup.sh        配置备份 / 恢复
+│   ├── notify.sh        常驻通知（广播给 App 画）+ 压掉系统热点通知
+│   ├── ui.sh            打开 WebUI（等价于点桌面图标）
+│   ├── pin.sh           手动往桌面加图标
+│   ├── l10n.sh          语言判定 / 让模块卡片描述跟随系统语言
+│   └── vpn.sh           热点走 VPN 的命令行入口
+├── getloc/classes.dex   定位组件
+└── tether/classes.dex   热点启停组件（TetheringManager）
+```
+
+## 版本记录
+
+| 版本 | 变更 |
+| :--- | :--- |
+| 1.20 | 日志文本统一为英文（`✓`/`✗`/`⚠`/`·` 符号保留）；`ah status` 修复取不到失败行机身温度的问题；文档三语化（英文 / 简体中文 / 日本語），`README.md` 改为英文默认 |
+| 1.15 | **修**：客户端管控只封了 IPv4，被拒设备仍可经热点下发的公网 IPv6 上网 —— `clients.sh` 现在把 `AH_CLIENTS` 链镜像到 `ip6tables`；`clients.sh status` 增加 v4/v6 的 DROP 计数，并修正「`clients.allow` 不存在时误报允许」；WebUI 端口转发表单改成两列网格（原来一行硬塞 5 个元素，窄屏会挤成三行，且分段按钮比输入框矮 16px） |
+| 1.14 | WebUI 新增「设备」页，把客户端管控、端口转发、统计、备份全部搬进图形界面（`api.sh dev` / `devact`）；新增**受限提示页**：白名单开启后未授权设备访问 HTTP 会被 DNAT 到 `portal/index.html`（`tools/portal.sh`，toybox `nc`）；白名单默认**关闭** |
+| 1.13 | 客户端管控（白名单 / 上限 / 踢人）、LAN 端口转发、按天耗电统计、配置备份恢复，并集成进守护循环；新增 [docs/15](docs/15-advanced.md) |
+| 1.12 | 跨 ROM 兼容层：`su <uid>` 能力探测（Magisk 下降级并提示）、`cmd wifi` 能力缓存、温度源 `mType=3` 兜底、SoC 热区白名单扩展（MTK/Exynos/通用簇）；WebUI 活动类依次尝试 KernelSU Next / KernelSU / APatch。新增 [docs/14 移植与兼容](docs/14-portability.md) |
+| 1.11 | 修复「深色/浅色切换无效」：`data-theme` 现在会真正覆盖调色板（之前只改了 `color-scheme`），并修正配置未加载完就渲染导致围栏半径/阈值用默认值的问题 |
+| 1.10 | 中日英三语：App 资源（含 launcher 名称）、常驻通知文案、模块卡片描述（`override.description`）、WebUI（顶栏语言切换）；新增 `tools/l10n.sh` |
+| 1.9 | 通知改为**原生**（自带 App 的 `Notification.Builder`）：显示客户端数与上下行速率；按钮走 App 内 `BroadcastReceiver`，去掉 Termux:API 与 `allow-external-apps` 依赖；通知权限由安装脚本预授权；修复"点图标一闪就退"（`WebUIActivity` 只认 `id`/`name` 两个 extra，不解析 `kernelsu://`） |
+| 1.8 | 桌面图标直开 WebUI（`companion/AutoHotspot.apk`，安装时自动装组件；不再自动弹「添加到主屏幕」）；常驻状态通知（Termux:API）顶替系统热点通知；新增 `tools/ui.sh`、`tools/notify.sh`、`customize.sh`、`uninstall.sh` |
+| 1.7 | 新增模块 WebUI（`webroot/`，Material 3）：状态总览与条件 ✓/✗、强制模式开关、VPN 控制、客户端/AP 详情、`config.conf` 图形编辑（按行替换 + `sh -n` 校验 + 自动备份）、日志查看 |
+| 1.6 | 新增 `vpnshare.sh`：热点客户端流量 + DNS 走 Android VPN，IPv6 防泄漏，LAN 例外；`ah vpn` 命令行控制；文档 [docs/12](docs/12-vpn-share.md) |
+| 1.4 | README 拆分为 `docs/` 多篇；新增排障手册 / 命令速查 / 自检表 |
+| 1.3 | 热点改用 TetheringManager；固定别名 `192.168.1.1`；`local_network` 路由 |
+| 1.2 | 温度三源阈值 + die 滑动平均；定位 TTL 与最后已知兜底 |
+| 1.1 | 判定条件改为"充电中且电量 > 50%" |
+| 1.0 | 初版：充电 + 温度 + 围栏 |
+
+## 隐私提醒
+
+`config.conf` 含有**精确到小数点后 8 位的位置**（约毫米级）和**热点密码**。
+
+- 仓库里只提交 `config.conf.example`（坐标 `0.0`、密码 `CHANGE_ME`），`.gitignore` 已排除 `config.conf`
+- 分享排障日志前，先删掉 `geofence ...` 那行和 `✓ location ...` 坐标行
+
+## 开发说明
+
+本项目由作者独立设计，并在 AI 编程助手辅助下完成。
+
+- 架构设计、判定逻辑、调试排障：作者
+- 部分代码编写、文档整理、重构：AI 辅助，经作者审阅与实测
+- 所有代码均在真实设备（OnePlus 15T / Android 16 / KernelSU）上运行验证
+
+AI 是工具，责任在人。程序的正确性与安全性由作者负责。
+
+## 许可
+
+本项目以 [GNU General Public License v3.0](LICENSE) 发布。
+你可以自由使用、修改、分发；若分发修改版，须同样以 GPL-3.0 开源。
+
+---
+
+*最后更新：2026-11-29（v1.20）*
