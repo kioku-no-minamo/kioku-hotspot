@@ -46,6 +46,8 @@ ah help       # 全部子命令
 装完模块会自动把「自动热点」图标放到桌面（弹窗点一下「添加」）；之后点图标就是打开 WebUI。
 若提示需要 root，到管理器「超级用户」里给「自动热点」打开开关，之后就秒开。详见 § 6.3。
 
+> **从仓库自行安装时注意**：`companion/AutoHotspot.apk` 被 `.gitignore` 排除，clone 下来是没有的，上面那个桌面图标会**静默跳过**（模块本身照常工作）。需要图标就先编译一次：`cd companion && ./build.sh`，详见 [05 重新编译组件](docs/05-build.md) §9。
+
 ```bash
 # 1) 改配置：围栏圆心/半径、电量阈值、温度阈值
 vi /data/adb/modules/auto_hotspot/config.conf
