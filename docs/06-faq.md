@@ -24,7 +24,7 @@
 `config.conf` 含有**精确到小数点后 8 位的位置**（约毫米级）和**热点密码**：
 
 - 仓库里只提交 `config.conf.example`（坐标 `0.0`、密码 `CHANGE_ME`），`.gitignore` 已排除 `config.conf`
-- 分享排障日志前，先删掉 `围栏 ...` 那行和 `✓ 位置 ...` 坐标行
+- 分享排障日志前，先删掉 `geofence ...` 那行和 `✓ location ...` 坐标行
 - 本 README 中所有坐标/密码均为占位符
 
 ## 10. 兼容性说明

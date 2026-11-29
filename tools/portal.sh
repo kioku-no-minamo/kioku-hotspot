@@ -60,8 +60,8 @@ start() {
   echo $! > "$PID"
   sleep 1
   if running; then
-    log "受限页面服务已启动：$ip:$PORT"
-    echo "受限页面服务已启动：$ip:$PORT"
+    log "captive notice page serving on $ip:$PORT"
+    echo "captive notice page serving on $ip:$PORT"
     return 0
   fi
   echo "受限页面服务启动失败" >&2
@@ -84,7 +84,7 @@ stop() {
     fi
   done
   rm -f "$PID"
-  log "受限页面服务已停止"
+  log "captive notice page stopped"
 }
 
 status() {
@@ -100,7 +100,7 @@ status() {
 
 case "$1" in
   start)  start ;;
-  stop)   stop; echo "受限页面服务已停止" ;;
+  stop)   stop; echo "captive notice page stopped" ;;
   status) status ;;
   *) echo "用法: portal.sh start|stop|status" >&2; exit 2 ;;
 esac

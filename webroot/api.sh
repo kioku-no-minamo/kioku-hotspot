@@ -120,7 +120,7 @@ do_clients() {
 
 do_log() {
   case "${1:-}" in
-    err) grep -aE '✗|ERROR|失败|ERR' "$LOG" 2>/dev/null | tail -n 40 ;;
+    err) grep -aE '✗|ERROR|FAIL|ERR' "$LOG" 2>/dev/null | tail -n 40 ;;
     ''|*[!0-9]*) tail -n 60 "$LOG" 2>/dev/null ;;
     *) tail -n "$1" "$LOG" 2>/dev/null ;;
   esac

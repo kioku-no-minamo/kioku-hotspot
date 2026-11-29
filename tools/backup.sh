@@ -35,7 +35,7 @@ do_backup() {
   ( cd "$tmp" && tar -czf "$dest" . ) 2>/dev/null || { echo "打包失败" >&2; rm -rf "$tmp"; exit 1; }
   rm -rf "$tmp"
   chmod 600 "$dest" 2>/dev/null
-  log "已备份 $members -> $dest"
+  log "backed up $members -> $dest"
   echo "已备份：$members"
   echo "文件：$dest"
   echo "⚠ 内含精确坐标与热点密码，请妥善保管"
@@ -71,7 +71,7 @@ do_restore() {
   done
   rm -rf "$tmp"
 
-  log "已从 $src 恢复:$need_restore（原配置备份于 $bak）"
+  log "restored from $src: $need_restore (previous config saved to $bak)"
   echo "已恢复:$need_restore"
   echo "恢复前的配置已另存: $bak"
   echo

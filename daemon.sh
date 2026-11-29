@@ -32,7 +32,7 @@ log_rotate() {
   case "$n" in ''|*[!0-9]*) n=0 ;; esac
   if [ "$n" -gt 1200 ]; then
     tail -n 300 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
-    log "（日志已滚动，保留最近 300 行）"
+    log "(log rotated, keeping the last 300 lines)"
   fi
 }
 
@@ -47,8 +47,8 @@ uid_su_ok() {
       AH_UID_SU=1
     else
       AH_UID_SU=0
-      log "⚠ 当前 root 方案不支持 su <uid> -c：定位与 TetheringManager 启停将不可用"
-      log "  建议改用 KernelSU / APatch 获得完整功能"
+      log "⚠ this root solution lacks su <uid> -c: location and TetheringManager control unavailable"
+      log "  consider KernelSU / APatch for the full feature set"
     fi
   fi
   [ "$AH_UID_SU" = "1" ]
@@ -106,14 +106,14 @@ apply_alias() {
   fi
   if ip addr replace "${PHONE_ALIAS_IP}/${PHONE_ALIAS_PREFIX:-24}" dev "$ifc" 2>/dev/null; then
     echo "$PHONE_ALIAS_IP" > "$ALIAS_STATE"
-    log "✓ 已为 $ifc 添加固定地址 ${PHONE_ALIAS_IP}"
+    log "✓ added fixed address ${PHONE_ALIAS_IP} to $ifc"
     # 关键：Android 不用 main 表选路。别名网段必须同时写进 local_network 表，
     # 否则手机主动发往该网段的包会按默认网络（蜂窝）发走，导致不通。
     ip route replace "$(net24 "$PHONE_ALIAS_IP")" dev "$ifc" table local_network 2>/dev/null \
       && log "✓ 已添加路由 $(net24 "$PHONE_ALIAS_IP") → local_network"
     return 0
   fi
-  log "✗ 添加固定地址 ${PHONE_ALIAS_IP} 失败"
+  log "✗ failed to add fixed address ${PHONE_ALIAS_IP}"
   return 1
 }
 
@@ -192,34 +192,34 @@ check_charging() {
       # 3=Discharging：部分设备在限充/温控/旁路供电时也会报放电
       # 只要还接着充电器（AC/USB/无线），就按"插着电"处理。
       if [ "$plugged" = "1" ]; then
-        log "· status=${status}(暂停/旁路) 但检测到已接充电器，按插电处理"
+        log "· status=${status} (paused/bypass) but a charger is present, treating as plugged in"
       else
-        log_group charge "not-charging" "✗ 未接充电器 (status=${status})"; return 1
+        log_group charge "not-charging" "✗ no charger connected (status=${status})"; return 1
       fi
       ;;
     *)
-      log_group charge "not-charging" "✗ 未充电 (status=${status:-?})"; return 1
+      log_group charge "not-charging" "✗ not charging (status=${status:-?})"; return 1
       ;;
   esac
 
   if [ -z "$volt" ] || [ -z "$cur" ]; then
     power="?"
-    log "⚠ 取不到电压/电流字段（ROM 差异），功率仅跳过展示，不影响判定"
+    log "⚠ voltage/current fields unavailable (ROM difference); power display skipped, decisions unaffected"
   else
     power=$(awk -v v="$volt" -v i="$cur" 'BEGIN{
       p=v*i/1000000; if(p<0)p=-p; printf "%.2f", p }')
   fi
 
   if [ "$status" = "5" ]; then
-    log_group charge "full" "✓ 已充满 (status=5)，电量 ${level}%"
+    log_group charge "full" "✓ fully charged (status=5), battery ${level}%"
     return 0
   fi
 
   if [ -n "$level" ] && awk -v l="$level" -v t="$MIN_BATTERY_LEVEL" 'BEGIN{exit !(l>t)}'; then
-    log_group charge "ok" "✓ 已接电(${status}), 电量 ${level}% > ${MIN_BATTERY_LEVEL}% (功率 ${power}W)"
+    log_group charge "ok" "✓ on charger (${status}), battery ${level}% > ${MIN_BATTERY_LEVEL}% (${power}W)"
     return 0
   fi
-  log_group charge "low" "✗ 电量不足: 充电中但 ${level}% <= ${MIN_BATTERY_LEVEL}%"
+  log_group charge "low" "✗ battery too low: charging but ${level}% <= ${MIN_BATTERY_LEVEL}%"
   return 1
 }
 
@@ -323,26 +323,26 @@ check_temp() {
   die=$(soc_max_temp)
 
   if awk -v t="$btemp" -v m="$MAX_BATTERY_TEMP_C" 'BEGIN{exit !(t>m)}'; then
-    log_group temp "bat" "✗ 电池温度 ${btemp}℃ > ${MAX_BATTERY_TEMP_C}℃"
+    log_group temp "bat" "✗ battery temp ${btemp}℃ > ${MAX_BATTERY_TEMP_C}℃"
     return 1
   fi
   if [ -n "$skin" ] && awk -v t="$skin" -v m="$MAX_SKIN_TEMP_C" 'BEGIN{exit !(t>m)}'; then
-    log_group temp "skin" "✗ 机身温度 ${skin}℃ > ${MAX_SKIN_TEMP_C}℃"
+    log_group temp "skin" "✗ skin temp ${skin}℃ > ${MAX_SKIN_TEMP_C}℃"
     return 1
   fi
   if awk -v t="$die" -v m="$DIE_HARD_C" 'BEGIN{exit !(t>m)}'; then
     die_avg=$(die_update_avg "$die")
-    log_group temp "die-hard" "✗ 芯片温度瞬时 ${die}℃ > 硬上限 ${DIE_HARD_C}℃"
+    log_group temp "die-hard" "✗ die temp spike ${die}℃ > hard limit ${DIE_HARD_C}℃"
     return 1
   fi
   die_avg=$(die_update_avg "$die")
   if awk -v t="$die_avg" -v m="$MAX_DIE_TEMP_C" 'BEGIN{exit !(t>m)}'; then
-    log_group temp "die" "✗ 芯片温度 均${die_avg}℃(瞬${die}℃) > ${MAX_DIE_TEMP_C}℃"
+    log_group temp "die" "✗ die temp avg ${die_avg}℃ (peak ${die}℃) > ${MAX_DIE_TEMP_C}℃"
     return 1
   fi
 
   skin_fmt=$(awk -v v="${skin:-0}" 'BEGIN{printf "%.1f", v}')
-  log_group temp "ok" "✓ 温度 电池 ${btemp}℃ / 机身 ${skin_fmt}℃ / 芯片 均${die_avg}℃(瞬${die}℃)"
+  log_group temp "ok" "✓ temps: battery ${btemp}℃ / skin ${skin_fmt}℃ / die avg ${die_avg}℃ (peak ${die}℃)"
   return 0
 }
 
@@ -353,7 +353,7 @@ check_temp() {
 check_geo() {
   local out lat lon ts age src lat2 lon2 fage
 
-  src="实时"
+  src="live"
   # 我们自己维持热点期间，AP 开着时 STA 关闭，fused/network 基本拿不到新定位。
   # 因此在 LOC_TTL 内直接沿用缓存，避免每次都白跑一次 app_process。
   if [ -f "$LASTFIX" ]; then
@@ -361,9 +361,9 @@ check_geo() {
     if [ -n "$ts" ] && [ -n "$lat" ] && [ -n "$lon" ]; then
       age=$(( $(date +%s) - ts ))
       if [ -f "$OWNED" ] && [ "$age" -ge 0 ] && [ "$age" -lt "$LOC_TTL" ]; then
-        src="缓存"
+        src="cached"
       elif is_hotspot_on && [ "$age" -ge 0 ] && [ "$age" -lt "$LOC_TTL" ]; then
-        src="缓存"
+        src="cached"
       fi
     fi
   fi
@@ -391,9 +391,9 @@ check_geo() {
       lat="$lat2"; lon="$lon2"
       printf "%s %s %s\n" "$(( $(date +%s) - fage ))" "$lat" "$lon" > "$LASTFIX"
       if [ "$fage" -gt "${LOC_FRESH_MAX:-600}" ]; then
-        src="缓存(${fage}s前)"
+        src="cached(${fage}s ago)"
       else
-        src="实时"
+        src="live"
       fi
     else
       # 拿不到新鲜定位
@@ -402,31 +402,31 @@ check_geo() {
         read -r ts lat lon < "$LASTFIX" 2>/dev/null
         age=$(( $(date +%s) - ts ))
         if [ -z "$lat" ]; then
-          log_group geo "none" "✗ 位置不可用: ${out:-空}，且无历史坐标"
+          log_group geo "none" "✗ location unavailable: ${out:-empty}, and no cached coordinates"
           return 1
         fi
         if [ -f "$OWNED" ]; then
           # 热点是我们在维持：物理上无法刷新定位，沿用旧坐标（不设过期），
           # 否则会陷入"热点开着→定位失败→关热点→能定位→再开"的慢振荡。
-          src="缓存(旧${age}s)"
+          src="cached(${age}s old)"
         else
           if [ "$age" -lt 0 ]; then
-            log_group geo "none" "✗ 位置时间戳异常"
+            log_group geo "none" "✗ location timestamp invalid"
             return 1
           elif [ "$age" -lt "$LOC_FALLBACK_TTL" ]; then
-            src="回退${age}s"
+            src="fallback ${age}s"
           elif [ "${LOC_LAST_RESORT_TTL:-0}" -gt 0 ] && [ "$age" -lt "$LOC_LAST_RESORT_TTL" ]; then
             # 长时间拿不到任何定位（室内无 GPS、其它 App 未在定位）时，
             # 最后一次已知坐标仍可作为兜底，否则热点永远开不起来。
-            src="最后已知${age}s"
-            log "⚠ 已 ${age}s 未取得新定位，沿用最后已知坐标兜底"
+            src="last-known ${age}s"
+            log "⚠ no new fix for ${age}s, falling back to last known position"
           else
-            log_group geo "none" "✗ 位置不可用: ${out:-空}，且无 ${LOC_FALLBACK_TTL}s 内历史坐标"
+            log_group geo "none" "✗ location unavailable: ${out:-empty}, and no cached fix within ${LOC_FALLBACK_TTL}s"
             return 1
           fi
         fi
       else
-        log_group geo "none" "✗ 位置不可用: ${out:-空}"
+        log_group geo "none" "✗ location unavailable: ${out:-empty}"
         return 1
       fi
     fi
@@ -443,10 +443,10 @@ check_geo() {
         d=6371000*2*atan2(sqrt(a), sqrt(1-a))
         exit !(d<=rad)
       }'; then
-    log_group geo "in" "✓ 位置(${src}) $lat,$lon 在 ${GEO_RADIUS_M}m 内"
+    log_group geo "in" "✓ location(${src}) $lat,$lon within ${GEO_RADIUS_M}m"
     return 0
   fi
-  log_group geo "out" "✗ 位置(${src}) $lat,$lon 超出 ${GEO_RADIUS_M}m 围栏"
+  log_group geo "out" "✗ location(${src}) $lat,$lon outside ${GEO_RADIUS_M}m geofence"
   return 1
 }
 
@@ -465,7 +465,7 @@ apply_forced_channel() {
 
   # 老版本 Android 的 cmd wifi 没有 force-softap-channel，直接放弃固定信道
   if ! cmd_wifi_has 'force-softap-channel'; then
-    log_group ch "unsupported" "· 本机 cmd wifi 不支持 force-softap-channel，已忽略固定信道设置"
+    log_group ch "unsupported" "· cmd wifi on this device lacks force-softap-channel; fixed-channel setting ignored"
     return 0
   fi
 
@@ -484,7 +484,7 @@ apply_forced_channel() {
     cmd wifi force-softap-channel enabled "$HOTSPOT_CHANNEL_FREQ" >/dev/null 2>&1
   fi
   if [ $? -ne 0 ]; then
-    log_group ch "fail-${want}" "· 强制信道 ${want} 下发失败（热点可能未就绪），下轮重试"
+    log_group ch "fail-${want}" "· forcing channel ${want} failed (hotspot may not be ready), retrying next round"
     return 1
   fi
 
@@ -497,9 +497,9 @@ apply_forced_channel() {
     real=$(iw dev "$ifc" info 2>/dev/null | grep 'channel' | head -1 | tr -s ' ')
   fi
   if [ -n "$real" ]; then
-    log "✓ 已强制热点信道 ${want}（实际:${real}）"
+    log "✓ forced hotspot channel ${want} (actual:${real})"
   else
-    log "✓ 已强制热点信道 ${want}"
+    log "✓ forced hotspot channel ${want}"
   fi
   return 0
 }
@@ -516,7 +516,7 @@ clear_forced_channel() {
   [ -f "$FORCE_CH_STATE" ] || return 0
   cmd wifi force-softap-channel disabled >/dev/null 2>&1
   rm -f "$FORCE_CH_STATE"
-  log "· 已取消强制信道，热点恢复 ACS 自动选择"
+  log "· channel forcing cancelled, hotspot back to ACS auto-select"
 }
 
 # ---------------- 热点开关 ----------------
@@ -524,7 +524,7 @@ clear_forced_channel() {
 ensure_wifi_on() {
   case "$(cmd wifi status 2>/dev/null)" in
     *"Wifi is disabled"*)
-      log "· Wi-Fi 射频是关闭状态（可能是飞行模式），先打开"
+      log "· Wi-Fi radio is off (airplane mode?), enabling it first"
       cmd wifi set-wifi-enabled enabled >/dev/null 2>&1
       sleep 3
       ;;
@@ -537,19 +537,19 @@ enable_hotspot() {
   apply_forced_channel   # 必须在 softap 启动前下发，启动时才会采用
 
   # 优先 TetheringManager（与"设置"同路径，沿用系统保存的热点配置并建立 DHCP/NAT）
-  log "→ 开启热点（TetheringManager）"
+  log "→ enabling hotspot (TetheringManager)"
   local msg
   msg=""
   if uid_su_ok; then
     msg=$(su 1000 -c "$TETHER_SH start" 2>&1)
   else
-    log "  · 跳过 TetheringManager（root 方案不支持 su <uid>）"
+    log "  · skipping TetheringManager (root solution lacks su <uid>)"
   fi
   log "  tethering: $msg"
   case "$msg" in
     OK) ;;
     *)
-      log "  TetheringManager 失败，回退 cmd wifi start-softap（可能连不上网）"
+      log "  TetheringManager failed, falling back to cmd wifi start-softap (clients may have no internet)"
       case "$HOTSPOT_SECURITY" in
         open|owe|owe_transition)
           cmd wifi start-softap "$HOTSPOT_SSID" "$HOTSPOT_SECURITY" -b "$HOTSPOT_BAND" >/dev/null 2>&1 ;;
@@ -566,21 +566,21 @@ enable_hotspot() {
     clients_apply
     portfwd_apply
     vpn_ensure
-    log "✓ 热点已开启（标记为本脚本开启）"
-    log_group act "ours" "· 热点状态：本脚本开启"
+    log "✓ hotspot enabled (marked as opened by this script)"
+    log_group act "ours" "· hotspot state: opened by this script"
   else
-    log "✗ 热点开启失败"
-    log_group act "fail" "✗ 热点开启失败"
+    log "✗ failed to enable hotspot"
+    log_group act "fail" "✗ failed to enable hotspot"
   fi
 }
 
 disable_hotspot() {
   # 竞态保护：如果这期间已进入强制模式，就别关
   if [ -f "$FORCE_FILE" ]; then
-    log "· 检测到强制模式已开启，取消关闭热点"
+    log "· force mode active, cancelling hotspot shutdown"
     return 0
   fi
-  log "→ 关闭热点"
+  log "→ disabling hotspot"
   uid_su_ok && su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
   sleep 3
   if is_hotspot_on; then
@@ -588,15 +588,15 @@ disable_hotspot() {
     sleep 3
   fi
   if is_hotspot_on; then
-    log "✗ 热点未能关闭（保留标记，下轮重试）"
+    log "✗ hotspot did not turn off (marker kept, retrying next round)"
   else
     clients_clear
     portfwd_clear
     rm -f "$OWNED"
     clear_forced_channel
     vpn_teardown
-    log "✓ 热点已关闭"
-    log_group act "off" "· 热点状态：已关闭"
+    log "✓ hotspot disabled"
+    log_group act "off" "· hotspot state: off"
   fi
 }
 
@@ -608,7 +608,7 @@ if [ -f "$LOCK" ]; then
     OLDCMD=$(tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null)
     case "$OLDCMD" in
       *auto_hotspot/daemon.sh*)
-        log "已有守护在跑 (PID $OLD)，本实例退出"
+        log "daemon already running (PID $OLD), this instance exits"
         exit 0
         ;;
     esac
@@ -620,8 +620,8 @@ trap '[ "$(cat "$LOCK" 2>/dev/null)" = "$$" ] && rm -f "$LOCK"' EXIT
 trap 'exit 0' INT TERM
 
 log_rotate
-log "================ 守护启动 ================"
-log "围栏 ${GEO_CENTER_LAT},${GEO_CENTER_LON} r=${GEO_RADIUS_M}m | 电量>${MIN_BATTERY_LEVEL}% | 电池${MAX_BATTERY_TEMP_C}℃ 机身${MAX_SKIN_TEMP_C}℃ 芯片${MAX_DIE_TEMP_C}℃ | 间隔 ${POLL_INTERVAL}s"
+log "================ daemon started ================"
+log "geofence ${GEO_CENTER_LAT},${GEO_CENTER_LON} r=${GEO_RADIUS_M}m | battery>${MIN_BATTERY_LEVEL}% | batt${MAX_BATTERY_TEMP_C}℃ skin${MAX_SKIN_TEMP_C}℃ die${MAX_DIE_TEMP_C}℃ | interval ${POLL_INTERVAL}s"
 
 is_hotspot_on && apply_alias
 
@@ -633,7 +633,7 @@ while true; do
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
   if [ -f "$FORCE_FILE" ]; then
     fail_count=0
-    log_group act "force" "· 强制模式（忽略充电/温度/位置条件）"
+    log_group act "force" "· force mode (ignoring charge/temperature/location conditions)"
     ensure_wifi_on
     if is_hotspot_on; then
       apply_alias
@@ -643,7 +643,7 @@ while true; do
       portfwd_apply
       vpn_ensure
     else
-      log "→ 强制模式：热点不在，重新开启"
+      log "→ force mode: hotspot is off, enabling again"
       enable_hotspot
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
@@ -679,9 +679,9 @@ while true; do
   if [ "$ok" = "1" ]; then
     if is_hotspot_on; then
       if [ -f "$OWNED" ]; then
-        log_group act "keep-ours" "· 条件满足，热点保持（本脚本开启）"
+        log_group act "keep-ours" "· conditions met, hotspot kept (opened by this script)"
       else
-        log_group act "keep-manual" "· 条件满足，热点为用户手动开启，不干预"
+        log_group act "keep-manual" "· conditions met, hotspot was opened manually, leaving it alone"
       fi
     else
       enable_hotspot
@@ -692,13 +692,13 @@ while true; do
         if [ "$should_close" = "1" ]; then
           disable_hotspot
         else
-          log_group act "debounce" "· 条件暂不满足($fail_count/${CLOSE_CONFIRM}, $reason)，热点保持，等下轮"
+          log_group act "debounce" "· conditions not met yet ($fail_count/${CLOSE_CONFIRM}, $reason), hotspot kept, waiting for next round"
         fi
       else
-        log_group act "skip-manual" "· 条件不满足，但热点为用户手动开启，不关闭"
+        log_group act "skip-manual" "· conditions not met, but hotspot was opened manually, not closing it"
       fi
     else
-      log_group act "idle-off" "· 条件不满足，热点保持关闭"
+      log_group act "idle-off" "· conditions not met, hotspot stays off"
     fi
   fi
 
@@ -719,7 +719,7 @@ while true; do
   i=$((i+1))
   if [ $((i % 20)) -eq 0 ]; then
     if is_hotspot_on; then hs=on; else hs=off; fi
-    log "· 心跳 #${i}: 条件=${ok} 热点=${hs} 电池=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)%"
+    log "· heartbeat #${i}: conditions=${ok} hotspot=${hs} battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)%"
   fi
 
   sleep "$POLL_INTERVAL"

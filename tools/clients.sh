@@ -155,7 +155,7 @@ apply() {
     iptables -t nat -C PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null \
       || iptables -t nat -I PREROUTING 1 -i "$ifc" -j $NAT_CHAIN 2>/dev/null
     [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" start >/dev/null 2>&1
-    log "受限访问已启用：拒绝 [$(echo $blocked | tr ' ' ',')]，80 端口 → $ip:$PORTAL_PORT"
+    log "restricted access enabled: blocking [$(echo $blocked | tr ' ' ',')], port 80 → $ip:$PORTAL_PORT"
   else
     iptables -t nat -D PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null
     iptables -t nat -F $NAT_CHAIN 2>/dev/null
@@ -164,7 +164,7 @@ apply() {
   fi
 
   echo "$sig" > "$SIG"
-  log "已应用客户端策略：允许 [${allowed:-无}] 拒绝 [${blocked:-无}]（IPv4${has_v6:+IPv6}）"
+  log "client policy applied: allow [${allowed:-none}] block [${blocked:-none}] (IPv4${has_v6:+IPv6})"
 }
 
 clear() {

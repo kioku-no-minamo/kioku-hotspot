@@ -90,11 +90,11 @@ case "$1" in
       echo
       echo "热点已开启，守护会无视条件保持它运行。"
       echo "如需恢复自动判定：forceap off"
-      log "强制模式已开启"
+      log "force mode enabled"
     else
       rm -f "$FORCE"
       echo "✗ 热点启动失败，已放弃强制模式"
-      log "强制模式开启失败"
+      log "failed to enable force mode"
       exit 1
     fi
     ;;
@@ -104,12 +104,12 @@ case "$1" in
     stop_ap
     if is_hotspot_on; then
       echo "✗ 热点未能关闭"
-      log "强制模式退出但热点未关闭"
+      log "left force mode but hotspot is still on"
       exit 1
     fi
     rm -f /data/local/tmp/auto_hotspot.owned
     echo "热点已关闭，守护恢复正常条件判定。"
-    log "强制模式已关闭"
+    log "force mode disabled"
     ;;
   status|"")
     if [ -f "$FORCE" ]; then echo "强制模式: 开启"; else echo "强制模式: 关闭"; fi

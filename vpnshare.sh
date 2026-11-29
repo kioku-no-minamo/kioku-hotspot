@@ -270,18 +270,18 @@ vs_apply() {
 
   # ② 主规则：来自热点的流量查 VPN 的表
   err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tblid" 2>&1) || {
-    vs_log "✗ ip rule 下发失败: $err"; vs_remove; return 1; }
+    vs_log "✗ failed to install ip rule: $err"; vs_remove; return 1; }
 
   # ③ 防火墙：放行 + 反向回包 + 源 NAT
   if ! $IPT -S tetherctrl_FORWARD >/dev/null 2>&1; then
-    vs_log "✗ tetherctrl_FORWARD 不存在（热点没建好？）"; vs_remove; return 1
+    vs_log "✗ tetherctrl_FORWARD not found (hotspot not up yet?)"; vs_remove; return 1
   fi
   vs_ins filter tetherctrl_FORWARD -i "$ifc" -o "$tun" \
     -m comment --comment $TAG -j ACCEPT
   vs_ins filter tetherctrl_FORWARD -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
     -m comment --comment $TAG -j ACCEPT
   if ! $IPT -t nat -S tetherctrl_nat_POSTROUTING >/dev/null 2>&1; then
-    vs_log "✗ tetherctrl_nat_POSTROUTING 不存在"; vs_remove; return 1
+    vs_log "✗ tetherctrl_nat_POSTROUTING not found"; vs_remove; return 1
   fi
   vs_ins nat tetherctrl_nat_POSTROUTING -i "$ifc" -o "$tun" \
     -m comment --comment $TAG -j MASQUERADE
@@ -322,7 +322,7 @@ vs_apply() {
     "$(vs_cfgfp)" "$(echo $lans)" > "$STATE"
 
   if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh 条（拦截）"; else doh_txt="$ndoh 条（仅统计）"; fi
-  vs_log "✓ 已共享：$ifc → $tun（表 $tbl #$tblid），DNS ${dns:-未劫持}，IPv6 ${VPN_SHARE_BLOCK_V6} 阻断，DoH $doh_txt"
+  vs_log "✓ sharing: $ifc → $tun (table $tbl #$tblid), DNS ${dns:-not hijacked}, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
   echo "ON: $ifc → $tun (table $tbl #$tblid)"
   if [ -n "$dns" ]; then
     echo "DNS: 热点客户端的 53 端口 → $dns（走隧道）"
@@ -341,7 +341,7 @@ vs_ensure() {
   if [ "$VPN_SHARE" = "off" ]; then
     if [ "$(vs_state)" != OFF ]; then
       vs_remove; rm -f "$STATE"
-      vs_log "· VPN_SHARE=off，已清除共享规则"
+      vs_log "· VPN_SHARE=off, sharing rules cleared"
     fi
     return 0
   fi
@@ -352,7 +352,7 @@ vs_ensure() {
   if [ -z "$ifc" ]; then
     if [ "$(vs_state)" != OFF ]; then
       vs_remove; rm -f "$STATE"
-      vs_log "· 热点已关，清除共享规则"
+      vs_log "· hotspot is off, clearing sharing rules"
     fi
     return 0
   fi
@@ -366,7 +366,7 @@ vs_ensure() {
       now=$(date +%s)
       if [ $((now - cur_ts)) -ge "${VPN_SHARE_IDLE_TEARDOWN:-120}" ]; then
         vs_remove; rm -f "$STATE"
-        vs_log "· VPN 已断开超过 ${VPN_SHARE_IDLE_TEARDOWN}s，撤销共享（客户端回落蜂窝）"
+        vs_log "· VPN down for ${VPN_SHARE_IDLE_TEARDOWN}s, withdrawing sharing (clients fall back to cellular)"
       fi
     fi
     return 0
@@ -388,13 +388,13 @@ vs_ensure() {
       return 0
     fi
     why=""
-    [ -z "$cur_cfg" ] && why="$why 记录格式升级"   # 旧版 6 列 STATE，忽略字段错位
-    [ "$cur_tun" != "$tun" ]     && why="$why 接口:${cur_tun:-?}→$tun"
-    [ "$cur_ifc" != "$ifc" ]     && why="$why 热点接口:${cur_ifc:-?}→$ifc"
-    [ "$cur_tblid" != "$tblid" ] && why="$why 表号:${cur_tblid:-?}→$tblid"
-    [ "$cur_cfg" != "$(vs_cfgfp)" ] && why="$why 配置变化"
-    vs_path_ok "$ifc" "$tun" || why="$why 路径自检未进隧道"
-    vs_log "· 重新下发（$tun 表 $tbl #$tblid，原因:${why:- 状态非 ON}）"
+    [ -z "$cur_cfg" ] && why="$why record format upgrade"   # 旧版 6 列 STATE，忽略字段错位
+    [ "$cur_tun" != "$tun" ]     && why="$why iface:${cur_tun:-?}→$tun"
+    [ "$cur_ifc" != "$ifc" ]     && why="$why hotspot iface:${cur_ifc:-?}→$ifc"
+    [ "$cur_tblid" != "$tblid" ] && why="$why table:${cur_tblid:-?}→$tblid"
+    [ "$cur_cfg" != "$(vs_cfgfp)" ] && why="$why config changed"
+    vs_path_ok "$ifc" "$tun" || why="$why path check: not in tunnel"
+    vs_log "· re-applying ($tun table $tbl #$tblid, reason:${why:- state not ON})"
   fi
 
   vs_apply
@@ -487,7 +487,7 @@ case "${1:-status}" in
     vs_lock
     : > "$OFF_FLAG"
     vs_remove; rm -f "$STATE"
-    vs_log "· 手动关闭共享（临时，重启或 vpn on 解除）"
+    vs_log "· sharing disabled manually (temporary; undo with restart or vpn on)"
     echo "已关闭；自动模式同时被临时禁用，直到 vpn on 或重启"
     ;;
   toggle)

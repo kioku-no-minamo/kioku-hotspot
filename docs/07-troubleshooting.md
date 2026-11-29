@@ -52,9 +52,9 @@ dumpsys battery | grep -E "status|level|powered"
 
 | 成因 | 日志特征 | 处理 |
 | :--- | :--- | :--- |
-| 充电状态瞬时抖动 | `✗ 未充电 (status=3)` 后又正常 | `CLOSE_CONFIRM=2`：非温度类需连续 2 轮失败才关 |
-| 热点开启后 STA 断开、定位失效 | `✗ 位置不可用` / `位置(缓存…)` | `LOC_TTL`(900s) 内沿用；我们维持热点时允许无过期续航 |
-| 芯片温度在阈值附近跳 | `✗ 芯片温度 均… > 90℃` | `DIE_WIN=300` + `DIE_AVG_N=10` 滑动平均；温度类仍立即关 |
+| 充电状态瞬时抖动 | `✗ not charging (status=3)` 后又正常 | `CLOSE_CONFIRM=2`：非温度类需连续 2 轮失败才关 |
+| 热点开启后 STA 断开、定位失效 | `✗ location unavailable` / `location(cached…)` | `LOC_TTL`(900s) 内沿用；我们维持热点时允许无过期续航 |
+| 芯片温度在阈值附近跳 | `✗ die temp avg … > 90℃` | `DIE_WIN=300` + `DIE_AVG_N=10` 滑动平均；温度类仍立即关 |
 
 ## 11.4 定位：`dumpsys location` 坐标被打码
 

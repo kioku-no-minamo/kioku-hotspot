@@ -73,7 +73,7 @@ cmd_status() {
   batt=$(r "cat /sys/class/power_supply/battery/status 2>/dev/null")
   lvl=$(r "cat /sys/class/power_supply/battery/capacity 2>/dev/null")
   local skin
-  skin=$(r "grep -ao '机身 [0-9.]*' $T/auto_hotspot.log 2>/dev/null | tail -1" | cut -d' ' -f2)
+  skin=$(r "grep -aoE 'skin[^0-9]{1,6}[0-9.]+' $T/auto_hotspot.log 2>/dev/null | grep -oE '[0-9.]+$' | tail -1")
   local ifc ips
   ifc=$(AP_IF)
   if [ -n "$ifc" ]; then
@@ -164,7 +164,7 @@ cmd_ap() {
 cmd_log() {
   case "$1" in
     -f|follow) su -c "tail -f $T/auto_hotspot.log" ;;
-    err) r "grep -E '✗|ERROR|失败' $T/auto_hotspot.log | tail -n 30" ;;
+    err) r "grep -E '✗|ERROR|FAIL' $T/auto_hotspot.log | tail -n 30" ;;
     ""|*[!0-9]*) r "tail -n 20 $T/auto_hotspot.log" ;;
     *) r "tail -n $1 $T/auto_hotspot.log" ;;
   esac
