@@ -1,0 +1,37 @@
+#!/system/bin/sh
+# 模块安装钩子：安装「自动热点」组件（点图标 → root 打开 WebUI；顺带持有常驻通知）
+# 不会主动弹“添加到主屏幕”，需要桌面图标请从抽屉拖，或手动跑 tools/pin.sh
+#
+# 组件本身是一个约 17 KB、**无任何权限**的小 APK（companion/AutoHotspot.apk），
+# 只做两件事：点图标 → 以 root 打开本模块 WebUI；首次安装时请求钉一个快捷方式。
+
+if ! command -v ui_print >/dev/null 2>&1; then
+  ui_print() { echo "$1"; }
+fi
+
+MODPATH=${MODPATH:-${0%/*}}
+APK="$MODPATH/companion/AutoHotspot.apk"
+PKG=com.m.autohotspot
+
+if [ ! -f "$APK" ]; then
+  ui_print "! 未找到 companion/AutoHotspot.apk，跳过桌面图标"
+  exit 0
+fi
+
+# 注意：system_server 读不到 /data/adb（SELinux），必须先拷到 /data/local/tmp 再装
+TMPAPK=/data/local/tmp/AutoHotspot.apk
+if cp -f "$APK" "$TMPAPK" 2>/dev/null && chmod 644 "$TMPAPK" 2>/dev/null \
+   && pm install -r "$TMPAPK" >/dev/null 2>&1; then
+  rm -f "$TMPAPK"
+  # 通知权限（Android 13+ 运行时权限）预授权，省得用户再去设置里点
+  pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
+  cmd appops set "$PKG" POST_NOTIFICATION allow >/dev/null 2>&1
+  # 别被系统的后台冻结掐掉通知刷新
+  dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1
+  ui_print "- 已安装「自动热点」组件（应用抽屉里的图标即可打开 WebUI）"
+  ui_print "  想把图标放到桌面：从抽屉拖出来，或跑 tools/pin.sh"
+  ui_print "  首次点图标若提示需要 root：KernelSU → 超级用户 → 给「自动热点」打开开关"
+else
+  ui_print "! 图标组件安装失败，可手动安装：$APK"
+fi
+exit 0
