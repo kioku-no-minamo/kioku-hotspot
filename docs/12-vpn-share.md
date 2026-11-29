@@ -112,8 +112,14 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 浏览器走 DoH（绕过了劫持）。修法两条，建议都做：
 
 1. **客户端侧**：关掉浏览器的「使用安全 DNS」和系统的 DNS 加密 —— 这是根治。
-2. **路由器侧兜底**（`VPN_SHARE_BLOCK_DOH=1`，默认开）：把客户端去这些公共 DoH 的 443 连接
-   `REJECT`（tcp-reset），浏览器很快就回落到系统 DNS，也就是被劫持进隧道的那个。
+2. **路由器侧检测**（`VPN_SHARE_BLOCK_DOH=0`，默认）：只挂计数规则、不拦。`ah vpn status` 会显示
+   「DoH 检测 已命中 N 个包」，用来判断客户端到底还在不在偷偷走 DoH。
+3. **路由器侧拦截**（`VPN_SHARE_BLOCK_DOH=1`，谨慎开）：把这些地址的 443 `REJECT` 掉。
+
+> ⚠️ **别默认开拦截**：如果浏览器/系统把 DoH「钉死」成某个指定服务商（而不是"自动"），
+> 被拦之后它**不会回落到 53 端口**，而是直接解析失败 —— 表现是"整台电脑什么网站都打不开"，
+> 比只坏一个 YouTube 更糟。实测本机就是这种情况：拦截后抓包里 53 端口查询数为 **0**，
+> 只有对 8.8.8.8/1.1.1.1/223.5.5.5 的 443 反复探测。所以默认只统计，根治仍需客户端关 DoH。
 
 要放行某个 DoH（比如自己搭的），从 `VPN_SHARE_DOH_IPS` 里删掉它即可。
 
@@ -142,7 +148,7 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 | `VPN_SHARE_IFACE` | 空 | 手动指定 VPN 接口；空 = 自动挑带默认路由的 `tun*/wg*/ppp*/tap*` |
 | `VPN_SHARE_DNS` | `auto` | `auto` / `off` / `a.b.c.d` |
 | `VPN_SHARE_BLOCK_V6` | `1` | `1` = 掐断客户端 v6（内建 FORWARD 上 REJECT，秒回落 v4） |
-| `VPN_SHARE_BLOCK_DOH` | `1` | `1` = REJECT 客户端到公共 DoH 的 443，逼它回落系统 DNS |
+| `VPN_SHARE_BLOCK_DOH` | `0` | `0` = 只统计（status 里能看到客户端是否在用 DoH）；`1` = REJECT 这些 443（钉死 DoH 的客户端会彻底没 DNS，谨慎） |
 | `VPN_SHARE_DOH_IPS` | 见 config | 需要拦的公共 DoH 地址，空格分隔 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | 隧道消失多久后撤销（秒） |
 
@@ -224,7 +230,8 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 | 现象 | 先查 | 常见原因 |
 | :--- | :--- | :--- |
-| 单个站点打不开、别的站正常（典型：YouTube） | 电脑上 `nslookup www.youtube.com` 看解析结果 | 客户端开了 **DoH/安全 DNS**，拿到投毒地址。关掉 DoH；或确认 `VPN_SHARE_BLOCK_DOH=1` 已下发（`ah vpn status` 有「DoH 拦截」行） |
+| 单个站点打不开、别的站正常（典型：YouTube） | `ah vpn status` 的「DoH 检测」行 + 电脑上 `nslookup www.youtube.com` | 客户端开了 **DoH/安全 DNS**，拿到投毒地址（如 `157.240.7.20` / `69.171.235.22`，都是 Facebook 段）。**必须关掉客户端的 DoH**，模块侧的 REJECT 只是兜底 |
+| 电脑什么都打不开（连国内站也不通） | 同上，看 DoH 命中是否在涨 | 客户端 DoH 被"钉死"，被 REJECT 后无 DNS 可用 → 把 `VPN_SHARE_BLOCK_DOH` 改回 `0`，再去客户端关 DoH |
 | 状态 `ON` 但客户端就是上不了网 | `ah vpn status` 的「路径自检」 | **VPN 重连后表号变了**（v1.15 的 bug，v1.16 起自动修正）。旧版手动 `ah vpn on` 即可 |
 | `ah vpn detect` 显示 `<未发现>` | `ip route show table all \| grep tun` | VPN 没连；或 VPN 只有 `128.0.0.0/1` 没有 `0.0.0.0/1`（不支持） |
 | 状态一直 `PARTIAL` | `iptables -S tetherctrl_FORWARD \| grep autohs` | 系统重建链，等下轮；一直这样说明热点在上游切换，属正常抖动 |
@@ -235,4 +242,4 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 ---
 
-*最后更新：2026-11-29（v1.17：DoH 拦截 + 客户端 v6 改内建链 REJECT）*
+*最后更新：2026-11-29（v1.18：DoH 默认改为只统计；规则插入幂等化）*

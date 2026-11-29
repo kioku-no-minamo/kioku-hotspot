@@ -28,7 +28,7 @@ case "$0" in */*) MODDIR=$(cd "${0%/*}" && pwd) ;; *) MODDIR=$(pwd) ;; esac
 : "${VPN_SHARE_DNS:=auto}"          # auto | off | 具体 IPv4
 : "${VPN_SHARE_BLOCK_V6:=1}"        # 1 = 阻断热点侧 IPv6 转发（防绕过）
 : "${VPN_SHARE_IDLE_TEARDOWN:=120}" # 隧道消失超过这么久就撤销（秒）
-: "${VPN_SHARE_BLOCK_DOH:=1}"       # 1 = 拦掉客户端到公共 DoH 的 443（逼它回落到系统 DNS）
+: "${VPN_SHARE_BLOCK_DOH:=0}"       # 1 = 拦掉客户端到公共 DoH 的 443；0 = 只统计不拦
 : "${VPN_SHARE_DOH_IPS:=223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12 \
 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 94.140.14.14 176.103.130.130}"
 
@@ -218,6 +218,13 @@ vs_remove() {
   return 0
 }
 
+# 幂等插入：已在就跳过。系统可能正好在我们插入的瞬间重建 tetherctrl_* 链，
+# 用 -C 先查能让"缺哪条补哪条"，不会重复也能自愈。
+vs_ins() {
+  local t="$1" c="$2"; shift 2
+  $IPT -t "$t" -C "$c" "$@" 2>/dev/null || $IPT -t "$t" -I "$c" 1 "$@"
+}
+
 vs_apply() {
   local ifc tun tbl tblid dns net err dohip ndoh
 
@@ -248,35 +255,41 @@ vs_apply() {
     vs_log "✗ ip rule 下发失败: $err"; vs_remove; return 1; }
 
   # ③ 防火墙：放行 + 反向回包 + 源 NAT
-  if ! $IPT -I tetherctrl_FORWARD 1 -i "$ifc" -o "$tun" \
-        -m comment --comment $TAG -j ACCEPT 2>/dev/null; then
+  if ! $IPT -S tetherctrl_FORWARD >/dev/null 2>&1; then
     vs_log "✗ tetherctrl_FORWARD 不存在（热点没建好？）"; vs_remove; return 1
   fi
-  $IPT -I tetherctrl_FORWARD 1 -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
-    -m comment --comment $TAG -j ACCEPT 2>/dev/null
-  if ! $IPT -t nat -I tetherctrl_nat_POSTROUTING 1 -i "$ifc" -o "$tun" \
-        -m comment --comment $TAG -j MASQUERADE 2>/dev/null; then
+  vs_ins filter tetherctrl_FORWARD -i "$ifc" -o "$tun" \
+    -m comment --comment $TAG -j ACCEPT
+  vs_ins filter tetherctrl_FORWARD -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
+    -m comment --comment $TAG -j ACCEPT
+  if ! $IPT -t nat -S tetherctrl_nat_POSTROUTING >/dev/null 2>&1; then
     vs_log "✗ tetherctrl_nat_POSTROUTING 不存在"; vs_remove; return 1
   fi
+  vs_ins nat tetherctrl_nat_POSTROUTING -i "$ifc" -o "$tun" \
+    -m comment --comment $TAG -j MASQUERADE
 
   # ④ DNS 劫持：客户端 53 端口直接进隧道里的 DNS，不经过蜂窝上游
   if [ -n "$dns" ]; then
-    $IPT -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dns:53" 2>/dev/null
-    $IPT -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dns:53" 2>/dev/null
+    vs_ins nat PREROUTING -i "$ifc" -p udp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dns:53"
+    vs_ins nat PREROUTING -i "$ifc" -p tcp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dns:53"
   fi
 
   # ⑤ 拦掉客户端到公共 DoH 的 443：DoH 走 HTTPS，劫持不了，只能让它连不上；
   #    浏览器随即回落到系统 DNS（192.168.1.1 → 我们的 53 端口 DNAT → 隧道 DNS），
   #    否则客户端会拿到被投毒的地址（实测 www.youtube.com → 69.171.235.22 / 2001::1）。
+  #    BLOCK_DOH=1 时 REJECT；=0 时只挂计数规则（不拦，但能在 status 里看到客户端还在不在用 DoH）
   ndoh=0
-  if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
-    for dohip in $VPN_SHARE_DOH_IPS; do
+  for dohip in $VPN_SHARE_DOH_IPS; do
+    if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
       $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
         -m comment --comment $TAG -j REJECT --reject-with tcp-reset 2>/dev/null && ndoh=$((ndoh + 1))
-    done
-  fi
+    else
+      $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
+        -m comment --comment $TAG 2>/dev/null && ndoh=$((ndoh + 1))
+    fi
+  done
 
   # ⑥ 阻断热点侧 IPv6 转发。必须插在【内建 FORWARD】而不是 tetherctrl_FORWARD：
   #    实测客户端 v6 上行报文走不到 tetherctrl_FORWARD（计数一直 0），插内建链才生效。
@@ -289,7 +302,8 @@ vs_apply() {
 
   printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" "$(vs_cfgfp)" > "$STATE"
 
-  vs_log "✓ 已共享：$ifc → $tun（表 $tbl #$tblid），DNS ${dns:-未劫持}，IPv6 ${VPN_SHARE_BLOCK_V6} 拦截，DoH ${ndoh} 条拦截"
+  if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh 条（拦截）"; else doh_txt="$ndoh 条（仅统计）"; fi
+  vs_log "✓ 已共享：$ifc → $tun（表 $tbl #$tblid），DNS ${dns:-未劫持}，IPv6 ${VPN_SHARE_BLOCK_V6} 阻断，DoH $doh_txt"
   echo "ON: $ifc → $tun (table $tbl #$tblid)"
   if [ -n "$dns" ]; then
     echo "DNS: 热点客户端的 53 端口 → $dns（走隧道）"
@@ -370,7 +384,7 @@ vs_ensure() {
 # ---------------- CLI ----------------
 
 vs_status() {
-  local st tun tbl ifc ndoh
+  local st tun tbl ifc ndoh nc_doh
   st=$(vs_state)
   ifc=$(vs_ap_iface)
   tun=$(vs_tun)
@@ -392,8 +406,17 @@ vs_status() {
     else echo "路径自检    ✗ 异常：热点流量没进 $tun（跑一次 vpn on 修）"; fi
   fi
   [ "$st" = OFF ] && return 0
-  ndoh=$($IPT -S FORWARD 2>/dev/null | grep -cF -- "--comment $TAG")
-  [ "$ndoh" -gt 0 ] && echo "DoH 拦截    $ndoh 条（客户端 443 → REJECT，浏览器回落到系统 DNS）"
+  # 注意：iptables -L 里注释显示成 /* autohs-vpn */，不是 --comment
+  ndoh=$($IPT -L FORWARD -v -n 2>/dev/null | grep -F "/* $TAG */" | awk '{s+=$1} END {print s+0}')
+  nc_doh=$($IPT -S FORWARD 2>/dev/null | grep -cF -- "--comment $TAG")
+  if [ "$nc_doh" -gt 0 ]; then
+    if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
+      echo "DoH 拦截    $nc_doh 条规则，已拒绝 $ndoh 个包（客户端 443 → REJECT）"
+    else
+      echo "DoH 检测    $nc_doh 条规则，已命中 $ndoh 个包（仅统计）"
+      [ "$ndoh" -gt 0 ] && echo "            客户端正在用 DoH —— 这就是「某些站点拿到投毒地址」的源头，建议关掉浏览器的安全 DNS"
+    fi
+  fi
   if $IPT6 -S FORWARD 2>/dev/null | grep -qF -- "--comment $TAG"; then
     echo "IPv6 阻断   已生效（客户端 v6 → REJECT，秒回落 IPv4）"
   elif [ "$VPN_SHARE_BLOCK_V6" = "1" ]; then
