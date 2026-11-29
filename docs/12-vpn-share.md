@@ -1,0 +1,208 @@
+# 热点流量走 VPN
+
+> [← 返回 README](../README.md) [← 网络延迟 · 指纹手册](11-latency-fingerprints.md) [诊断命令速查 →](08-commands.md)
+
+---
+
+## 1. 一句话
+
+**热点照开，但客户端的流量和 DNS 全部塞进手机上的 VPN（tun/wg）走；没有 VPN 时什么都不做，客户端照常走蜂窝。**
+
+命令行入口：`ah vpn on | off | status | detect`。
+
+---
+
+## 2. 为什么需要它
+
+Android 的热点转发路径和 VPN 是完全两套东西：
+
+```
+热点客户端 → wlan2 → [ip rule 21000: iif wlan2 lookup rmnet_data4] → 蜂窝
+```
+
+系统的 tethering 规则在 `pref 21000` 就把"从热点接口进来的包"钉死在上游网络（蜂窝）上了。VPN 应用（Astrill / Clash / sing-box …）用的是 **fwmark 选择性路由**：
+
+```
+[ip rule 13000: fwmark … lookup tun0]   ← 只抓"本机应用"被标记的包
+```
+
+客户端转发的包不带这个 fwmark，也不走 `iif lo`，所以**永远不会进 VPN**。这就是为什么"开了 VPN，手机自己能翻，热点里的电脑不能"。
+
+本模块做的事：在 21000 之前插一条规则，把"从热点接口进来"的包改送到 VPN 的路由表去查。
+
+---
+
+## 3. 它到底加了什么
+
+| # | 位置 | 规则（带 `--comment autohs-vpn` 标记） | 作用 |
+| :-- | :-- | :--- | :--- |
+| ① | `ip rule` `pref 20500` | `iif wlan2 lookup tun0` | 热点进来的包改查 VPN 的表（21000 之前命中） |
+| ② | `iptables filter` `tetherctrl_FORWARD` | `-i wlan2 -o tun0 -j ACCEPT` | 放行正向（必须插在链首，否则被末尾的 `-j DROP` 吃掉） |
+| ③ | `tetherctrl_FORWARD` | `-i tun0 -o wlan2 -m state --state RELATED,ESTABLISHED -j ACCEPT` | 只放行回包，挡掉从隧道侧主动发起的连接 |
+| ④ | `iptables nat` `tetherctrl_nat_POSTROUTING` | `-i wlan2 -o tun0 -j MASQUERADE` | 源 NAT。隧道只认自己的地址，不 NAT 对端直接丢 |
+| ⑤ | `nat PREROUTING` | `-i wlan2 -p udp/tcp --dport 53 → DNAT <VPN DNS>` | DNS 劫持，见第 5 节 |
+| ⑥ | `ip6tables` `tetherctrl_FORWARD` | `-i wlan2 -j DROP` | 阻断热点侧 IPv6 转发，防止 v6 绕过 VPN（可关） |
+| ⑦ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外：客户端互访、访问 `192.168.1.1` 不进隧道 |
+
+几点实现上的取舍：
+
+- **规则①用"按入接口"而不是改默认路由**：作用域精确到"从热点接口进来的包"，手机自己的上网（含 VPN 应用自己的 fwmark 规则）完全不受影响。
+- **规则④按入/出接口匹配，不按源网段**：热点接口上可能同时挂着系统分配的 `10.x.x.x/24` 和别名 `192.168.1.1/24` 两个地址（本机就是这样），按源网段写会漏掉一半客户端。
+- **规则⑦是必须的**：`tun0` 表里是 `0.0.0.0/1 + 128.0.0.0/1` 的兜底路由，不加例外的话客户端连隔壁电脑都会被塞进隧道。
+
+---
+
+## 4. 一个请求的完整路径
+
+```
+客户端 192.168.1.2 → 1.1.1.1
+  ├─① 进 wlan2
+  ├─② PREROUTING：不是 53，不处理
+  ├─③ 路由决策：pref 20400 不匹配（目标不在局域网）→ pref 20500 命中 → lookup tun0
+  │      tun0 表里 0.0.0.0/1 覆盖全部 IPv4 → dev tun0
+  ├─④ FORWARD：规则②插在链首放行
+  ├─⑤ POSTROUTING：规则④把源改成 198.19.255.253
+  ├─⑥ 包写进 tun0 → VPN 应用从 tun 读到 → 隧道 → 服务端 → 公网
+  └─⑦ 回包从 tun0 出来 → conntrack 反 NAT 成 192.168.1.2 → 规则③放行 → 回到客户端
+```
+
+链路层的识别、DHCP、ARP 都不受影响，所以 `ping 192.168.1.1`、SSH 进手机这些照旧。
+
+---
+
+## 5. DNS 为什么单独处理
+
+热点里，客户端拿到的 DNS 是 `192.168.1.1`（手机上的 dnsmasq），dnsmasq 再往上转给**蜂窝的上游 DNS**。也就是说：**流量走了 VPN，DNS 却还在走蜂窝**——这是最典型的泄漏点。
+
+做法是在 `PREROUTING` 阶段就改目的地，查询根本到不了 dnsmasq：
+
+```
+客户端 → 192.168.1.1:53（或自己硬编码的 223.5.5.5:53）
+   ├─ DNAT → <VPN DNS>:53
+   ├─ 路由 128.0.0.0/1 覆盖 → 进隧道
+   └─ 回包 conntrack 反 NAT → 源变回 192.168.1.1，客户端毫无感知
+```
+
+规则**不限目标地址**，所以客户端硬编码公共 DNS 也会被一起劫持。
+
+VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
+
+1. `dumpsys connectivity` 里该 VPN 网络 `DnsAddresses` 下发的地址（最可靠，`/32` 隧道也能拿到）
+2. 接口是 `/30` 时推导对端（sing-box/NekoBox 的 `172.19.0.1/30` → `172.19.0.2`）
+3. 都没有 → 只打印警告，不做 DNS 劫持（此时请手动配 `VPN_SHARE_DNS`）
+
+---
+
+## 6. 生命周期：谁在什么时候调
+
+| 时机 | 动作 |
+| :--- | :--- |
+| 热点刚被守护开启 | `vpn_ensure` → 有 VPN 就下发 |
+| 每 `POLL_INTERVAL`（30s）一轮，热点在 | `vpn_ensure`：状态是 ON 且接口/表/DNS/配置都没变 → 只刷新时间戳（不重算 DNS）；变了或掉成 PARTIAL → 重下发 |
+| 热点被守护关闭 | `vpn_teardown` → 删规则 |
+| 热点本来就不在 | `vpn_teardown`（已经是 OFF 时立即返回，开销可忽略） |
+| VPN 突然消失（重连/切节点） | 先留着规则等它回来；超过 `VPN_SHARE_IDLE_TEARDOWN` 秒仍没有 → 撤销，客户端回落蜂窝 |
+| `ah vpn off` | 立即删规则 + 写临时禁用标记，守护不再自动下发（重启或 `ah vpn on` 解除） |
+
+设计原则：**先检查、后改动**。`vs_apply` 把所有前置条件（AP 接口、VPN 接口、路由表、tetherctrl 链）检查完才动手，中途任一步失败就回滚到干净状态，不会留下半套规则。
+
+---
+
+## 7. 配置项
+
+都在 `config.conf` 末尾的「热点流量走 VPN」段：
+
+| 键 | 默认 | 说明 |
+| :--- | :--- | :--- |
+| `VPN_SHARE` | `auto` | `auto` = 有 VPN 就跟随；`off` = 完全不碰 |
+| `VPN_SHARE_IFACE` | 空 | 手动指定 VPN 接口；空 = 自动挑带默认路由的 `tun*/wg*/ppp*/tap*` |
+| `VPN_SHARE_DNS` | `auto` | `auto` / `off` / `a.b.c.d` |
+| `VPN_SHARE_BLOCK_V6` | `1` | `1` = 阻断热点侧 v6 转发（防绕过） |
+| `VPN_SHARE_IDLE_TEARDOWN` | `120` | 隧道消失多久后撤销（秒） |
+
+改完执行 `ah restart`（或重开热点）生效。
+
+---
+
+## 8. 命令行
+
+```bash
+ah vpn status      # 状态 + 规则明细 + 上次下发
+ah vpn detect      # 环境探测：AP 接口 / 子网 / VPN 接口 / 路由表 / DNS 来源
+ah vpn on          # 立即下发，并解除临时禁用
+ah vpn off         # 立即撤销，并临时禁用自动模式（重启前有效）
+ah vpn toggle
+ah vpn log 20      # 只看 [vpn] 日志
+```
+
+不用 `ah` 时：
+
+```bash
+su -c 'sh /data/adb/modules/auto_hotspot/tools/vpn.sh status'
+su -c 'sh /data/adb/modules/auto_hotspot/vpnshare.sh ensure'   # 守护用的那个（幂等）
+```
+
+`vpnshare.sh` 与 `tools/vpn.sh` 是同一个东西：前者是完整实现（含 `ensure`/`teardown`/`log` 等内部命令），后者只是转发入口。
+
+---
+
+## 9. 状态判定
+
+`vpnshare.sh` 自己算三个数：`ip rule` 里 `pref 20500` 的条数、`tetherctrl_FORWARD` 里的标记条数、`tetherctrl_nat_POSTROUTING` 里的标记条数。
+
+| 状态 | 含义 |
+| :--- | :--- |
+| `OFF` | 一个我们自己的规则都没有 |
+| `ON` | 路由规则在，且放行 `≥2×`、源 NAT `≥1×` |
+| `PARTIAL` | 介于两者之间 —— Android 重建过 `tetherctrl_*` 链，把我们插进去的规则冲掉了 |
+
+`PARTIAL` 是这套实现的常态风险：Android 重新评估 tethering 上游时会整链重建，`ip rule` 和 `PREROUTING` 的 DNAT 却活着。所以不能只看一条，必须三条一起看。下一个 30s 轮询会自动补回。
+
+---
+
+## 10. 本机实测（Astrill，2026-11-29）
+
+环境：`wlan2`（`10.0.0.0/24` + 别名 `192.168.1.1/24`）、Astrill `tun0`（`198.19.255.253/32`，`0.0.0.0/1 + 128.0.0.0/1`，表名 `tun0`，DNS `198.19.255.254`）。
+
+下发后 conntrack 里的实证：
+
+```
+# 客户端普通流量：源被 NAT 成隧道地址，回包也来自隧道
+tcp src=192.168.1.2 dst=23.48.149.171 dport=80  ←→  src=23.48.149.171 dst=198.19.255.253
+
+# 客户端硬编码 223.5.5.5 的 DNS：被劫持进隧道，且 VPN 的 DNS 真的回了包
+udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=198.19.255.253 sport=53
+```
+
+规则计数器同步增长（`FORWARD` 105 pkts / 回包 57 pkts / MASQUERADE 27 pkts / DNS 9 pkts），说明 Astrill 会转发"不是它自己发起"的客户端流量。换成别的 VPN 应用需要自己验一次（见第 11 节）。
+
+---
+
+## 11. 已知限制
+
+| 限制 | 说明 / 绕过 |
+| :--- | :--- |
+| 只管 IPv4 | VPN 的 v6 一般是黑洞（Astrill 直接给 `::/0 unreachable`）。默认用规则⑥把热点侧 v6 转发 DROP 掉，逼客户端回落 v4。代价：访问纯 v6 站点会先失败再回落，偶发多几百毫秒。想放行就设 `VPN_SHARE_BLOCK_V6=0`（等于允许 v6 绕过 VPN） |
+| 手机自己 ping 热点客户端仍不通 | 这是 VPN 应用"全路由 + uidrange 规则（`pref 13000 iif lo`）"造成的，与本模块无关。需要的话自己加一条（实测有效，`12500` 必须小于 `13000`）：<br>`ip rule add pref 12500 to 192.168.1.0/24 lookup local_network` |
+| 客户端 DNS 被迫用 VPN 的 DNS | 想要指定就改 `VPN_SHARE_DNS` |
+| 生效有 30s 延迟 | 规则掉了要等下一个轮询周期。急用可 `ah vpn on` |
+| 需要 VPN 应用肯转发外部来源的包 | 内核层面我们会把包塞进 tun，但应用会不会处理它取决于实现。Astrill 会；Clash/sing-box 的 tun 一般也会（它们无条件读 tun）。如果客户端全程断网但计数器在涨，就是应用侧不认 |
+| 与 `vpn-tether` 模块冲突 | 两者都用 `pref 20500`。**请卸载 vpn-tether**，否则会互相删规则 |
+| `pref` 占用 | 本模块占用 `12500`（可选，见上）、`20400`、`20500` |
+
+---
+
+## 12. 排障
+
+| 现象 | 先查 | 常见原因 |
+| :--- | :--- | :--- |
+| `ah vpn detect` 显示 `<未发现>` | `ip route show table all \| grep tun` | VPN 没连；或 VPN 只有 `128.0.0.0/1` 没有 `0.0.0.0/1`（不支持） |
+| 状态一直 `PARTIAL` | `iptables -S tetherctrl_FORWARD \| grep autohs` | 系统重建链，等下轮；一直这样说明热点在上游切换，属正常抖动 |
+| 客户端能 ping 通 IP，域名不通 | `cat /proc/net/nf_conntrack \| grep 198.19` | DNS 没劫持（`VPN_SHARE_DNS` 解析失败）或 VPN 的 DNS 不回包 → 手动指定 `VPN_SHARE_DNS` |
+| 客户端完全不通，但规则计数在涨 | 换一个客户端测；或在手机上 `curl --interface tun0 https://ifconfig.me` | VPN 应用不转发外部来源的包 |
+| `ah vpn on` 报 tetherctrl 不存在 | `ah status` 看热点是否真的开着 | 热点没建好就下发；等热点起来 |
+| 关了热点规则还在 | `ah vpn status` | 守护没在跑 → `ah restart` |
+
+---
+
+*最后更新：2026-11-29（v1.6 新增）*
