@@ -1,0 +1,52 @@
+#!/system/bin/sh
+MODDIR=${0%/*}
+
+until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 3; done
+sleep 20
+
+# 重新准备定位 dex 与运行环境（/data/local/tmp 可能被清）
+cp -f "$MODDIR/getloc/classes.dex" /data/local/tmp/getloc.dex 2>/dev/null
+chmod 644 /data/local/tmp/getloc.dex 2>/dev/null
+
+SS=$(pidof system_server)
+if [ -n "$SS" ]; then
+  {
+    for k in BOOTCLASSPATH DEX2OATBOOTCLASSPATH ANDROID_ROOT ANDROID_DATA ANDROID_ART_ROOT; do
+      v=$(tr '\0' '\n' < /proc/$SS/environ | grep -m1 "^$k=" | cut -d= -f2-)
+      [ -n "$v" ] && echo "export $k=\"$v\""
+    done
+    echo 'export ANDROID_ROOT=${ANDROID_ROOT:-/system}'
+    echo 'export ANDROID_DATA=${ANDROID_DATA:-/data}'
+  } > /data/local/tmp/getloc_env.sh
+  chmod 644 /data/local/tmp/getloc_env.sh
+fi
+
+cat > /data/local/tmp/getloc.sh <<'INNER'
+#!/system/bin/sh
+. /data/local/tmp/getloc_env.sh
+CLASSPATH=/data/local/tmp/getloc.dex
+export CLASSPATH
+exec app_process /system/bin GetLoc
+INNER
+chmod 755 /data/local/tmp/getloc.sh
+
+# 准备 TetheringManager 启停器（热点走设置同一条路径）
+cp -f "$MODDIR/tether/classes.dex" /data/local/tmp/tether.dex 2>/dev/null
+chmod 644 /data/local/tmp/tether.dex 2>/dev/null
+cat > /data/local/tmp/tether.sh <<'TETHER'
+#!/system/bin/sh
+. /data/local/tmp/getloc_env.sh
+CLASSPATH=/data/local/tmp/tether.dex
+export CLASSPATH
+exec app_process /system/bin StartTether "$@"
+TETHER
+chmod 755 /data/local/tmp/tether.sh
+
+# 清掉上次的状态键，保证本轮启动能正常记录首条状态
+rm -rf /data/local/tmp/auto_hotspot.state
+rm -f /data/local/tmp/auto_hotspot.diehist
+
+# 让模块卡片描述跟随系统语言（zh/ja/en）
+[ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
+
+exec "$MODDIR/daemon.sh"
