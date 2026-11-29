@@ -1,6 +1,6 @@
 id=auto_hotspot
 name=Auto Hotspot Trigger
-version=1.15 (2026-11-29)
-versionCode=15
+version=1.17 (2026-11-29)
+versionCode=17
 author=Meng
 description=Opens the hotspot automatically when charging, battery, temperature and location all pass (TetheringManager path); phone keeps 192.168.1.1 inside. Adds client access control (allow-list / max clients / kick, enforced on IPv4 *and* IPv6), a captive-style local notice page for unauthorized clients, LAN port forwarding, usage/power stats and config backup; all of them are also wired into the WebUI ("Devices" tab). Adds a cross-ROM compatibility layer (su/uid + cmd wifi capability probes, temperature source fallbacks). Ships VPN sharing, a Material 3 WebUI, a home-screen icon and a persistent status notification. UI/notification follow the system language (zh/ja/en).

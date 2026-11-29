@@ -41,14 +41,18 @@ Android 的热点转发路径和 VPN 是完全两套东西：
 | ③ | `tetherctrl_FORWARD` | `-i tun0 -o wlan2 -m state --state RELATED,ESTABLISHED -j ACCEPT` | 只放行回包，挡掉从隧道侧主动发起的连接 |
 | ④ | `iptables nat` `tetherctrl_nat_POSTROUTING` | `-i wlan2 -o tun0 -j MASQUERADE` | 源 NAT。隧道只认自己的地址，不 NAT 对端直接丢 |
 | ⑤ | `nat PREROUTING` | `-i wlan2 -p udp/tcp --dport 53 → DNAT <VPN DNS>` | DNS 劫持，见第 5 节 |
-| ⑥ | `ip6tables` `tetherctrl_FORWARD` | `-i wlan2 -j DROP` | 阻断热点侧 IPv6 转发，防止 v6 绕过 VPN（可关） |
-| ⑦ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外：客户端互访、访问 `192.168.1.1` 不进隧道 |
+| ⑥ | `ip6tables` **`FORWARD`（内建链）** | `-i wlan2 -j REJECT --reject-with icmp6-adm-prohibited` | 掐断客户端的 IPv6。**必须插内建链**，插 `tetherctrl_FORWARD` 实测拦不住（计数恒为 0）；用 REJECT 而非 DROP，客户端立刻收到不可达、秒回落 v4 |
+| ⑦ | `iptables` **`FORWARD`（内建链）** | `-i wlan2 -d <公共 DoH 地址> -p tcp --dport 443 -j REJECT --reject-with tcp-reset` | 拦客户端的 DoH，逼它回落到系统 DNS（见第 5 节「DoH 那半边」） |
+| ⑧ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外：客户端互访、访问 `192.168.1.1` 不进隧道 |
 
 几点实现上的取舍：
 
 - **规则①用"按入接口"而不是改默认路由**：作用域精确到"从热点接口进来的包"，手机自己的上网（含 VPN 应用自己的 fwmark 规则）完全不受影响。
 - **规则④按入/出接口匹配，不按源网段**：热点接口上可能同时挂着系统分配的 `10.x.x.x/24` 和别名 `192.168.1.1/24` 两个地址（本机就是这样），按源网段写会漏掉一半客户端。
 - **规则⑦是必须的**：`tun0` 表里是 `0.0.0.0/1 + 128.0.0.0/1` 的兜底路由，不加例外的话客户端连隔壁电脑都会被塞进隧道。
+- **规则①里写的是「表号」，不是「表名」。** `ip rule ... lookup tun0` 只在**创建那一刻**把名字解析成数字（本机用 `/data/misc/net/rt_tables` 查表），而 netd 每次重建 VPN 网络都会分配一个**新的表号**——实测 `tun0` 从 `1142` 变成 `1143`。名字没变、表号变了，旧规则就指向一个空表：规则都在、状态 `ON`，但客户端全部回落到蜂窝。所以下发时一律解析成数字，表号也存进 STATE 参与比较。
+
+> **这就是 v1.15 里"昨天好用、今天失效"的那个坑**：VPN 掉线重连后表号从 1142 漂到 1143，而当时的比较只认名字 `tun0`，永远发现不了变化。
 
 ---
 
@@ -93,6 +97,26 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 
 ---
 
+### DoH：53 端口那套管不到的另一半
+
+上面的劫持只认 **53 端口**。浏览器开了「安全 DNS / DoH」时，查询是 **HTTPS(443)**，DNAT 完全看不到它，
+于是客户端直接问公共 DoH（阿里 `223.5.5.5`、`223.6.6.6` …），拿回来的是**被投毒的答案**：
+
+```
+阿里 DoH  www.youtube.com A    → 69.171.235.22      ← Facebook 的地址，假的
+阿里 DoH  www.youtube.com AAAA → 2001::1            ← 经典投毒特征
+阿里 DoH  ipinfo.io       A    → 34.117.59.81       ← 正常
+```
+
+这就是「`curl ipinfo.io` 是东京 IP，浏览器却打不开 YouTube」的成因：curl 走系统 DNS（被劫持进隧道），
+浏览器走 DoH（绕过了劫持）。修法两条，建议都做：
+
+1. **客户端侧**：关掉浏览器的「使用安全 DNS」和系统的 DNS 加密 —— 这是根治。
+2. **路由器侧兜底**（`VPN_SHARE_BLOCK_DOH=1`，默认开）：把客户端去这些公共 DoH 的 443 连接
+   `REJECT`（tcp-reset），浏览器很快就回落到系统 DNS，也就是被劫持进隧道的那个。
+
+要放行某个 DoH（比如自己搭的），从 `VPN_SHARE_DOH_IPS` 里删掉它即可。
+
 ## 6. 生命周期：谁在什么时候调
 
 | 时机 | 动作 |
@@ -117,7 +141,9 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 | `VPN_SHARE` | `auto` | `auto` = 有 VPN 就跟随；`off` = 完全不碰 |
 | `VPN_SHARE_IFACE` | 空 | 手动指定 VPN 接口；空 = 自动挑带默认路由的 `tun*/wg*/ppp*/tap*` |
 | `VPN_SHARE_DNS` | `auto` | `auto` / `off` / `a.b.c.d` |
-| `VPN_SHARE_BLOCK_V6` | `1` | `1` = 阻断热点侧 v6 转发（防绕过） |
+| `VPN_SHARE_BLOCK_V6` | `1` | `1` = 掐断客户端 v6（内建 FORWARD 上 REJECT，秒回落 v4） |
+| `VPN_SHARE_BLOCK_DOH` | `1` | `1` = REJECT 客户端到公共 DoH 的 443，逼它回落系统 DNS |
+| `VPN_SHARE_DOH_IPS` | 见 config | 需要拦的公共 DoH 地址，空格分隔 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | 隧道消失多久后撤销（秒） |
 
 改完执行 `ah restart`（或重开热点）生效。
@@ -155,6 +181,8 @@ su -c 'sh /data/adb/modules/auto_hotspot/vpnshare.sh ensure'   # 守护用的那
 | `OFF` | 一个我们自己的规则都没有 |
 | `ON` | 路由规则在，且放行 `≥2×`、源 NAT `≥1×` |
 | `PARTIAL` | 介于两者之间 —— Android 重建过 `tetherctrl_*` 链，把我们插进去的规则冲掉了 |
+
+每轮 `ensure` 还会做一次**路径自检**：取热点网段里一个非本机地址当源，直接问内核"去 `1.1.1.1` 走哪"（`ip route get 1.1.1.1 from <src> iif wlan2`）。结果里没有 `dev <VPN 接口>` 就重下发。这是**唯一**能发现"规则都在、但指向空表 / 路由被删"的检查——`ah vpn status` 里那行「路径自检」就是它的输出。
 
 `PARTIAL` 是这套实现的常态风险：Android 重新评估 tethering 上游时会整链重建，`ip rule` 和 `PREROUTING` 的 DNAT 却活着。所以不能只看一条，必须三条一起看。下一个 30s 轮询会自动补回。
 
@@ -196,6 +224,8 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 | 现象 | 先查 | 常见原因 |
 | :--- | :--- | :--- |
+| 单个站点打不开、别的站正常（典型：YouTube） | 电脑上 `nslookup www.youtube.com` 看解析结果 | 客户端开了 **DoH/安全 DNS**，拿到投毒地址。关掉 DoH；或确认 `VPN_SHARE_BLOCK_DOH=1` 已下发（`ah vpn status` 有「DoH 拦截」行） |
+| 状态 `ON` 但客户端就是上不了网 | `ah vpn status` 的「路径自检」 | **VPN 重连后表号变了**（v1.15 的 bug，v1.16 起自动修正）。旧版手动 `ah vpn on` 即可 |
 | `ah vpn detect` 显示 `<未发现>` | `ip route show table all \| grep tun` | VPN 没连；或 VPN 只有 `128.0.0.0/1` 没有 `0.0.0.0/1`（不支持） |
 | 状态一直 `PARTIAL` | `iptables -S tetherctrl_FORWARD \| grep autohs` | 系统重建链，等下轮；一直这样说明热点在上游切换，属正常抖动 |
 | 客户端能 ping 通 IP，域名不通 | `cat /proc/net/nf_conntrack \| grep 198.19` | DNS 没劫持（`VPN_SHARE_DNS` 解析失败）或 VPN 的 DNS 不回包 → 手动指定 `VPN_SHARE_DNS` |
@@ -205,4 +235,4 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 ---
 
-*最后更新：2026-11-29（v1.6 新增）*
+*最后更新：2026-11-29（v1.17：DoH 拦截 + 客户端 v6 改内建链 REJECT）*

@@ -4,4 +4,6 @@ MODDIR=${0%/*}
 [ -f "$MODDIR/tools/notify.sh" ] && sh "$MODDIR/tools/notify.sh" off >/dev/null 2>&1
 dumpsys deviceidle whitelist -"com.m.autohotspot" >/dev/null 2>&1
 pm uninstall com.m.autohotspot >/dev/null 2>&1
+# 撤掉 VPN 共享规则（否则卸载后热点仍被塞进隧道，直到重启）
+[ -f "$MODDIR/vpnshare.sh" ] && sh "$MODDIR/vpnshare.sh" teardown >/dev/null 2>&1
 exit 0
