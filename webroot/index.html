@@ -1467,8 +1467,8 @@ function demoDev() {
   const t = Math.floor(Date.now() / 1000);
   return parseDev([
     'ifc=wlan2', 'whitelist=0', 'max_clients=0', 'portal=1', 'portal_port=8088', 'ap_ip=192.168.1.1',
-    '#sta', 'sta=02:00:00:00:00:02|-52|1200', 'sta=02:00:00:00:00:03|-61|80',
-    '#allow', 'allow=02:00:00:00:00:02',
+    '#sta', 'sta=02:00:00:00:00:01|-52|1200', 'sta=02:00:00:00:00:02|-61|80',
+    '#allow', 'allow=02:00:00:00:00:01',
     '#block',
     '#portfwd', 'pf=1|tcp|8080|192.168.1.2|80',
     '#stats',

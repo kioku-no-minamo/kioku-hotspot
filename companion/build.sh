@@ -7,9 +7,21 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_JAR:-../android.jar}"
 [ -f "$SDK" ] || { echo "缺少 android.jar（用 ANDROID_JAR=/path/to/android.jar 指定）"; exit 1; }
 KS=keystore.jks
-[ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -alias ah -keyalg RSA -keysize 2048 \
-    -validity 36500 -storepass autohotspot -keypass autohotspot \
-    -dname "CN=Auto Hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
+# 口令一律不写进代码：用 KS_PASS 环境变量传入。
+if [ -f "$KS" ]; then
+    # 已有密钥库 —— 必须由调用者提供口令，否则签名出来的是另一个身份
+    : "${KS_PASS:?keystore.jks 已存在，请用 KS_PASS=<口令> 指定（见 docs/05-build.md）}"
+else
+    # 首次生成 —— 没给口令就随机一个，并打印出来让你自己保存
+    if [ -z "${KS_PASS:-}" ]; then
+        KS_PASS="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-24)"
+        echo "== 首次生成 keystore.jks，随机口令: $KS_PASS"
+        echo "== 请立刻保存（重建同一签名时需要）:  export KS_PASS=$KS_PASS"
+    fi
+    keytool -genkeypair -keystore "$KS" -alias ah -keyalg RSA -keysize 2048 \
+        -validity 36500 -storepass "$KS_PASS" -keypass "$KS_PASS" \
+        -dname "CN=Auto Hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
+fi
 
 OUT=build
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
@@ -41,7 +53,7 @@ cp -f "$OUT/base.apk" "$OUT/unsigned.apk"
 
 echo "== 6/6 签名"
 apksigner sign --ks "$KS" --ks-key-alias ah \
-    --ks-pass pass:autohotspot --key-pass pass:autohotspot \
+    --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
     --v1-signing-enabled true --v2-signing-enabled true \
     --out AutoHotspot.apk "$OUT/unsigned.apk"
 

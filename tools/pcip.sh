@@ -1,7 +1,8 @@
 #!/system/bin/sh
-# 查热点内某台设备（默认按 MAC）当前的 IP
+# 查热点内某台设备（按 MAC）当前的 IP
 # 只在"热点自身网段"里找，避免残留 ARP 干扰
-MAC=${1:-02:00:00:00:00:01}
+[ -z "$1" ] && { echo "用法: pcip.sh <MAC>" >&2; echo "例:   pcip.sh aa:bb:cc:dd:ee:ff" >&2; exit 2; }
+MAC="$1"
 
 ap_iface() {
   ip link 2>/dev/null \
