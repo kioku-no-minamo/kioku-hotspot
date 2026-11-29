@@ -714,6 +714,20 @@ const DICT = {
   '清空全部统计记录？': ['Clear all usage stats?','統計をすべて消去しますか？'],
   '读取设备信息失败': ['Failed to read device info','端末情報の取得に失敗'],
   '移出白名单': ['Remove from allow-list','許可リストから削除'],
+  '白名单模式：开': ['Allow-list: on','許可リスト：オン'],
+  '白名单模式：关': ['Allow-list: off','許可リスト：オフ'],
+  '受限页面：开': ['Notice page: on','制限ページ：オン'],
+  '受限页面：关': ['Notice page: off','制限ページ：オフ'],
+  '客户端上限': ['Client limit','クライアント上限'],
+  '已加入白名单': ['Added to allow-list','許可リストに追加'],
+  '已移出白名单': ['Removed from allow-list','許可リストから削除'],
+  '已封禁': ['Blocked','遮断しました'], '已解除封禁': ['Unblocked','遮断を解除しました'],
+  '已添加转发规则': ['Forwarding rule added','転送ルールを追加しました'],
+  '已删除转发规则': ['Forwarding rule deleted','転送ルールを削除しました'],
+  '备份完成': ['Backup done','バックアップ完了'],
+  '已恢复，重启守护后生效': ['Restored — restart the daemon to apply','復元しました（デーモン再起動で反映）'],
+  '统计已清空': ['Stats cleared','統計を消去しました'], '完成': ['Done','完了'],
+
 };
 
 /* 动态文本的模式规则：[正则, en, ja]；用 {1}{2} 引用捕获组 */
@@ -1919,29 +1933,38 @@ function bindEvents() {
 
       /* ---- 设备页 ---- */
       case 'dev-refresh': refreshDev(false); break;
-      case 'dev-wl':
-        doDevAct('whitelist', (S.dev && S.dev.kv.whitelist === '1') ? 'off' : 'on');
+      case 'dev-wl': {
+        const on = !(S.dev && S.dev.kv.whitelist === '1');
+        doDevAct('whitelist', on ? 'on' : 'off', on ? '白名单模式：开' : '白名单模式：关');
         break;
-      case 'dev-portal':
-        doDevAct('portal', (S.dev && S.dev.kv.portal === '1') ? 'off' : 'on');
+      }
+      case 'dev-portal': {
+        const on = !(S.dev && S.dev.kv.portal === '1');
+        doDevAct('portal', on ? 'on' : 'off', on ? '受限页面：开' : '受限页面：关');
         break;
+      }
       case 'dev-max-save': {
         const v = $('#dev-max') ? $('#dev-max').value.trim() : '';
         if (!/^\d+$/.test(v)) { snack('上限要填 0 或正整数'); break; }
-        doDevAct('max', v);
+        doDevAct('max', v, '客户端上限 ' + v);
         break;
       }
       case 'dev-allow': case 'dev-deny': case 'dev-kick': case 'dev-unkick': {
         const mac = String(el.dataset.mac ||
           (($('#dev-mac') || {}).value || '')).trim().toLowerCase();
         if (!MAC_RE.test(mac)) { snack('MAC 格式不对，应形如 aa:bb:cc:11:22:33'); break; }
-        const map = { 'dev-allow': 'allow', 'dev-deny': 'deny', 'dev-kick': 'kick', 'dev-unkick': 'unkick' };
-        doDevAct(map[act], mac);
+        const act2 = { 'dev-allow': 'allow', 'dev-deny': 'deny',
+                       'dev-kick': 'kick', 'dev-unkick': 'unkick' }[act];
+        const msg = { 'dev-allow': '已加入白名单', 'dev-deny': '已移出白名单',
+                      'dev-kick': '已封禁', 'dev-unkick': '已解除封禁' }[act];
+        doDevAct(act2, mac, msg + ' ' + mac);
         break;
       }
-      case 'dev-pf-del':
-        doDevAct('pfdel', String(el.dataset.n || ''));
+      case 'dev-pf-del': {
+        const n = String(el.dataset.n || '');
+        doDevAct('pfdel', n, '已删除转发规则 ' + n);
         break;
+      }
       case 'dev-pf-add': {
         const proto = ($('#pf-proto') || {}).value || 'tcp';
         const lp = (($('#pf-lport') || {}).value || '').trim();
@@ -1950,17 +1973,18 @@ function bindEvents() {
         if (!/^\d+$/.test(lp) || !/^\d+$/.test(dp) || !/^\d+\.\d+\.\d+\.\d+$/.test(dip)) {
           snack('端口要填数字，目标 IP 形如 192.168.1.2'); break;
         }
-        doDevAct('pfadd', proto + ' ' + lp + ' ' + dip + ' ' + dp);
+        doDevAct('pfadd', proto + ' ' + lp + ' ' + dip + ' ' + dp, '已添加转发规则');
         break;
       }
-      case 'dev-backup': doDevAct('backup'); break;
+      case 'dev-backup': doDevAct('backup', '', '备份完成'); break;
       case 'dev-restore': {
         const f = String(el.dataset.f || '');
-        snack('会用备份覆盖当前配置，确定恢复？', '恢复', function () { doDevAct('restore', f); });
+        snack('会用备份覆盖当前配置，确定恢复？', '恢复',
+          function () { doDevAct('restore', f, '已恢复，重启守护后生效'); });
         break;
       }
       case 'dev-stats-reset':
-        snack('清空全部统计记录？', '清空', function () { doDevAct('statsreset'); });
+        snack('清空全部统计记录？', '清空', function () { doDevAct('statsreset', '', '统计已清空'); });
         break;
 
       case 'log-refresh': S.logErr = false; refreshLog(false); break;
