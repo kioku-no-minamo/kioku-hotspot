@@ -1,0 +1,43 @@
+#!/system/bin/sh
+# 重启守护：TERM -> 最多等 3s -> 仍存活则 kill -9 -> 拉新实例
+# 用法：su -c 'sh /data/adb/modules/auto_hotspot/tools/restart.sh'
+MODDIR=$(cd "${0%/*}/.." && pwd)
+PIDF=/data/local/tmp/auto_hotspot.pid
+
+if [ -f "$PIDF" ]; then
+  OLD=$(cat "$PIDF" 2>/dev/null)
+  case "$OLD" in ''|*[!0-9]*) OLD="" ;; esac
+  if [ -n "$OLD" ] && [ -d "/proc/$OLD" ]; then
+    echo "停止旧实例 PID $OLD"
+    kill "$OLD" 2>/dev/null
+    i=0
+    while [ -d "/proc/$OLD" ] && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
+    if [ -d "/proc/$OLD" ]; then
+      echo "TERM 未及时生效（守护可能正阻塞在 sleep），强制 kill -9"
+      kill -9 "$OLD" 2>/dev/null
+      sleep 1
+    fi
+  fi
+fi
+
+rm -f "$PIDF"
+# 清空状态键与温度历史，让重启后首轮输出一次当前快照
+rm -rf /data/local/tmp/auto_hotspot.state
+rm -f /data/local/tmp/auto_hotspot.diehist
+
+setsid "$MODDIR/daemon.sh" </dev/null >/dev/null 2>&1 &
+# 轮询等 pid 文件（最多 10s）。守护启动时要发通知/读状态，3 秒可能不够。
+i=0
+NEW=""
+while [ "$i" -lt 40 ]; do
+  NEW=$(cat "$PIDF" 2>/dev/null)
+  [ -n "$NEW" ] && [ -d "/proc/$NEW" ] && break
+  sleep 0.25
+  i=$((i+1))
+done
+if [ -n "$NEW" ] && [ -d "/proc/$NEW" ]; then
+  echo "已启动，PID $NEW"
+else
+  echo "启动失败，请查看 /data/local/tmp/auto_hotspot.log"
+  exit 1
+fi
