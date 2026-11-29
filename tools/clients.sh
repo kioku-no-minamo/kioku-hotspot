@@ -18,12 +18,15 @@ ALLOW=$MODDIR/clients.allow
 BLOCK=/data/local/tmp/ah_clients.block      # 每行：MAC 过期时间戳
 ACTIVE=/data/local/tmp/ah_block_active
 CHAIN=AH_CLIENTS
+V6=ip6tables                                # IPv4 链的 IPv6 镜像（见 apply 里的说明）
 NAT_CHAIN=AH_PORTAL
 PORTAL_PORT=${PORTAL_PORT:-8088}
 SIG=/data/local/tmp/ah_clients.sig
 LOG=/data/local/tmp/auto_hotspot.log
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [clients] $*" >> "$LOG"; }
+has_v6() { command -v "$V6" >/dev/null 2>&1 && [ -x /system/bin/$V6 ]; }
+v6_blocked() { has_v6 && [ -n "$($V6 -S $CHAIN 2>/dev/null | grep -m1 -- '-j DROP')" ]; }
 
 ap_iface() {
   ip link 2>/dev/null \
@@ -125,6 +128,22 @@ apply() {
   iptables -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
   iptables -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
 
+  # ---- IPv6 同步封 ----
+  # 必须做：本机热点会把运营商下发的公网 IPv6（PD/SLAAC）直接发给客户端，
+  # 只封 IPv4 时被拒设备照样能走 IPv6 上网。ip6tables 的 -m mac 一样可用；
+  # 被拒设备在 v6 上直接 DROP（没法把 v6 的 80 端口 DNAT 到 v4 的提示页，
+  # 浏览器会高速回落 IPv4，再撞上 AH_PORTAL 的 DNAT）。
+  if has_v6; then
+    $V6 -N $CHAIN 2>/dev/null
+    $V6 -F $CHAIN 2>/dev/null
+    for m in $allowed; do
+      $V6 -A $CHAIN -m mac --mac-source "$m" -j RETURN 2>/dev/null
+    done
+    $V6 -A $CHAIN -j DROP
+    $V6 -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || $V6 -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
+    $V6 -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || $V6 -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
+  fi
+
   # ---- nat 链（把 80 转到受限页面） ----
   if [ "$portal" = "1" ]; then
     iptables -t nat -N $NAT_CHAIN 2>/dev/null
@@ -145,7 +164,7 @@ apply() {
   fi
 
   echo "$sig" > "$SIG"
-  log "已应用客户端策略：允许 [${allowed:-无}] 拒绝 [${blocked:-无}]"
+  log "已应用客户端策略：允许 [${allowed:-无}] 拒绝 [${blocked:-无}]（IPv4${has_v6:+IPv6}）"
 }
 
 clear() {
@@ -157,6 +176,14 @@ clear() {
   fi
   iptables -F $CHAIN 2>/dev/null
   iptables -X $CHAIN 2>/dev/null
+  if has_v6; then
+    if [ -n "$ifc" ]; then
+      while $V6 -D INPUT   -i "$ifc" -j $CHAIN 2>/dev/null; do :; done
+      while $V6 -D FORWARD -i "$ifc" -j $CHAIN 2>/dev/null; do :; done
+    fi
+    $V6 -F $CHAIN 2>/dev/null
+    $V6 -X $CHAIN 2>/dev/null
+  fi
   if [ -n "$ifc" ]; then
     iptables -t nat -D PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null
   fi
@@ -171,18 +198,28 @@ show_list() {
   echo "接口: $(ap_iface)"
   echo "模式: 白名单=$([ "${CLIENT_WHITELIST:-0}" = 1 ] && echo 开 || echo 关)  上限=${MAX_CLIENTS:-0}  受限页面=$([ "${CLIENT_PORTAL:-1}" = 1 ] && echo 开 || echo 关)"
   [ -x "$MODDIR/tools/portal.sh" ] && { printf "门户: "; sh "$MODDIR/tools/portal.sh" status 2>/dev/null | head -1; }
+  printf "IPv6 封禁: %s\n" "$(v6_blocked && echo 生效 || echo 未生效)"
+  iptables -L $CHAIN -v -n 2>/dev/null | awk '$3=="DROP" && $1+0>0 {printf "  v4 DROP: %s 包 / %s 字节\n", $1, $2}'
+  if has_v6; then
+    $V6 -L $CHAIN -v -n 2>/dev/null | awk '$3=="DROP" && $1+0>0 {printf "  v6 DROP: %s 包 / %s 字节\n", $1, $2}'
+  fi
   echo "已连接客户端:"
   for mac in $(stations); do
     m=$(lc "$mac")
     mark="允许"
     if [ -s "$ACTIVE" ] && grep -qx "$m" "$ACTIVE"; then mark="已封禁"; fi
-    if [ "${CLIENT_WHITELIST:-0}" = "1" ] && [ -f "$ALLOW" ]; then
-      awk -v m="$m" '{gsub(/[ \t\r]/,""); if(tolower($0)==m) f=1} END{exit !f}' "$ALLOW" || mark="$mark(不在白名单)"
+    if [ "${CLIENT_WHITELIST:-0}" = "1" ]; then
+      inlist=0
+      if [ -f "$ALLOW" ]; then
+        awk -v m="$m" '{gsub(/[ \t\r]/,""); if(tolower($0)==m) f=1} END{exit !f}' "$ALLOW" && inlist=1
+      fi
+      [ "$inlist" = "1" ] || mark="$mark(不在白名单)"
     fi
     printf "  %-18s %s\n" "$m" "$mark"
   done
   [ -f "$ALLOW" ] && { echo "白名单文件 ($(grep -cvE '^[[:space:]]*(#|$)' "$ALLOW" 2>/dev/null) 条):"; sed 's/^/  /' "$ALLOW"; }
   [ -s "$ACTIVE" ] && { echo "当前封禁:"; sed 's/^/  /' "$ACTIVE"; }
+  return 0
 }
 
 set_cfg() {  # $1=key $2=value

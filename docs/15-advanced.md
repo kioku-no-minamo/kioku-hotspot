@@ -24,6 +24,36 @@ AH_CLIENTS 链
 被拒设备仍能关联上，但**拿不到 DHCP、也无法转发** → 实际不可用。
 `iw station del`（强制 deauth）在本机不被驱动支持，所以采用"封包 + 不给地址"的方案，更稳且无需驱动配合。
 
+**必须同时封 IPv6**（1.15 修复的坑）。热点会把运营商下发的**公网 IPv6**（PD/SLAAC）直接发给客户端，
+只挂 `iptables` 时被拒设备照样能走 IPv6 上网。现场表现很有迷惑性：`iptables` 的 DROP 计数一直在涨、
+`ping 192.168.1.2` 100% 丢包，电脑却还能刷网页 —— 因为它走的是 `2408:...` 的 v6 地址。
+
+所以 `apply` 会把同一条 `AH_CLIENTS` 链**镜像到 `ip6tables`**（`-m mac` 在 v6 上一样可用）：
+
+```bash
+ip6tables -N AH_CLIENTS
+ip6tables -A AH_CLIENTS -m mac --mac-source <允许的 MAC> -j RETURN
+ip6tables -A AH_CLIENTS -j DROP
+ip6tables -I INPUT   1 -i wlan2 -j AH_CLIENTS
+ip6tables -I FORWARD 1 -i wlan2 -j AH_CLIENTS
+```
+
+被拒设备在 v6 上直接 DROP（v6 的 80 端口没法 DNAT 到 v4 的提示页），浏览器会在几百毫秒内回落 IPv4，
+再撞上 `AH_PORTAL` 的 DNAT，所以提示页照常出现。
+
+一条命令自检（会打出两个家族的 DROP 计数）：
+
+```
+$ sh tools/clients.sh status
+模式: 白名单=开  上限=0  受限页面=开
+门户: 状态: 运行中  pid=12345  监听 192.168.43.1:8088
+IPv6 封禁: 生效
+  v4 DROP: 134 包 / 6884 字节
+  v6 DROP: 90 包 / 6480 字节
+已连接客户端:
+  02:00:00:00:00:01  允许(不在白名单)
+```
+
 ### 命令
 
 ```bash
@@ -246,7 +276,9 @@ portal_line=状态: 未运行
 
 | 现象 | 检查 |
 | :--- | :--- |
-| 白名单开了但设备还是能用 | `iptables -S AH_CLIENTS` 是否有该 MAC 的 RETURN；`ah clients status` 看是否"已连接" |
+| 白名单开了但设备还是能用 | 先看 `ip6tables -L AH_CLIENTS -v -n` 的 DROP 计数；`ip neigh show dev wlan2` 里出现 `2408:` / `fe80::` 就说明它在走 IPv6（旧版本只封了 v4） |
+| 白名单开着，status 却显示「允许」 | 1.15 之前的判定有误（`clients.allow` 不存在时不算"不在白名单"）；现在会显示「允许(不在白名单)」 |
+| v6 计数不涨、v4 涨 | 说明客户端没用 IPv6，属正常；也可能运营商没下发 v6 前缀 |
 | 设了上限但没生效 | 上限只影响**新接入**设备；已连接的老设备要等它们断开重连 |
 | 端口转发不生效 | `ah portfwd list` 看 nat 规则是否下发；目标设备是否允许该来源；`iptables -S FORWARD \| grep <目标IP>` |
 | 统计数字不动 | `grep STATS_ENABLE config.conf` 是否为 1；`ls /data/local/tmp/ah_stats/` |
