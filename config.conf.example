@@ -1,0 +1,65 @@
+# ===== 示例配置：发布到公开仓库时请只提交本文件 =====
+
+MIN_BATTERY_LEVEL=50
+
+MAX_BATTERY_TEMP_C=45
+MAX_SKIN_TEMP_C=55
+MAX_DIE_TEMP_C=90
+DIE_WIN=300
+DIE_AVG_N=10
+DIE_HARD_C=95
+
+# 占位坐标（0,0 在几内亚湾），请替换为你自己的圆心
+GEO_CENTER_LAT=0.0
+GEO_CENTER_LON=0.0
+GEO_RADIUS_M=200
+LOC_TTL=900
+# 定位拿不到时，允许沿用最后已知坐标的时长（秒）。
+# 例如飞行模式关了 Wi-Fi、室内无 GPS 的情况，避免热点因为"位置不可用"永远起不来。
+# 设为 0 表示不允许回退（严格按实时定位判定）。
+LOC_FALLBACK_TTL=1800
+
+HOTSPOT_SSID="CHANGE_ME"
+HOTSPOT_SECURITY="wpa2"
+HOTSPOT_PASSWORD="CHANGE_ME"
+HOTSPOT_BAND="5"
+
+PHONE_ALIAS_IP=""
+PHONE_ALIAS_PREFIX=24
+
+# 连续多少次判定失败才关闭热点（防止充电状态抖动导致误关）。
+# 温度类条件不受此项影响，始终立即关闭。
+CLOSE_CONFIRM=2
+
+POLL_INTERVAL=30
+
+# ============ 热点流量走 VPN（vpnshare.sh）============
+# auto = 检测到 Android 上有 VPN（tun*/wg*/ppp*/tap* 且带默认路由）时，自动把热点
+#        客户端的流量与 DNS 塞进 VPN；没有 VPN 时什么都不做。
+# off  = 完全不碰，热点照常走蜂窝。
+VPN_SHARE=auto
+
+# 手动指定 VPN 接口，留空 = 自动挑第一个带默认路由的 tun*/wg*/ppp*/tap*。
+# 装了多个 VPN 时用它锁定（例如 VPN_SHARE_IFACE="tun0"）。
+VPN_SHARE_IFACE=""
+
+# 客户端 DNS 送进隧道里的哪个 DNS：
+#   auto    = 优先读系统给该 VPN 网络下发的 DNS（dumpsys connectivity），
+#             再退化为 /30 对端推导（sing-box/NekoBox 那种 172.19.0.1/30）
+#   off     = 不改 DNS（客户端 DNS 会走蜂窝上游，可能泄漏）
+#   a.b.c.d = 手动指定
+VPN_SHARE_DNS=auto
+
+# 1 = 阻断热点侧的 IPv6 转发。热点会给客户端下发公网 v6 地址，不拦的话客户的 v6
+#     流量会绕过 VPN 直接从蜂窝出去（等于白开）。代价：访问纯 v6 站点会先失败再回落 v4。
+VPN_SHARE_BLOCK_V6=1
+
+# VPN 突然消失（重连/切节点）时先保留规则等它回来；超过这么多秒还没回来就撤销共享，
+# 让客户端回落到蜂窝，避免一直断网。
+VPN_SHARE_IDLE_TEARDOWN=120
+
+# ============ 通知 ============
+# 1 = 用模块自带的 App 发常驻通知（状态 / 上下行速率 / 客户端数）
+NOTIFY=1
+# 1 = 每轮把系统那条“个人热点”通知 snooze 掉（两条并存太挤；随时可回滚）
+NOTIFY_HIDE_SYSTEM=1
