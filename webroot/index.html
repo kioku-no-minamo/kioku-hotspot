@@ -385,10 +385,6 @@ pre.log{max-height:58vh}
 }
 .banner.info{background:var(--m3-primary-container);color:var(--m3-on-primary-container)}
 .hidden{display:none!important}
-.mini{background:var(--m3-surface-2);border:1px solid var(--m3-outline);border-radius:12px;
-  padding:10px 12px;font:inherit;font-size:13px;color:inherit;min-width:0;flex:1 1 88px;max-width:150px}
-.mini:focus{outline:none;border-color:var(--m3-primary)}
-select.mini{appearance:none;-webkit-appearance:none}
 #pane-cfg{padding-bottom:104px}
 hr.sep{border:0;border-top:1px solid var(--m3-outline-variant);margin:12px 0}
 </style>
@@ -714,6 +710,14 @@ const DICT = {
   '清空全部统计记录？': ['Clear all usage stats?','統計をすべて消去しますか？'],
   '读取设备信息失败': ['Failed to read device info','端末情報の取得に失敗'],
   '移出白名单': ['Remove from allow-list','許可リストから削除'],
+  '主题：': ['Theme: ','テーマ：'], '跟随系统': ['Follow system','システムに従う'],
+  '浅色': ['Light','ライト'], '深色': ['Dark','ダーク'], '清空': ['Clear','消去'],
+  '失败：': ['Failed: ','失敗：'], '重启失败：': ['Restart failed: ','再起動に失敗：'],
+  '写入临时文件失败：': ['Failed to write temp file: ','一時ファイルの書き込みに失敗：'],
+  '读取 config.conf 失败：': ['Failed to read config.conf: ','config.conf の読み取りに失敗：'],
+  '读取状态失败：': ['Failed to read status: ','状態の取得に失敗：'],
+  '空内容': ['(empty)','(空)'], '无输出': ['(no output)','(出力なし)'],
+  '开启中': ['On','オン'],
   '白名单模式：开': ['Allow-list: on','許可リスト：オン'],
   '白名单模式：关': ['Allow-list: off','許可リスト：オフ'],
   '受限页面：开': ['Notice page: on','制限ページ：オン'],
@@ -893,7 +897,9 @@ const S = {
   clientsOpen: false,
   vpnDetail: '',
   apText: '',
-  dev: null
+  dev: null,
+  pfProto: 'tcp',       // 端口转发：协议（分段按钮）
+  pfDraft: {}           // 端口转发：未提交的输入
 };
 
 function cfgVal(k, d) {
@@ -1229,6 +1235,11 @@ function fmtSize(n) {
 }
 const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 
+/* 端口转发输入框的草稿值（切换协议 / 重渲染时保留已输入内容） */
+function draft(k, def) {
+  return (k in S.pfDraft) ? S.pfDraft[k] : (def === undefined ? '' : def);
+}
+
 /* 热点里「电脑」的固定地址：手机别名 IP 的最后一个字节换成 2 */
 function peerIp() {
   const a = String(cfgVal('PHONE_ALIAS_IP', '') || '');
@@ -1358,14 +1369,22 @@ function renderDev() {
   }
   h += '<hr class="sep">' +
        '<div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">' +
-       '<select id="pf-proto" class="mini" style="flex:0 0 84px;height:56px">' +
-       '<option value="tcp">tcp</option><option value="udp">udp</option></select>' +
-       '<div class="field" style="flex:1 1 96px"><input id="pf-lport" type="number" placeholder=" " ' +
-       'inputmode="numeric"><label>手机端口</label></div>' +
-       '<div class="field" style="flex:1 1 120px"><input id="pf-dip" type="text" placeholder=" " value="' +
-       esc(peerIp()) + '"><label>目标 IP</label></div>' +
-       '<div class="field" style="flex:1 1 96px"><input id="pf-dport" type="number" placeholder=" " ' +
-       'inputmode="numeric"><label>目标端口</label></div>' +
+       '<div class="seg" role="radiogroup" aria-label="协议" style="flex:0 0 auto">' +
+       ['tcp', 'udp'].map(function (p) {
+         const on = S.pfProto === p;
+         return '<button role="radio" aria-checked="' + on + '" class="' +
+                (on ? 'sel' : '') + '" data-act="pf-proto" data-val="' + p + '">' +
+                p.toUpperCase() + '</button>';
+       }).join('') + '</div>' +
+       '<div class="field" style="flex:1 1 96px"><input id="pf-lport" type="number" min="1" max="65535" placeholder=" " ' +
+       'inputmode="numeric" data-dev="pf-lport" value="' + esc(draft('pf-lport')) +
+       '"><label>手机端口</label></div>' +
+       '<div class="field" style="flex:1 1 120px"><input id="pf-dip" type="text" placeholder=" " ' +
+       'data-dev="pf-dip" value="' + esc(draft('pf-dip', peerIp())) +
+       '"><label>目标 IP</label></div>' +
+       '<div class="field" style="flex:1 1 96px"><input id="pf-dport" type="number" min="1" max="65535" placeholder=" " ' +
+       'inputmode="numeric" data-dev="pf-dport" value="' + esc(draft('pf-dport')) +
+       '"><label>目标端口</label></div>' +
        '<button class="btn tonal" data-act="dev-pf-add">' + svg('check') + '添加</button>' +
        '</div></div>';
 
@@ -1427,10 +1446,12 @@ async function doDevAct(action, arg, okMsg) {
   const r = await api('devact', action + (arg ? ' ' + arg : ''));
   setBusy(false);
   const out = String(r.out || '').trim();
-  if (r.code === 0 && !/^ERR/.test(out)) snack(okMsg || lastLine(out) || '完成');
+  const ok = r.code === 0 && !/^ERR/.test(out);
+  if (ok) snack(okMsg || lastLine(out) || '完成');
   else snack('失败：' + (lastLine(out) || lastLine(r.err) || ('exit ' + r.code)));
   await refreshDev(true);
   await refreshStatus(true);
+  return ok;
 }
 
 /* 预览模式用的假数据 */
@@ -1555,11 +1576,13 @@ function fieldHTML(it) {
   const bad = itemValid(it) ? '' : ' bad';
   let ctrl = '';
   if (it.type === 'enum') {
-    ctrl = '<div class="seg" style="margin-top:8px">' +
+    ctrl = '<div class="seg" role="radiogroup" aria-label="' + esc(it.label) +
+      '" style="margin-top:8px">' +
       it.options.map((o, i) => {
-        const sel = String(v) === o ? ' sel' : '';
+        const on = String(v) === o;
         const label = (it.labels && it.labels[i]) || o;
-        return '<button class="' + (sel ? 'sel' : '') + '" data-act="enum" data-key="' + it.k +
+        return '<button role="radio" aria-checked="' + on + '" class="' + (on ? 'sel' : '') +
+               '" data-act="enum" data-key="' + it.k +
                '" data-val="' + esc(o) + '">' + esc(label) + '</button>';
       }).join('') + '</div>';
   } else if (it.type === 'bool') {
@@ -1960,20 +1983,27 @@ function bindEvents() {
         doDevAct(act2, mac, msg + ' ' + mac);
         break;
       }
+      case 'pf-proto':
+        S.pfProto = el.dataset.val === 'udp' ? 'udp' : 'tcp';
+        renderDev();
+        break;
       case 'dev-pf-del': {
         const n = String(el.dataset.n || '');
         doDevAct('pfdel', n, '已删除转发规则 ' + n);
         break;
       }
       case 'dev-pf-add': {
-        const proto = ($('#pf-proto') || {}).value || 'tcp';
+        const proto = S.pfProto === 'udp' ? 'udp' : 'tcp';
         const lp = (($('#pf-lport') || {}).value || '').trim();
         const dip = (($('#pf-dip') || {}).value || '').trim();
         const dp = (($('#pf-dport') || {}).value || '').trim();
         if (!/^\d+$/.test(lp) || !/^\d+$/.test(dp) || !/^\d+\.\d+\.\d+\.\d+$/.test(dip)) {
           snack('端口要填数字，目标 IP 形如 192.168.1.2'); break;
         }
-        doDevAct('pfadd', proto + ' ' + lp + ' ' + dip + ' ' + dp, '已添加转发规则');
+        doDevAct('pfadd', proto + ' ' + lp + ' ' + dip + ' ' + dp, '已添加转发规则')
+          .then(function (ok) {
+            if (ok) { S.pfDraft = {}; if (S.tab === 'dev') renderDev(); }
+          });
         break;
       }
       case 'dev-backup': doDevAct('backup', '', '备份完成'); break;
@@ -2013,6 +2043,8 @@ function bindEvents() {
   });
 
   document.addEventListener('input', function (e) {
+    const dk = e.target && e.target.dataset ? e.target.dataset.dev : null;
+    if (dk) { S.pfDraft[dk] = e.target.value; return; }
     const k = e.target && e.target.dataset ? e.target.dataset.in : null;
     if (!k) return;
     setEdit(k, e.target.value);
