@@ -664,7 +664,56 @@ const DICT = {
   '充电 + 电量 + 温度 + 围栏 全部满足才开热点': ['Opens only when charging, level, temperature and location all pass','充電・残量・温度・位置がすべて満たされたときだけ起動'],
   '，守护超过 1200 行会自动滚动到最近 300 行。': [', it rolls to the last 300 lines past 1200.', '。1200 行を超えると直近 300 行に切り詰めます。'],
   '语言：': ['Language: ', 'Language: '],
-  '自动待命': ['Standby','待機中']
+  '自动待命': ['Standby','待機中'],
+  '设备': ['Devices','デバイス'],
+  '客户端访问控制': ['Client access','クライアント制御'],
+  '白名单已开': ['Allow-list on','許可リスト有効'], '白名单未开': ['Allow-list off','許可リスト無効'],
+  '默认关闭时，知道热点密码的设备都能上网；开启白名单后，只有名单里的 MAC 会被放行。':
+    ['Off by default: any device with the password gets online. Turn it on and only MACs on the list are allowed.',
+     '既定はオフ：パスワードを知っていれば接続可。オンにするとリスト内の MAC のみ許可。'],
+  '受限提示页': ['Notice page','制限ページ'],
+  '受限提示页：被拦下的设备访问任意网页都会看到本地提示页，关掉则直接断网。':
+    ['Notice page: blocked devices see a local page for any web request; turn it off and they simply lose the network.',
+     '制限ページ：遮断された端末は任意の Web アクセスでローカルページを表示。オフにすると単に通信不可。'],
+  '监听端口': ['Listen port','待受ポート'],
+  '客户端上限（0 = 不限）': ['Client limit (0 = no limit)','クライアント上限（0 = 無制限）'],
+  '应用': ['Apply','適用'], '热点接口': ['Hotspot interface','ホットスポット IF'], '未开启': ['Off','停止中'],
+  '在线设备': ['Online devices','接続中の端末'],
+  '暂无设备关联（热点未开启，或还没有设备连上）。':
+    ['No devices attached (hotspot is off or nothing has connected yet).','接続中の端末はありません（停止中、または未接続）。'],
+  '允许': ['Allow','許可'], '解封': ['Unblock','解除'], '踢出': ['Kick','切断'],
+  '手动输入 MAC（aa:bb:cc:11:22:33）': ['Enter a MAC (aa:bb:cc:11:22:33)','MAC を入力（aa:bb:cc:11:22:33）'],
+  '封禁': ['Block','遮断'], '白名单与封禁': ['Allow-list & blocks','許可リストと遮断'],
+  '白名单为空，白名单关闭时不影响任何设备上网。':
+    ['The allow-list is empty. While it is off, nothing is affected.','許可リストは空です。オフの間は影響しません。'],
+  '临时封禁': ['Temporary blocks','一時遮断'],
+  '端口转发': ['Port forwarding','ポート転送'],
+  '把手机的某个端口转发到热点里的设备，例如 tcp 8080 → 192.168.1.2:80。':
+    ['Forwards a phone port to a device inside the hotspot, e.g. tcp 8080 → 192.168.1.2:80.',
+     '端末のポートをホットスポット内の機器へ転送。例：tcp 8080 → 192.168.1.2:80。'],
+  '删除': ['Delete','削除'], '还没有规则。': ['No rules yet.','ルールはまだありません。'],
+  '手机端口': ['Phone port','端末ポート'], '目标 IP': ['Target IP','転送先 IP'],
+  '目标端口': ['Target port','転送先ポート'], '添加': ['Add','追加'],
+  '使用统计': ['Usage stats','使用統計'],
+  '还没有数据，守护每轮记录一次，需要热点开过。':
+    ['No data yet. The daemon writes one row per round, so the hotspot must have run.',
+     'データはまだありません。デーモンが毎回記録します（稼働実績が必要）。'],
+  '清空统计': ['Clear stats','統計を消去'],
+  '配置备份': ['Config backup','設定バックアップ'],
+  '备份 config.conf、clients.allow、portfwd.conf，包内含热点密码与精确坐标，请自行保管。':
+    ['Backs up config.conf, clients.allow and portfwd.conf. The archive holds the hotspot password and exact coordinates — keep it private.',
+     'config.conf・clients.allow・portfwd.conf を保存。パスワードと正確な座標を含むため厳重に保管してください。'],
+  '立即备份': ['Back up now','今すぐバックアップ'], '已有备份': ['Existing backups','既存のバックアップ'],
+  '恢复': ['Restore','復元'], '执行中…': ['Working…','実行中…'],
+  'MAC 格式不对，应形如 aa:bb:cc:11:22:33':
+    ['Invalid MAC, expected aa:bb:cc:11:22:33','MAC の形式が不正です（aa:bb:cc:11:22:33）'],
+  '上限要填 0 或正整数': ['Limit must be 0 or a positive integer','上限は 0 または正の整数'],
+  '端口要填数字，目标 IP 形如 192.168.1.2':
+    ['Ports must be numeric and the IP like 192.168.1.2','ポートは数字、IP は 192.168.1.2 の形式'],
+  '会用备份覆盖当前配置，确定恢复？': ['Restoring overwrites the current config. Continue?','現在の設定を上書きします。復元しますか？'],
+  '清空全部统计记录？': ['Clear all usage stats?','統計をすべて消去しますか？'],
+  '读取设备信息失败': ['Failed to read device info','端末情報の取得に失敗'],
+  '移出白名单': ['Remove from allow-list','許可リストから削除'],
 };
 
 /* 动态文本的模式规则：[正则, en, ja]；用 {1}{2} 引用捕获组 */
@@ -695,7 +744,17 @@ const RULES = [
   [/^\u2717 位置不可用: (.*)$/, '\u2717 Location unavailable: {1}', '\u2717 測位不可：{1}'],
   [/^· 条件满足，热点保持（本脚本开启）$/, '· Conditions met, keeping hotspot (module)', '· 条件を満たし継続（モジュールが起動）'],
   [/^· 强制模式（忽略充电\/温度\/位置条件）$/, '· Force mode (conditions ignored)', '· 強制モード（条件を無視）'],
-  [/^· 热点状态：本脚本开启$/, '· Hotspot opened by module', '· モジュールがホットスポットを起動']
+  [/^· 热点状态：本脚本开启$/, '· Hotspot opened by module', '· モジュールがホットスポットを起動'],
+  [/^允许上网 · 信号 (.+) dBm · 空闲 (.*)$/, 'Allowed · {1} dBm · idle {2}', '許可 · {1} dBm · アイドル {2}'],
+  [/^已封禁 · 信号 (.+) dBm · 空闲 (.*)$/, 'Blocked · {1} dBm · idle {2}', 'ブロック · {1} dBm · アイドル {2}'],
+  [/^未授权 · 信号 (.+) dBm · 空闲 (.*)$/, 'Not allowed · {1} dBm · idle {2}', '未許可 · {1} dBm · アイドル {2}'],
+  [/^自动解封剩余 (.+)$/, '{1} until auto-unblock', '自動解除まで {1}'],
+  [/^第 (\d+) 条$/, 'rule {1}', '第 {1} 条'],
+  [/^(\d+) 条$/, '{1} rules', '{1} 件'],
+  [/^(\d+) 个$/, '{1}', '{1} 個'],
+  [/^最近 (\d+) 天$/, 'last {1} days', '直近 {1} 日'],
+  [/^(.+) · (\d+) 次 · 峰值 (\d+) 台$/, '{1} · {2} sessions · peak {3}', '{1} · {2} 回 · ピーク {3}'],
+  [/^([\d.]+) mAh · 最高 ([\d.]+)℃$/, '{1} mAh · max {2}℃', '{1} mAh · 最高 {2}℃'],
 
 ];
 
@@ -1140,10 +1199,13 @@ function parseDev(text) {
   return d;
 }
 
+/* 时长：跟随当前语言（1h05m / 8 分钟 / 8 分 / 8m） */
 function fmtDur(sec) {
   sec = Math.max(0, Math.round(+sec || 0));
-  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-  return h ? (h + 'h' + String(m).padStart(2, '0') + 'm') : (m + ' 分钟');
+  const hh = Math.floor(sec / 3600), mm = Math.round((sec % 3600) / 60);
+  if (hh) return hh + 'h' + String(mm).padStart(2, '0') + 'm';
+  const lg = curLang();
+  return lg === 'zh' ? (mm + ' 分钟') : lg === 'ja' ? (mm + ' 分') : (mm + 'm');
 }
 function fmtSize(n) {
   n = +n || 0;
@@ -1171,37 +1233,38 @@ function devState(mac, d) {
 function renderDev() {
   const pane = $('#pane-dev');
   const d = S.dev;
-  if (!d) { pane.innerHTML = '<div class="card"><p class="small muted">正在读取设备信息…</p></div>'; return; }
+  if (!d) { pane.innerHTML = '<div class="card"><p class="small muted">正在读取…</p></div>'; return; }
 
   const k = d.kv;
   const wl = k.whitelist === '1', pt = k.portal === '1';
   let h = '';
 
   if (!HAS_KSU) {
-    h += '<div class="banner"><span>预览模式：下面是示例数据，所有操作都不会执行。</span></div>';
+    h += '<div class="banner"><span>当前不是 KernelSU 管理器的 WebUI 环境（预览模式）。下面的数据是示例，所有操作都不会执行。</span></div>';
   }
 
   /* ---- 访问控制 ---- */
   h += '<div class="card"><div class="card-head"><h2>客户端访问控制</h2>' +
-       '<span class="chip ' + (wl ? 'on' : '') + '">' + (wl ? '白名单开' : '白名单关') + '</span></div>';
+       '<span class="chip ' + (wl ? 'on' : '') + '">' + (wl ? '白名单已开' : '白名单未开') + '</span></div>';
 
   h += '<div style="display:flex;align-items:center;gap:14px">' +
-       '<p class="small muted" style="flex:1;margin:0">默认<b>关闭</b>：知道热点密码就能上网。' +
-       '开启后只有白名单里的 MAC 会放行，其他设备一律拦在门外。</p>' +
+       '<p class="small muted" style="flex:1;margin:0">默认关闭时，知道热点密码的设备都能上网；' +
+       '开启白名单后，只有名单里的 MAC 会被放行。</p>' +
        '<button class="sw" role="switch" aria-checked="' + wl + '" data-act="dev-wl" aria-label="白名单"></button>' +
        '</div>';
 
   h += '<hr class="sep">';
   h += '<div style="display:flex;align-items:center;gap:14px">' +
-       '<p class="small muted" style="flex:1;margin:0">受限提示页：被拦下的设备访问<b>任意网页</b>都会看到本地提示页' +
-       '（<span class="mono">tcp/' + esc(k.portal_port || '8088') + '</span>）；关掉则完全断网。</p>' +
-       '<button class="sw" role="switch" aria-checked="' + pt + '" data-act="dev-portal" aria-label="受限页"></button>' +
+       '<p class="small muted" style="flex:1;margin:0">受限提示页：被拦下的设备访问任意网页都会看到本地提示页，' +
+       '关掉则直接断网。</p>' +
+       '<button class="sw" role="switch" aria-checked="' + pt + '" data-act="dev-portal" aria-label="受限提示页"></button>' +
        '</div>';
+  h += kvHTML('监听端口', 'tcp/' + esc(k.portal_port || '8088'));
 
   h += '<hr class="sep">';
   h += '<div style="display:flex;align-items:flex-end;gap:10px">' +
-       '<div class="field" style="flex:1"><input id="dev-max" type="number" min="0" step="1" placeholder=" " value="' +
-       esc(k.max_clients || '0') + '"><label>客户端上限（0 = 不限）</label></div>' +
+       '<div class="field" style="flex:1"><input id="dev-max" type="number" min="0" step="1" placeholder=" " ' +
+       'value="' + esc(k.max_clients || '0') + '"><label>客户端上限（0 = 不限）</label></div>' +
        '<button class="btn tonal" data-act="dev-max-save">' + svg('check') + '应用</button></div>';
 
   h += kvHTML('热点接口', k.ifc ? esc(k.ifc) + ' · ' + esc(k.ap_ip || '—') : '未开启');
@@ -1240,7 +1303,7 @@ function renderDev() {
   h += '<div class="card"><div class="card-head"><h2>白名单与封禁</h2>' +
        '<span class="sub">' + d.allow.length + ' / ' + d.block.length + '</span></div>';
   if (!d.allow.length) {
-    h += '<p class="small muted">白名单为空。白名单关闭时这不影响任何设备上网。</p>';
+    h += '<p class="small muted">白名单为空，白名单关闭时不影响任何设备上网。</p>';
   } else {
     h += '<div class="chips">';
     d.allow.forEach(function (m) {
@@ -1257,7 +1320,7 @@ function renderDev() {
       const left = Math.max(0, (+b[1] || 0) - Math.floor(Date.now() / 1000));
       h += '<div class="row"><div class="ico bad">' + svg('close') + '</div>' +
            '<div class="body"><div class="t mono">' + esc(m) + '</div>' +
-           '<div class="s">' + fmtDur(left) + ' 后自动解封</div></div>' +
+           '<div class="s">自动解封剩余 ' + fmtDur(left) + '</div></div>' +
            '<div class="tail"><button class="btn text" data-act="dev-unkick" data-mac="' + esc(m) + '">解封</button></div></div>';
     });
   }
@@ -1266,8 +1329,7 @@ function renderDev() {
   /* ---- 端口转发 ---- */
   h += '<div class="card"><div class="card-head"><h2>端口转发</h2>' +
        '<span class="sub">' + d.pf.length + ' 条</span></div>';
-  h += '<p class="small muted">把手机的某个端口转到热点里的设备，例如 ' +
-       '<span class="mono">tcp 8080 → 192.168.1.2:80</span>，电脑就能用手机 IP 访问它自己。</p>';
+  h += '<p class="small muted">把手机的某个端口转发到热点里的设备，例如 tcp 8080 → 192.168.1.2:80。</p>';
   if (d.pf.length) {
     d.pf.forEach(function (r) {
       h += '<div class="row"><div class="ico unknown">' + svg('list') + '</div>' +
@@ -1280,23 +1342,29 @@ function renderDev() {
   } else {
     h += '<p class="small muted" style="margin-top:8px">还没有规则。</p>';
   }
-  h += '<hr class="sep"><div class="btn-row" style="align-items:flex-end">' +
-       '<select id="pf-proto" class="mini"><option value="tcp">tcp</option><option value="udp">udp</option></select>' +
-       '<input id="pf-lport" class="mini" type="number" inputmode="numeric" placeholder="手机端口">' +
-       '<input id="pf-dip" class="mini" type="text" placeholder="目标 IP" value="' +
-       esc(peerIp()) + '">' +
-       '<input id="pf-dport" class="mini" type="number" inputmode="numeric" placeholder="目标端口">' +
-       '<button class="btn tonal" data-act="dev-pf-add">' + svg('check') + '添加</button></div></div>';
+  h += '<hr class="sep">' +
+       '<div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">' +
+       '<select id="pf-proto" class="mini" style="flex:0 0 84px;height:56px">' +
+       '<option value="tcp">tcp</option><option value="udp">udp</option></select>' +
+       '<div class="field" style="flex:1 1 96px"><input id="pf-lport" type="number" placeholder=" " ' +
+       'inputmode="numeric"><label>手机端口</label></div>' +
+       '<div class="field" style="flex:1 1 120px"><input id="pf-dip" type="text" placeholder=" " value="' +
+       esc(peerIp()) + '"><label>目标 IP</label></div>' +
+       '<div class="field" style="flex:1 1 96px"><input id="pf-dport" type="number" placeholder=" " ' +
+       'inputmode="numeric"><label>目标端口</label></div>' +
+       '<button class="btn tonal" data-act="dev-pf-add">' + svg('check') + '添加</button>' +
+       '</div></div>';
 
   /* ---- 统计 ---- */
   h += '<div class="card"><div class="card-head"><h2>使用统计</h2>' +
        '<span class="sub">最近 ' + d.stats.length + ' 天</span></div>';
   if (!d.stats.length) {
-    h += '<p class="small muted">还没有数据（守护每轮记一次，需要热点开过）。</p>';
+    h += '<p class="small muted">还没有数据，守护每轮记录一次，需要热点开过。</p>';
   } else {
     d.stats.slice().sort(function (a, b) { return a[0] < b[0] ? 1 : -1; }).forEach(function (r) {
       h += '<div class="kv"><span class="k mono">' + esc(r[0]) + '</span>' +
-           '<span class="v">' + fmtDur(r[1]) + ' · ' + num(r[2], 0) + ' 次 · 峰值 ' + num(r[3], 0) + ' 台<br>' +
+           '<span class="v">' + fmtDur(r[1]) + ' · ' + num(r[2], 0) + ' 次 · 峰值 ' +
+           num(r[3], 0) + ' 台<br>' +
            '<span class="muted small">' + num(r[4], 0).toFixed(1) + ' mAh · 最高 ' +
            num(r[5], 0).toFixed(1) + '℃</span></span></div>';
     });
@@ -1307,8 +1375,7 @@ function renderDev() {
   /* ---- 备份 ---- */
   h += '<div class="card"><div class="card-head"><h2>配置备份</h2>' +
        '<span class="sub">' + d.bk.length + ' 个</span></div>';
-  h += '<p class="small muted">备份 <span class="mono">config.conf</span>、' +
-       '<span class="mono">clients.allow</span>、<span class="mono">portfwd.conf</span>。' +
+  h += '<p class="small muted">备份 config.conf、clients.allow、portfwd.conf，' +
        '包内含热点密码与精确坐标，请自行保管。</p>';
   h += '<div class="btn-row" style="margin-top:8px">' +
        '<button class="btn tonal" data-act="dev-backup">' + svg('sync') + '立即备份</button></div>';
@@ -1346,7 +1413,7 @@ async function doDevAct(action, arg, okMsg) {
   const r = await api('devact', action + (arg ? ' ' + arg : ''));
   setBusy(false);
   const out = String(r.out || '').trim();
-  if (r.code === 0 && !/^ERR/.test(out)) snack(okMsg || lastLine(out) || '已完成');
+  if (r.code === 0 && !/^ERR/.test(out)) snack(okMsg || lastLine(out) || '完成');
   else snack('失败：' + (lastLine(out) || lastLine(r.err) || ('exit ' + r.code)));
   await refreshDev(true);
   await refreshStatus(true);
@@ -1842,7 +1909,10 @@ function bindEvents() {
         break;
       }
 
-      case 'clients': doClients(); break;
+      case 'clients':
+        if (S.tab === 'status' && S.clientsOpen) { S.clientsOpen = false; renderStatus(); }
+        else doClients();
+        break;
       case 'read-ap': doReadAp(); break;
       case 'go-log': switchTab('log'); break;
       case 'go-cfg': switchTab('cfg'); break;
