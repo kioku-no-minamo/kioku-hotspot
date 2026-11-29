@@ -1,0 +1,374 @@
+#!/system/bin/sh
+# vpnshare.sh —— 让热点客户端的流量走 Android 的 VPN（tun / wg 类接口）
+#
+# 用法：
+#   sh vpnshare.sh on        立即下发（并解除临时关闭）
+#   sh vpnshare.sh off       立即撤销，并临时禁止守护再下发（重启前有效）
+#   sh vpnshare.sh toggle    切换
+#   sh vpnshare.sh status    状态 + 规则明细
+#   sh vpnshare.sh detect    环境探测（接口 / 路由表 / DNS / 子网）
+#   sh vpnshare.sh ensure    守护调用：让规则与当前环境一致（幂等、失败不改动）
+#   sh vpnshare.sh teardown  只清规则，不设临时关闭标记
+#   sh vpnshare.sh log [N]   只看 [vpn] 开头的日志
+#
+# 与原版 vpn-tether 的差别（为了适配 Astrill / Clash 这类"拆分默认路由"的 VPN）：
+#   1. 同时识别 default 与 0.0.0.0/1 + 128.0.0.0/1 两种默认路由写法
+#   2. 路由表名直接取自路由本身（可能是数字，也可能是 tun0 这样的名字）
+#   3. MASQUERADE 按入接口匹配，不按源网段（热点接口上可能挂着多个 IPv4）
+#   4. 额外加 LAN 例外规则：客户端互访、访问 192.168.1.1 不会被塞进隧道
+#   5. DNS 优先从 dumpsys connectivity 读该 VPN 网络真实下发的 DNS
+#   6. 可选阻断热点侧 IPv6 转发，否则 v6 会绕开 VPN 从蜂窝直出
+
+case "$0" in */*) MODDIR=$(cd "${0%/*}" && pwd) ;; *) MODDIR=$(pwd) ;; esac
+[ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf"
+
+# ---- 默认值：config.conf 没写也能跑 ----
+: "${VPN_SHARE:=auto}"              # auto = 有 VPN 就跟随；off = 完全不碰
+: "${VPN_SHARE_IFACE:=}"            # 手动指定 VPN 接口，空 = 自动
+: "${VPN_SHARE_DNS:=auto}"          # auto | off | 具体 IPv4
+: "${VPN_SHARE_BLOCK_V6:=1}"        # 1 = 阻断热点侧 IPv6 转发（防绕过）
+: "${VPN_SHARE_IDLE_TEARDOWN:=120}" # 隧道消失超过这么久就撤销（秒）
+
+TAG=autohs-vpn
+PREF_LAN=20400          # LAN 例外：必须比 PREF_VPN 先命中
+PREF_VPN=20500          # 必须小于系统 tethering 规则（21000）
+IP=/system/bin/ip
+IPT=/system/bin/iptables
+IPT6=/system/bin/ip6tables
+LOG=${LOG:-/data/local/tmp/auto_hotspot.log}
+STATE=/data/local/tmp/auto_hotspot.vpn          # ts|tun|tbl|dns|ifc|cfg
+OFF_FLAG=/data/local/tmp/auto_hotspot.vpn.off   # 存在 => 临时关闭（重启失效）
+
+vs_log() { echo "[$(date '+%m-%d %H:%M:%S')] [vpn] $*" >> "$LOG"; }
+
+# ---------------- 环境探测 ----------------
+
+vs_ap_iface() {
+  $IP link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
+    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+}
+
+# 找 VPN 接口：在某个表里拥有 default 或 0.0.0.0/1+128.0.0.0/1 的 tun/wg/ppp/tap
+vs_tun() {
+  if [ -n "$VPN_SHARE_IFACE" ]; then
+    $IP link show "$VPN_SHARE_IFACE" >/dev/null 2>&1 && echo "$VPN_SHARE_IFACE"
+    return 0
+  fi
+  $IP route show table all 2>/dev/null | awk '
+    function ok(n) { return n ~ /^(tun|wg|ppp|tap)[0-9a-zA-Z_]*$/ }
+    $2=="dev" && $4=="table" && ok($3) {
+      if (!($3 in seen)) { seen[$3]=1; order[++n]=$3 }
+      if ($1=="default" && !dflt) dflt=$3
+      if ($1=="0.0.0.0/1")   lo[$3]=1
+      if ($1=="128.0.0.0/1") hi[$3]=1
+    }
+    END {
+      if (dflt) { print dflt; exit }
+      for (i=1;i<=n;i++) if (lo[order[i]] && hi[order[i]]) { print order[i]; exit }
+    }'
+}
+
+# VPN 默认路由所在的表（名字或数字）
+vs_table() {
+  $IP route show table all 2>/dev/null | awk -v t="$1" '
+    $3==t && $4=="table" {
+      if (!tb) tb=$5
+      if ($1=="default") { print $5; done=1; exit }
+      if ($1=="0.0.0.0/1")   l=1
+      if ($1=="128.0.0.0/1") h=1
+    }
+    END { if (!done && l && h) print tb }'
+}
+
+# /30 对端地址（sing-box / NekoBox 这类 172.19.0.1/30 的写法）
+vs_dns_30() {
+  $IP -4 addr show dev "$1" 2>/dev/null | awk '/inet / {
+      split($2, a, "/"); split(a[1], o, ".")
+      if (a[2] == 30) {
+        m = o[4] % 4
+        if (m == 1) print o[1]"."o[2]"."o[3]"."(o[4]+1)
+        else if (m == 2) print o[1]"."o[2]"."o[3]"."(o[4]-1)
+      }
+      exit }'
+}
+
+# 从 dumpsys 读该接口所属网络下发的 DNS（最可靠：Astrill 这类 /32 隧道也能拿到）
+vs_dns_sysdns() {
+  dumpsys connectivity 2>/dev/null \
+    | grep -o "InterfaceName: $1[^}]*DnsAddresses: \[[^]]*\]" \
+    | head -1 | sed 's/.*DnsAddresses: \[//' \
+    | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1
+}
+
+vs_dns() {
+  case "$VPN_SHARE_DNS" in
+    off) return 0 ;;
+    auto)
+      local d
+      d=$(vs_dns_sysdns "$1")
+      [ -z "$d" ] && d=$(vs_dns_30 "$1")
+      [ -n "$d" ] && echo "$d"
+      ;;
+    *)
+      echo "$VPN_SHARE_DNS" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' && echo "$VPN_SHARE_DNS"
+      ;;
+  esac
+}
+
+# 热点接口上的全部局域网网段（互访/网关访问要绕过隧道）
+vs_lans() {
+  { $IP -4 route show dev "$1" proto kernel 2>/dev/null | awk '$1 ~ /\//{print $1}'
+    $IP -4 addr show dev "$1" 2>/dev/null \
+      | awk '/inet /{split($2,a,"/"); split(a[1],o,"."); print o[1]"."o[2]"."o[3]".0/"a[2]}'
+  } | sort -u
+}
+
+# ---------------- 状态 ----------------
+
+vs_tags() { $IPT -t "$1" -S "$2" 2>/dev/null | grep -cF -- "--comment $TAG"; }
+
+vs_state() {
+  local r f m d tot
+  r=$($IP rule 2>/dev/null | grep -c "^$PREF_VPN:")
+  f=$(vs_tags filter tetherctrl_FORWARD)
+  m=$(vs_tags nat tetherctrl_nat_POSTROUTING)
+  d=$(vs_tags nat PREROUTING)
+  tot=$((r + f + m + d))
+  if [ "$tot" -eq 0 ]; then echo OFF; return; fi
+  if [ "$r" -ge 1 ] && [ "$f" -ge $((2 * r)) ] && [ "$m" -ge "$r" ]; then
+    echo ON
+  else
+    echo PARTIAL
+  fi
+}
+
+vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6"; }
+
+# ---------------- 下发 / 撤销 ----------------
+
+vs_remove() {
+  while $IP rule del pref $PREF_VPN 2>/dev/null; do :; done
+  while $IP rule del pref $PREF_LAN 2>/dev/null; do :; done
+  while $IP -6 rule del pref $PREF_VPN 2>/dev/null; do :; done
+  while $IP -6 rule del pref $PREF_LAN 2>/dev/null; do :; done
+  local spec t c line
+  for spec in "filter tetherctrl_FORWARD" "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING"; do
+    t=${spec%% *}; c=${spec##* }
+    $IPT -t "$t" -S "$c" 2>/dev/null | grep -F -- "--comment $TAG" | sed 's/^-A /-D /' \
+      | while read -r line; do $IPT -t "$t" $line 2>/dev/null; done
+  done
+  $IPT6 -S tetherctrl_FORWARD 2>/dev/null | grep -F -- "--comment $TAG" | sed 's/^-A /-D /' \
+    | while read -r line; do $IPT6 $line 2>/dev/null; done
+  return 0
+}
+
+vs_apply() {
+  local ifc tun tbl dns net err
+
+  ifc=$(vs_ap_iface)
+  if [ -z "$ifc" ]; then vs_log "✗ 没有 AP 接口（热点未开），不处理"; return 1; fi
+
+  tun=$(vs_tun)
+  if [ -z "$tun" ]; then vs_log "· 没有可用的 VPN 接口，跳过"; return 1; fi
+
+  tbl=$(vs_table "$tun")
+  if [ -z "$tbl" ]; then vs_log "✗ $tun 没有覆盖全网的路由表，跳过"; return 1; fi
+
+  dns=$(vs_dns "$tun")
+
+  # 先清干净，保证幂等
+  vs_remove
+
+  # ① LAN 例外：客户端互访、访问手机 192.168.1.1 仍走本地
+  for net in $(vs_lans "$ifc"); do
+    $IP rule add pref $PREF_LAN iif "$ifc" to "$net" lookup local_network 2>/dev/null
+  done
+
+  # ② 主规则：来自热点的流量查 VPN 的表
+  err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tbl" 2>&1) || {
+    vs_log "✗ ip rule 下发失败: $err"; vs_remove; return 1; }
+
+  # ③ 防火墙：放行 + 反向回包 + 源 NAT
+  if ! $IPT -I tetherctrl_FORWARD 1 -i "$ifc" -o "$tun" \
+        -m comment --comment $TAG -j ACCEPT 2>/dev/null; then
+    vs_log "✗ tetherctrl_FORWARD 不存在（热点没建好？）"; vs_remove; return 1
+  fi
+  $IPT -I tetherctrl_FORWARD 1 -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
+    -m comment --comment $TAG -j ACCEPT 2>/dev/null
+  if ! $IPT -t nat -I tetherctrl_nat_POSTROUTING 1 -i "$ifc" -o "$tun" \
+        -m comment --comment $TAG -j MASQUERADE 2>/dev/null; then
+    vs_log "✗ tetherctrl_nat_POSTROUTING 不存在"; vs_remove; return 1
+  fi
+
+  # ④ DNS 劫持：客户端 53 端口直接进隧道里的 DNS，不经过蜂窝上游
+  if [ -n "$dns" ]; then
+    $IPT -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dns:53" 2>/dev/null
+    $IPT -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dns:53" 2>/dev/null
+  fi
+
+  # ⑤ 阻断热点侧 IPv6 转发（否则 v6 从蜂窝直出，绕过 VPN）
+  if [ "$VPN_SHARE_BLOCK_V6" = "1" ] && $IPT6 -S tetherctrl_FORWARD >/dev/null 2>&1; then
+    $IPT6 -I tetherctrl_FORWARD 1 -i "$ifc" \
+      -m comment --comment $TAG -j DROP 2>/dev/null
+  fi
+
+  printf '%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$dns" "$ifc" "$(vs_cfgfp)" > "$STATE"
+
+  vs_log "✓ 已共享：$ifc → $tun（表 $tbl），DNS ${dns:-未劫持}，IPv6 ${VPN_SHARE_BLOCK_V6} 拦截"
+  echo "ON: $ifc → $tun (table $tbl)"
+  if [ -n "$dns" ]; then
+    echo "DNS: 热点客户端的 53 端口 → $dns（走隧道）"
+  else
+    echo "WARNING: 没拿到 VPN 内 DNS，客户端 DNS 会走蜂窝上游（可能泄漏）"
+    echo "         可在 config.conf 里设 VPN_SHARE_DNS=<IPv4> 指定"
+  fi
+  return 0
+}
+
+# ---------------- 守护入口：让现状与目标一致 ----------------
+
+vs_ensure() {
+  local ifc tun tbl st ts cur_ts cur_tun cur_tbl cur_dns cur_ifc cur_cfg now
+
+  if [ "$VPN_SHARE" = "off" ]; then
+    if [ "$(vs_state)" != OFF ]; then
+      vs_remove; rm -f "$STATE"
+      vs_log "· VPN_SHARE=off，已清除共享规则"
+    fi
+    return 0
+  fi
+
+  [ -f "$OFF_FLAG" ] && return 0
+
+  ifc=$(vs_ap_iface)
+  if [ -z "$ifc" ]; then
+    if [ "$(vs_state)" != OFF ]; then
+      vs_remove; rm -f "$STATE"
+      vs_log "· 热点已关，清除共享规则"
+    fi
+    return 0
+  fi
+
+  tun=$(vs_tun)
+  if [ -z "$tun" ]; then
+    # 隧道暂时不在：先留着（VPN 重连通常几秒），超过 IDLE 才撤
+    if [ -f "$STATE" ] && [ "$(vs_state)" != OFF ]; then
+      cur_ts=$(awk -F'|' '{print $1}' "$STATE" 2>/dev/null)
+      case "$cur_ts" in ''|*[!0-9]*) cur_ts=$(date +%s) ;; esac
+      now=$(date +%s)
+      if [ $((now - cur_ts)) -ge "${VPN_SHARE_IDLE_TEARDOWN:-120}" ]; then
+        vs_remove; rm -f "$STATE"
+        vs_log "· VPN 已断开超过 ${VPN_SHARE_IDLE_TEARDOWN}s，撤销共享（客户端回落蜂窝）"
+      fi
+    fi
+    return 0
+  fi
+
+  tbl=$(vs_table "$tun")
+  [ -z "$tbl" ] && { vs_log "· $tun 路由表还没就绪，下轮再试"; return 0; }
+
+  st=$(vs_state)
+  if [ "$st" = ON ] && [ -f "$STATE" ]; then
+    IFS='|' read -r cur_ts cur_tun cur_tbl cur_dns cur_ifc cur_cfg < "$STATE"
+    if [ "$cur_tun" = "$tun" ] && [ "$cur_tbl" = "$tbl" ] \
+       && [ "$cur_ifc" = "$ifc" ] && [ "$cur_cfg" = "$(vs_cfgfp)" ]; then
+      # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
+      printf '%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_dns" "$cur_ifc" "$cur_cfg" > "$STATE"
+      return 0
+    fi
+    vs_log "· 环境变化（${cur_tun:-?}/"${cur_tbl:-?}" → $tun/"$tbl"，或接口/DNS/配置变了），重新下发"
+  fi
+
+  vs_apply
+  return 0
+}
+
+# ---------------- CLI ----------------
+
+vs_status() {
+  local st tun tbl ifc
+  st=$(vs_state)
+  ifc=$(vs_ap_iface)
+  tun=$(vs_tun)
+  tbl=$([ -n "$tun" ] && vs_table "$tun")
+
+  echo "状态        $st"
+  echo "配置        VPN_SHARE=$VPN_SHARE  DNS=$VPN_SHARE_DNS  BLOCK_V6=$VPN_SHARE_BLOCK_V6"
+  [ -f "$OFF_FLAG" ] && echo "临时关闭    是（vpn on 或重启解除）" || echo "临时关闭    否"
+  echo "热点接口    ${ifc:-未开启}"
+  [ -n "$ifc" ] && for n in $(vs_lans "$ifc"); do echo "  子网      $n"; done
+  echo "VPN 接口    ${tun:-未发现}"
+  echo "VPN 路由表  ${tbl:-—}"
+  if [ -f "$STATE" ]; then
+    IFS='|' read -r s_ts s_tun s_tbl s_dns s_ifc s_cfg < "$STATE"
+    echo "上次下发    $(date -r "$STATE" '+%m-%d %H:%M:%S' 2>/dev/null || echo "$s_ts")  接口=$s_ifc 表=$s_tbl DNS=${s_dns:-未劫持}"
+  fi
+  [ "$st" = OFF ] && return 0
+  echo "规则明细"
+  $IP rule 2>/dev/null | grep -E "^($PREF_LAN|$PREF_VPN):" | sed 's/^/  /'
+  echo "  转发放行 $(vs_tags filter tetherctrl_FORWARD) 条 / 源NAT $(vs_tags nat tetherctrl_nat_POSTROUTING) 条 / DNS劫持 $(vs_tags nat PREROUTING) 条"
+  if $IPT6 -S tetherctrl_FORWARD 2>/dev/null | grep -qF -- "--comment $TAG"; then
+    echo "  IPv6 转发已阻断"
+  fi
+  [ "$st" = PARTIAL ] && echo "提示: 部分规则丢了（系统重建过 tetherctrl 链），下个轮询周期会自动补，也可手动 vpn on"
+  return 0
+}
+
+vs_detect() {
+  local ifc tun tbl dns src
+  ifc=$(vs_ap_iface)
+  tun=$(vs_tun)
+  echo "AP 接口      : ${ifc:-<无>}"
+  [ -n "$ifc" ] && for n in $(vs_lans "$ifc"); do echo "  子网        : $n"; done
+  echo "VPN 接口     : ${tun:-<未发现>}"
+  if [ -n "$tun" ]; then
+    tbl=$(vs_table "$tun")
+    echo "VPN 路由表   : ${tbl:-<无>}"
+    dns=$(vs_dns_sysdns "$tun"); src="dumpsys"
+    if [ -z "$dns" ]; then dns=$(vs_dns_30 "$tun"); src="/30 推导"; fi
+    echo "VPN DNS      : ${dns:-<无>}（${src}）"
+    [ -z "$dns" ] && echo "               → 建议在 config.conf 里手动指定 VPN_SHARE_DNS"
+    $IP route show table all 2>/dev/null | grep "dev $tun " | head -5 | sed 's/^/  /'
+  fi
+  echo "当前状态     : $(vs_state)"
+  echo "tetherctrl   : FORWARD $([ -n "$($IPT -S tetherctrl_FORWARD 2>/dev/null)" ] && echo 存在 || echo 不存在) / nat POSTROUTING $([ -n "$($IPT -t nat -S tetherctrl_nat_POSTROUTING 2>/dev/null)" ] && echo 存在 || echo 不存在)"
+  echo "IPv6 链      : $($IPT6 -S tetherctrl_FORWARD >/dev/null 2>&1 && echo 存在 || echo 不存在)"
+}
+
+case "${1:-status}" in
+  on)
+    rm -f "$OFF_FLAG"
+    vs_apply && { echo "状态: $(vs_state)"; } || echo "未下发（见日志 / 用 detect 看环境）"
+    ;;
+  off)
+    : > "$OFF_FLAG"
+    vs_remove; rm -f "$STATE"
+    vs_log "· 手动关闭共享（临时，重启或 vpn on 解除）"
+    echo "已关闭；自动模式同时被临时禁用，直到 vpn on 或重启"
+    ;;
+  toggle)
+    case "$(vs_state)" in
+      ON) : > "$OFF_FLAG"; vs_remove; rm -f "$STATE"; vs_log "· 手动关闭共享（临时）"; echo "已关闭" ;;
+      *)  rm -f "$OFF_FLAG"; vs_apply && echo "状态: $(vs_state)" ;;
+    esac
+    ;;
+  teardown)
+    [ "$(vs_state)" = OFF ] && exit 0
+    vs_remove; rm -f "$STATE"; vs_log "· 已清除共享规则"
+    ;;
+  ensure)
+    vs_ensure
+    ;;
+  status)  vs_status ;;
+  detect)  vs_detect ;;
+  log)
+    grep -F '[vpn]' "$LOG" 2>/dev/null | tail -n "${2:-20}"
+    ;;
+  *)
+    echo "用法: sh vpnshare.sh on|off|toggle|status|detect|ensure|teardown|log [N]"
+    exit 2
+    ;;
+esac
