@@ -19,6 +19,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 一分钟定位问题类别 | [09 快速自检表](09-checklist.md) |
 | 网络时快时慢 / 延迟尖刺 | [10 Wi-Fi 延迟尖刺排查记录](10-latency-case.md) · [11 指纹手册](11-latency-fingerprints.md) |
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) |
+| **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 
 ## 全部文档
 
@@ -36,6 +37,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 10 | [Wi-Fi 延迟尖刺排查记录](10-latency-case.md) | 案例：AX211 × 手机热点，p90 100ms → 6ms |
 | 11 | [网络延迟 · 指纹手册](11-latency-fingerprints.md) | 延迟问题的现象指纹与验证命令清单 |
 | 12 | [热点流量走 VPN](12-vpn-share.md) | 热点客户端流量 + DNS 进 VPN：规则、配置、`ah vpn`、实测与排障 |
+| 13 | [版本控制与提交历史](13-git-history.md) | 补建历史的由来、诚实声明、源码位置、不入库项 |
 
 ## 推荐阅读顺序
 
