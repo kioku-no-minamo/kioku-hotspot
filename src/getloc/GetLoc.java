@@ -1,0 +1,179 @@
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 定位输出：lat,lon,accuracy,provider,ageSec
+ * 便于判断"这次坐标是哪个 provider、有多旧"。
+ */
+public class GetLoc {
+    static volatile String result = null;
+
+    public static void main(String[] args) {
+        try {
+            Class<?> looperCls = Class.forName("android.os.Looper");
+            looperCls.getMethod("prepareMainLooper").invoke(null);
+            Object mainLooper = looperCls.getMethod("getMainLooper").invoke(null);
+
+            Class<?> atClass = Class.forName("android.app.ActivityThread");
+            Object at = atClass.getMethod("systemMain").invoke(null);
+            Object ctx = atClass.getMethod("getSystemContext").invoke(at);
+
+            Object lm = ctx.getClass().getMethod("getSystemService", String.class)
+                    .invoke(ctx, "location");
+            if (lm == null) { out("ERR:NoLM"); return; }
+
+            String[] providers = {"passive", "fused", "gps", "network"};
+
+            // 1) 取所有 provider 的 lastKnown，挑"最新"的那个（age 最小）
+            Method getLast = lm.getClass().getMethod("getLastKnownLocation", String.class);
+            Object best = null;
+            long bestAge = Long.MAX_VALUE;
+            for (String p : providers) {
+                try {
+                    Object loc = getLast.invoke(lm, p);
+                    if (loc == null) continue;
+                    long a = ageOf(loc);
+                    if (a >= 0 && a < bestAge) { best = loc; bestAge = a; }
+                    else if (best == null) { best = loc; bestAge = a; }
+                } catch (Throwable ignored) {}
+            }
+
+            // 2) 缓存太旧（>120s）就主动请求一次新定位，最多等 20s
+            if (best == null || bestAge > 120) {
+                Object fresh = requestFresh(lm, providers);
+                if (fresh != null) {
+                    long a = ageOf(fresh);
+                    if (best == null || (a >= 0 && a < bestAge)) { best = fresh; bestAge = a; }
+                }
+            }
+
+            if (best != null && extract(best)) { out(result); return; }
+
+            Class<?> llClass = Class.forName("android.location.LocationListener");
+            final CountDownLatch latch = new CountDownLatch(1);
+            Object listener = Proxy.newProxyInstance(
+                    GetLoc.class.getClassLoader(),
+                    new Class<?>[]{llClass},
+                    (proxy, method, margs) -> {
+                        String n = method.getName();
+                        if ("onLocationChanged".equals(n)) {
+                            if (margs != null && margs.length > 0 && margs[0] != null) {
+                                if (extract(margs[0])) latch.countDown();
+                            }
+                            return null;
+                        }
+                        if ("hashCode".equals(n)) return System.identityHashCode(proxy);
+                        if ("equals".equals(n))
+                            return margs != null && margs.length == 1 && proxy == margs[0];
+                        if ("toString".equals(n)) return "GetLocListener";
+                        return null;
+                    });
+
+            Method req;
+            try {
+                req = lm.getClass().getMethod("requestLocationUpdates",
+                        String.class, long.class, float.class, llClass, looperCls);
+            } catch (NoSuchMethodException e) {
+                out("ERR:NoRequestAPI"); return;
+            }
+
+            long[] waits = {6, 12, 15, 10};
+            for (int i = 0; i < providers.length; i++) {
+                if (latch.getCount() == 0) break;
+                try {
+                    req.invoke(lm, providers[i], 0L, 0f, listener, mainLooper);
+                    latch.await(waits[i], TimeUnit.SECONDS);
+                } catch (Throwable t) {
+                    Throwable c = (t instanceof java.lang.reflect.InvocationTargetException)
+                            ? t.getCause() : t;
+                    System.err.println("INFO:fail " + providers[i] + " <- " + c);
+                }
+            }
+
+            out(result == null ? "NONE" : result);
+
+        } catch (Throwable t) {
+            StringWriter sw = new StringWriter();
+            t.printStackTrace(new PrintWriter(sw));
+            System.err.println(sw);
+            out("ERR:" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
+    static long ageOf(Object loc) {
+        try {
+            Object t = loc.getClass().getMethod("getTime").invoke(loc);
+            if (t instanceof Long) return (System.currentTimeMillis() - ((Long) t)) / 1000;
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
+    static Object requestFresh(Object lm, String[] providers) {
+        try {
+            Class<?> llClass = Class.forName("android.location.LocationListener");
+            Class<?> looperCls = Class.forName("android.os.Looper");
+            Object mainLooper = looperCls.getMethod("getMainLooper").invoke(null);
+
+            final Object[] got = new Object[1];
+            final CountDownLatch latch = new CountDownLatch(1);
+            Object listener = Proxy.newProxyInstance(
+                    GetLoc.class.getClassLoader(),
+                    new Class<?>[]{llClass},
+                    (proxy, method, margs) -> {
+                        String n = method.getName();
+                        if ("onLocationChanged".equals(n)) {
+                            if (margs != null && margs.length > 0 && margs[0] != null) {
+                                got[0] = margs[0];
+                                latch.countDown();
+                            }
+                            return null;
+                        }
+                        if ("hashCode".equals(n)) return System.identityHashCode(proxy);
+                        if ("equals".equals(n))
+                            return margs != null && margs.length == 1 && proxy == margs[0];
+                        if ("toString".equals(n)) return "FreshListener";
+                        return null;
+                    });
+
+            Method req = lm.getClass().getMethod("requestLocationUpdates",
+                    String.class, long.class, float.class, llClass, looperCls);
+            for (String p : new String[]{"gps", "fused", "network"}) {
+                if (latch.getCount() == 0) break;
+                try {
+                    req.invoke(lm, p, 0L, 0f, listener, mainLooper);
+                    latch.await(7, TimeUnit.SECONDS);
+                } catch (Throwable ignored) {}
+            }
+            return got[0];
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static boolean extract(Object loc) {
+        try {
+            Object lat = loc.getClass().getMethod("getLatitude").invoke(loc);
+            Object lon = loc.getClass().getMethod("getLongitude").invoke(loc);
+            Object acc = null, prov = null, t = null;
+            try { acc = loc.getClass().getMethod("getAccuracy").invoke(loc); } catch (Throwable ignored) {}
+            try { prov = loc.getClass().getMethod("getProvider").invoke(loc); } catch (Throwable ignored) {}
+            try { t = loc.getClass().getMethod("getTime").invoke(loc); } catch (Throwable ignored) {}
+            long now = System.currentTimeMillis();
+            long age = (t instanceof Long) ? (now - ((Long) t)) / 1000 : -1;
+            result = lat + "," + lon + "," + acc + "," + prov + "," + age;
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    static void out(String s) {
+        System.out.println(s);
+        System.out.flush();
+        Runtime.getRuntime().halt(0);
+    }
+}

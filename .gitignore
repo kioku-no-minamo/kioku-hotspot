@@ -1,0 +1,29 @@
+# ===== 真实配置（含精确坐标 + 热点密码）：绝不入库 =====
+config.conf
+
+# ===== 手工备份 / 日志 / 抓包 / 临时产物 =====
+*.bak
+*.bak.*
+*.log
+*.pcap
+*.tmp
+*.swp
+
+# ===== 发布包 / 编译产物 =====
+auto_hotspot.zip
+*.apk
+
+# ===== 签名密钥：绝密，绝不入库 =====
+*.jks
+*.keystore
+companion/keystore.jks
+
+# ===== 构建中间目录 =====
+companion/build/
+out/
+*.class
+
+# ===== 注：以下保留入库（运行依赖/无源码可重建）=====
+# getloc/classes.dex   —— 定位组件（docs 内有完整源码）
+# tether/classes.dex   —— 热点启停组件（无源码留存，必须保留）
+src/**/out/
