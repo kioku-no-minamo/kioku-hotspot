@@ -503,10 +503,11 @@ function fmtClock(ts) {
 }
 function fmtAge(sec) {
   sec = Math.max(0, Math.round(sec));
-  if (sec < 60) return sec + ' 秒前';
-  if (sec < 3600) return Math.round(sec / 60) + ' 分钟前';
-  if (sec < 86400) return Math.round(sec / 3600) + ' 小时前';
-  return Math.round(sec / 86400) + ' 天前';
+  /* 单位走 DICT：这样“缓存坐标 · 1 天前”这种拼在中间的相对时间也会跟着语言走 */
+  if (sec < 60) return sec + trNode(' 秒前');
+  if (sec < 3600) return Math.round(sec / 60) + trNode(' 分钟前');
+  if (sec < 86400) return Math.round(sec / 3600) + trNode(' 小时前');
+  return Math.round(sec / 86400) + trNode(' 天前');
 }
 function haversine(la1, lo1, la2, lo2) {
   const R = 6371000, rad = Math.PI / 180;
@@ -741,6 +742,30 @@ const DICT = {
   '已恢复，重启守护后生效': ['Restored — restart the daemon to apply','復元しました（デーモン再起動で反映）'],
   '统计已清空': ['Stats cleared','統計を消去しました'], '完成': ['Done','完了'],
 
+  /* ---- 拼接文案的碎片（渲染时和动态值粘在同一个文本节点里，只能靠碎片翻译）---- */
+  '(无输出)': ['(no output)','(出力なし)'],
+  '待命中': ['Standby','待機中'], '无缓存': ['No cache','キャッシュなし'],
+  '未解析': ['Unresolved','未解決'], '不阻断': ['No block','遮断しない'],
+  '定位不可用：': ['Location unavailable: ','測位できません：'],
+  '读取设备信息失败：': ['Failed to read device info: ','端末情報の取得に失敗：'],
+  '定位成功：': ['Location OK: ','測位成功：'],
+  '保存失败：': ['Save failed: ','保存に失敗：'],
+  '语言：跟随系统': ['Language: follow system','言語：システムに従う'],
+  '语言：中文': ['Language: Chinese','言語：中国語'],
+  /* fmtAge() 的单位碎片：让“1 天前”这类中间值也能跟随语言 */
+  ' 秒前': ['s ago',' 秒前'], ' 分钟前': ['m ago',' 分前'],
+  ' 小时前': ['h ago',' 時間前'], ' 天前': ['d ago',' 日前'],
+  ' 米': [' m',' m'],
+  /* api.sh 会以 snackbar 形式冒出来的报错原文 */
+  '语法检查未通过，已放弃写入': ['syntax check failed, nothing written','構文チェックに失敗（書き込み中止）'],
+  '备份失败': ['Backup failed','バックアップに失敗'],
+  '写入失败': ['Write failed','書き込みに失敗'],
+  '没有收到新配置': ['No new config received','新しい設定を受信できません'],
+  '备份文件名不合法': ['Invalid backup file name','バックアップ名が不正'],
+  '缺少关键配置项': ['Missing required keys','必須項目が不足'],
+  '未知动作': ['Unknown action','不明な操作'],
+  '未知命令': ['Unknown command','不明なコマンド'],
+
 };
 
 /* 动态文本的模式规则：[正则, en, ja]；用 {1}{2} 引用捕获组 */
@@ -782,6 +807,18 @@ const RULES = [
   [/^最近 (\d+) 天$/, 'last {1} days', '直近 {1} 日'],
   [/^(.+) · (\d+) 次 · 峰值 (\d+) 台$/, '{1} · {2} sessions · peak {3}', '{1} · {2} 回 · ピーク {3}'],
   [/^([\d.]+) mAh · 最高 ([\d.]+)℃$/, '{1} mAh · max {2}℃', '{1} mAh · 最高 {2}℃'],
+
+  /* ---- 前端自己拼的整句（日志里没有结论行时用于兜底）---- */
+  [/^当前 (.+) · (.+)%$/, 'Now {1} · {2}%', '現在 {1} · {2}%'],
+  [/^阈值 电池 (.+)℃ \/ 机身 (.+)℃ \/ 芯片 (.+)℃$/,
+   'Limits battery {1}℃ / skin {2}℃ / SoC {3}℃',
+   '上限 バッテリー {1}℃ / 筐体 {2}℃ / SoC {3}℃'],
+  [/^缓存坐标 · (.+) · (.+), (.+)$/, 'Cached fix · {1} · {2}, {3}', 'キャッシュ座標 · {1} · {2}, {3}'],
+  [/^信号 (.+) dBm · 空闲 (.*)$/, 'Signal {1} dBm · idle {2}', '信号 {1} dBm · アイドル {2}'],
+  [/^检测到 (.+)$/, 'Detected {1}', '検出：{1}'],
+  [/^格式不对：需要整数$/, 'Invalid: integer expected', '形式不正：整数が必要'],
+  [/^格式不对：需要数字$/, 'Invalid: number expected', '形式不正：数値が必要'],
+  [/^格式不对：取值非法$/, 'Invalid value', '形式不正：不正な値'],
 
 ];
 
@@ -1734,7 +1771,8 @@ async function refreshLog(err) {
 /* =======================================================================
    动作
    ======================================================================= */
-const lastLine = txt => String(txt || '').trim().split('\n').filter(Boolean).pop() || '';
+const lastLine = txt => String(String(txt || '').trim().split('\n').filter(Boolean).pop() || '')
+  .replace(/^ERR\s+/, '');   // api.sh 的错误行以 "ERR " 开头，界面上没必要显示这个标记
 
 async function refreshStatus(quiet) {
   if (!quiet) progOn();
