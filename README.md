@@ -142,6 +142,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 
 | Version | Changes |
 | :--- | :--- |
+| 1.21 | **Airplane-mode guard** (new): airplane mode takes over immediately — the hotspot is closed even in force mode, and Wi-Fi / Bluetooth / mobile data are switched off; the previous state (hotspot owner, force mode, radios) is snapshotted first and restored when airplane mode goes off, surviving daemon restarts. **Fixes**: `portal.sh stop()` is idempotent — with the client policy off it used to write one `captive notice page stopped` line every 30 s (71 % of the log), burying real events; the WebUI's composed strings (current status, temperature limits, cached fix, per-client signal / idle) are localised again, so en/ja no longer show mixed Chinese; the last 13 Chinese log messages are gone, and `webroot/api.sh` no longer matches the pre-`e35f8ab` Chinese verdicts — the Status page's ✓/✗ had silently been empty (`?`) since 1.20 |
 | 1.20 | Log messages unified in English (`✓`/`✗`/`⚠`/`·` markers kept); `ah status` now also picks up the skin temperature from failure lines; documentation available in English, Simplified Chinese and Japanese, with `README.md` as the English default |
 | 1.15 | **Fix**: client control only blocked IPv4 — rejected devices could still reach the internet over the public IPv6 address handed out by the hotspot. `clients.sh` now mirrors the `AH_CLIENTS` chain into `ip6tables`; `clients.sh status` reports v4/v6 DROP counters and no longer claims "allowed" when `clients.allow` is missing; the WebUI port-forward form became a two-column grid (it crammed five elements into one row, wrapped to three lines on narrow screens, and the segmented button was 16 px shorter than the inputs) |
 | 1.14 | New "Devices" tab in the WebUI, moving client control, port forwarding, stats and backup into the GUI (`api.sh dev` / `devact`); new **captive notice page**: with the allow-list on, unauthorised HTTP requests are DNAT'ed to `portal/index.html` (`tools/portal.sh`, toybox `nc`); the allow-list is **off by default** |
@@ -183,4 +184,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-11-29 (v1.20)*
+*Last updated: 2026-11-30 (v1.21)*
