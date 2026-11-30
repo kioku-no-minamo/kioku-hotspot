@@ -70,6 +70,11 @@ start() {
 }
 
 stop() {
+  # 幂等且静默：本来就没在跑的时候什么都不做、不写日志。
+  # 守护每轮轮询都会经过 clients.sh 的 clear 路径调一次本脚本，
+  # 原先无条件 log 会让日志每 30 秒多一条 "stopped"，真事件全被埋掉。
+  local was=0 p
+  [ -f "$PID" ] && was=1
   rm -f "$RUN"
   if [ -f "$PID" ]; then
     kill "$(cat "$PID")" 2>/dev/null
@@ -77,14 +82,18 @@ stop() {
     kill -9 "$(cat "$PID")" 2>/dev/null
   fi
   # 清掉可能残留的 nc 监听（仅本端口）
-  local p
   for p in $(pidof nc 2>/dev/null); do
     if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "-p $PORT"; then
       kill -9 "$p" 2>/dev/null
+      was=1
     fi
   done
   rm -f "$PID"
-  log "captive notice page stopped"
+  if [ "$was" = "1" ]; then
+    log "captive notice page stopped"
+    echo "captive notice page stopped"
+  fi
+  return 0
 }
 
 status() {
@@ -100,7 +109,7 @@ status() {
 
 case "$1" in
   start)  start ;;
-  stop)   stop; echo "captive notice page stopped" ;;
+  stop)   stop ;;
   status) status ;;
   *) echo "用法: portal.sh start|stop|status" >&2; exit 2 ;;
 esac
