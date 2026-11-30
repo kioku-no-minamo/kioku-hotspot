@@ -238,16 +238,16 @@ vs_ins() {
 vs_apply() {
   local ifc tun tbl tblid dns net err dohip ndoh lans
 
-  vs_lock || { vs_log "· 拿不到锁，跳过本次下发"; return 0; }
+  vs_lock || { vs_log "· lock busy, skipping this apply"; return 0; }
 
   ifc=$(vs_ap_iface)
-  if [ -z "$ifc" ]; then vs_log "✗ 没有 AP 接口（热点未开），不处理"; return 1; fi
+  if [ -z "$ifc" ]; then vs_log "✗ no AP interface (hotspot off), nothing to do"; return 1; fi
 
   tun=$(vs_tun)
-  if [ -z "$tun" ]; then vs_log "· 没有可用的 VPN 接口，跳过"; return 1; fi
+  if [ -z "$tun" ]; then vs_log "· no usable VPN interface, skipping"; return 1; fi
 
   tbl=$(vs_table "$tun")
-  if [ -z "$tbl" ]; then vs_log "✗ $tun 没有覆盖全网的路由表，跳过"; return 1; fi
+  if [ -z "$tbl" ]; then vs_log "✗ $tun has no default-route table, skipping"; return 1; fi
   tblid=$(vs_tblid "$tbl") || tblid="$tbl"
 
   dns=$(vs_dns "$tun")
@@ -321,7 +321,7 @@ vs_apply() {
   printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" \
     "$(vs_cfgfp)" "$(echo $lans)" > "$STATE"
 
-  if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh 条（拦截）"; else doh_txt="$ndoh 条（仅统计）"; fi
+  if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh rules (blocking)"; else doh_txt="$ndoh rules (count only)"; fi
   vs_log "✓ sharing: $ifc → $tun (table $tbl #$tblid), DNS ${dns:-not hijacked}, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
   echo "ON: $ifc → $tun (table $tbl #$tblid)"
   if [ -n "$dns" ]; then
@@ -373,7 +373,7 @@ vs_ensure() {
   fi
 
   tbl=$(vs_table "$tun")
-  [ -z "$tbl" ] && { vs_log "· $tun 路由表还没就绪，下轮再试"; return 0; }
+  [ -z "$tbl" ] && { vs_log "· $tun table not ready yet, retrying next round"; return 0; }
   tblid=$(vs_tblid "$tbl") || tblid="$tbl"
 
   st=$(vs_state)
@@ -492,14 +492,14 @@ case "${1:-status}" in
     ;;
   toggle)
     case "$(vs_state)" in
-      ON) : > "$OFF_FLAG"; vs_remove; rm -f "$STATE"; vs_log "· 手动关闭共享（临时）"; echo "已关闭" ;;
+      ON) : > "$OFF_FLAG"; vs_remove; rm -f "$STATE"; vs_log "· sharing disabled manually (temporary)"; echo "已关闭" ;;
       *)  rm -f "$OFF_FLAG"; vs_apply && echo "状态: $(vs_state)" ;;
     esac
     ;;
   teardown)
     [ "$(vs_state)" = OFF ] && exit 0
     vs_lock
-    vs_remove; rm -f "$STATE"; vs_log "· 已清除共享规则"
+    vs_remove; rm -f "$STATE"; vs_log "· sharing rules cleared"
     ;;
   ensure)
     vs_ensure

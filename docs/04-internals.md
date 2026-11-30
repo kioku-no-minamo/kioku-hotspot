@@ -285,3 +285,42 @@ wlan2 Out 192.168.43.1 > 10.197.228.207: ICMP echo reply
 ```
 
 ---
+### 7.19 日志文案是英文：改措辞要同步三处
+
+日志（`/data/local/tmp/auto_hotspot.log`）里的文本**统一用英文**（约定始于 `e35f8ab`），
+只保留 `✓` / `✗` / `⚠` / `·` 这几个符号作为固定锚点。原因是这些符号不带语义歧义，
+而中文句子一旦被翻译成别的语言就没法再解析了。
+
+由此产生一个**三处同步**的契约，改日志措辞时必须一起改：
+
+| # | 位置 | 作用 |
+| :--- | :--- | :--- |
+| 1 | `daemon.sh` / `vpnshare.sh` / `tools/*.sh` 里的 `log` / `log_group` / `vs_log` | 产出日志行 |
+| 2 | `webroot/api.sh` 的 `last_verdicts()` | 用 awk 正则从日志里取每组的"最后一次结论" |
+| 3 | `webroot/index.html` 的 `LOG_RULES` | 英文日志 → 中文 / 日文，供中文、日文界面反向翻译 |
+
+为什么第 3 处是**反向**的：界面文案本身是中文源文，`DICT` / `RULES` 负责「中文 → en/ja」；
+而日志是英文源文，所以日志那一半只能反过来查表（`LOG_RULES` 负责「英文 → zh/ja」）。
+`trNode()` 因此在 `zh` 下只查 `LOG_RULES`，在 `ja` 下先查 `DICT`/`RULES` 再查 `LOG_RULES`。
+
+漏改会有什么表现：
+
+- 只改了 1、没改 2 → 状态页三条条件一直显示 `?`（正则匹配不上，取不到结论行）——
+  v1.20 就踩过这个坑：`e35f8ab` 把结论行改成英文后，`api.sh` 里还是中文正则，
+  结果整整一版状态页的 ✓/✗ 都是空的，只能显示前端的兜底文案。
+- 只改了 1、没改 3 → 中文界面里冒出英文日志行，日文界面同理。
+
+自查命令：
+
+```bash
+# 1) 产物里还有没有中文（应为空）
+#    注意：busybox 的 grep 不支持 [一-龥] 这种写法（会把 → ✓ ℃ 也一起命中），
+#    用 Termux 自带的 GNU grep + -P 才准确
+G=/data/data/com.termux/files/usr/bin/grep
+$G -nP '(log|log_group|vs_log)\s+"[^"]*[\x{4e00}-\x{9fff}]' \
+  /data/adb/modules/auto_hotspot/daemon.sh /data/adb/modules/auto_hotspot/vpnshare.sh \
+  /data/adb/modules/auto_hotspot/tools/*.sh
+
+# 2) 解析端能不能取到结论（四行都应有内容，除最后一行与强制模式有关）
+su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh status' | grep last_
+```

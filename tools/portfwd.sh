@@ -50,7 +50,7 @@ apply() {
   done <<IN
 $(rules)
 IN
-  [ -n "$(rules)" ] && log "已应用端口转发：$(echo $(rules) | tr '\n' ' ')"
+  [ -n "$(rules)" ] && log "port forwarding applied: $(echo $(rules) | tr '\n' ' ')"
   return 0
 }
 

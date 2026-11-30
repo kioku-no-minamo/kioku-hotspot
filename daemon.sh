@@ -92,7 +92,7 @@ apply_alias() {
   old=$(cat "$ALIAS_STATE" 2>/dev/null)
   if [ -n "$old" ] && [ "$old" != "$PHONE_ALIAS_IP" ]; then
     ip addr del "$old/${PHONE_ALIAS_PREFIX:-24}" dev "$ifc" 2>/dev/null \
-      && log "· 已移除旧别名 $old"
+      && log "· removed stale alias $old"
     ip route del "$(net24 "$old")" dev "$ifc" table local_network 2>/dev/null
     rm -f "$ALIAS_STATE"
   fi
@@ -110,7 +110,7 @@ apply_alias() {
     # 关键：Android 不用 main 表选路。别名网段必须同时写进 local_network 表，
     # 否则手机主动发往该网段的包会按默认网络（蜂窝）发走，导致不通。
     ip route replace "$(net24 "$PHONE_ALIAS_IP")" dev "$ifc" table local_network 2>/dev/null \
-      && log "✓ 已添加路由 $(net24 "$PHONE_ALIAS_IP") → local_network"
+      && log "✓ added route $(net24 "$PHONE_ALIAS_IP") → local_network"
     return 0
   fi
   log "✗ failed to add fixed address ${PHONE_ALIAS_IP}"
@@ -136,7 +136,7 @@ ensure_firewall() {
       iptables -D TERMUX_SSHD -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null || break
     done
     iptables -I TERMUX_SSHD 1 -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null \
-      && log "✓ 防火墙已放行 $n → 8022"
+      && log "✓ firewall allowed $n → 8022"
   done
   return 0
 }
@@ -532,7 +532,7 @@ ensure_wifi_on() {
 }
 
 enable_hotspot() {
-  is_hotspot_on && { log_group act "enable-skip" "· 热点已在运行，跳过开启"; return 0; }
+  is_hotspot_on && { log_group act "enable-skip" "· hotspot already running, skipping enable"; return 0; }
   ensure_wifi_on
   apply_forced_channel   # 必须在 softap 启动前下发，启动时才会采用
 

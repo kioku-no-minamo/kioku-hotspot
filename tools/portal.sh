@@ -28,7 +28,7 @@ ap_ip() {
 
 build_resp() {
   local len
-  [ -f "$PAGE" ] || { log "缺少页面 $PAGE"; return 1; }
+  [ -f "$PAGE" ] || { log "missing page $PAGE"; return 1; }
   len=$(wc -c < "$PAGE" | tr -d ' ')
   {
     printf 'HTTP/1.1 200 OK\r\n'

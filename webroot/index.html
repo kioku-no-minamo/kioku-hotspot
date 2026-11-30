@@ -786,17 +786,6 @@ const RULES = [
   [/^每 (\d+) 秒$/, 'every {1}s', '{1} 秒ごと'],
   [/^(\d+) 秒$/, '{1}s', '{1} 秒'],
   [/^电池 (.+)$/, 'Battery {1}', 'バッテリー {1}'],
-  [/^\u2713 已接电\((.+)\), 电量 (.+)% > (.+)% \(功率 (.+)W\)$/, '\u2713 Charging ({1}), {2}% > {3}% ({4}W)', '\u2713 充電中（{1}）{2}% > {3}%（{4}W）'],
-  [/^\u2713 已充满 \(status=5\), 电量 (.+)%$/, '\u2713 Full ({1}%)', '\u2713 満充電（{1}%）'],
-  [/^\u2717 电量不足: 充电中但 (.+)% <= (.+)%$/, '\u2717 Level low: {1}% <= {2}%', '\u2717 残量不足：{1}% <= {2}%'],
-  [/^\u2717 未接充电器 \(status=(.+)\)$/, '\u2717 No charger (status={1})', '\u2717 充電器なし（status={1}）'],
-  [/^\u2713 温度 电池 (.+)\u2103 \/ 机身 (.+)\u2103 \/ 芯片 均(.+)\u2103\(瞬(.+)\u2103\)$/, '\u2713 Temp battery {1}\u2103 / skin {2}\u2103 / SoC avg {3}\u2103 (peak {4}\u2103)', '\u2713 温度 バッテリー {1}\u2103 / 筐体 {2}\u2103 / SoC 平均 {3}\u2103（瞬間 {4}\u2103）'],
-  [/^\u2713 位置\((.+)\) (.+) 在 (.+)m 内$/, '\u2713 Location ({1}) {2} within {3}m', '\u2713 位置（{1}）{2} は {3}m 以内'],
-  [/^\u2717 位置\((.+)\) (.+) 超出 (.+)m 围栏$/, '\u2717 Location ({1}) {2} outside {3}m', '\u2717 位置（{1}）{2} は {3}m の外'],
-  [/^\u2717 位置不可用: (.*)$/, '\u2717 Location unavailable: {1}', '\u2717 測位不可：{1}'],
-  [/^· 条件满足，热点保持（本脚本开启）$/, '· Conditions met, keeping hotspot (module)', '· 条件を満たし継続（モジュールが起動）'],
-  [/^· 强制模式（忽略充电\/温度\/位置条件）$/, '· Force mode (conditions ignored)', '· 強制モード（条件を無視）'],
-  [/^· 热点状态：本脚本开启$/, '· Hotspot opened by module', '· モジュールがホットスポットを起動'],
   [/^允许上网 · 信号 (.+) dBm · 空闲 (.*)$/, 'Allowed · {1} dBm · idle {2}', '許可 · {1} dBm · アイドル {2}'],
   [/^已封禁 · 信号 (.+) dBm · 空闲 (.*)$/, 'Blocked · {1} dBm · idle {2}', 'ブロック · {1} dBm · アイドル {2}'],
   [/^未授权 · 信号 (.+) dBm · 空闲 (.*)$/, 'Not allowed · {1} dBm · idle {2}', '未許可 · {1} dBm · アイドル {2}'],
@@ -822,6 +811,55 @@ const RULES = [
 
 ];
 
+/* 日志行 → 中文 / 日文
+   日志文本按约定是英文（e35f8ab），所以这里的方向和 DICT/RULES 相反：
+   DICT/RULES 是「中文源文 → en/ja」，LOG_RULES 是「英文日志 → zh/ja」。
+   解析端（webroot/api.sh 的 last_verdicts）和这里的措辞必须与 daemon.sh 同步。 */
+const LOG_RULES = [
+  [/^✓ on charger \((.+)\), battery (.+)% > (.+)% \((.+)W\)$/,
+   '✓ 已接电({1})，电量 {2}% > {3}%（{4}W）', '✓ 充電中（{1}）{2}% > {3}%（{4}W）'],
+  [/^✓ fully charged \(status=5\), battery (.+)%$/,
+   '✓ 已充满 (status=5)，电量 {1}%', '✓ 満充電（status=5）{1}%'],
+  [/^✗ battery too low: charging but (.+)% <= (.+)%$/,
+   '✗ 电量不足：充电中但 {1}% <= {2}%', '✗ 残量不足：充電中だが {1}% <= {2}%'],
+  [/^✗ no charger connected \(status=(.+)\)$/,
+   '✗ 未接充电器 (status={1})', '✗ 充電器なし（status={1}）'],
+  [/^✗ not charging \(status=(.+)\)$/,
+   '✗ 未充电 (status={1})', '✗ 充電していない（status={1}）'],
+  [/^✓ temps: battery (.+)℃ \/ skin (.+)℃ \/ die avg (.+)℃ \(peak (.+)℃\)$/,
+   '✓ 温度 电池 {1}℃ / 机身 {2}℃ / 芯片 均{3}℃（瞬{4}℃）',
+   '✓ 温度 バッテリー {1}℃ / 筐体 {2}℃ / SoC 平均 {3}℃（瞬間 {4}℃）'],
+  [/^✗ battery temp (.+)℃ > (.+)℃$/,
+   '✗ 电池温度 {1}℃ > {2}℃', '✗ バッテリー温度 {1}℃ > {2}℃'],
+  [/^✗ skin temp (.+)℃ > (.+)℃$/,
+   '✗ 机身温度 {1}℃ > {2}℃', '✗ 筐体温度 {1}℃ > {2}℃'],
+  [/^✗ die temp avg (.+)℃ \(peak (.+)℃\) > (.+)℃$/,
+   '✗ 芯片温度均 {1}℃（瞬 {2}℃）> {3}℃', '✗ SoC 温度平均 {1}℃（瞬間 {2}℃）> {3}℃'],
+  [/^✗ die temp spike (.+)℃ > hard limit (.+)℃$/,
+   '✗ 芯片温度骤升 {1}℃ > 硬上限 {2}℃', '✗ SoC 温度急上昇 {1}℃ > 上限 {2}℃'],
+  [/^✓ location\((.+)\) (.+) within (.+)m$/,
+   '✓ 位置({1}) {2} 在 {3}m 内', '✓ 位置（{1}）{2} は {3}m 以内'],
+  [/^✗ location\((.+)\) (.+) outside (.+)m geofence$/,
+   '✗ 位置({1}) {2} 超出 {3}m 围栏', '✗ 位置（{1}）{2} は {3}m の外'],
+  [/^✗ location unavailable: (.*)$/, '✗ 位置不可用: {1}', '✗ 測位不可：{1}'],
+  [/^· force mode \(ignoring charge\/temperature\/location conditions\)$/,
+   '· 强制模式（忽略充电/温度/位置条件）', '· 強制モード（条件を無視）'],
+  [/^· conditions met, hotspot kept \(opened by this script\)$/,
+   '· 条件满足，热点保持（本脚本开启）', '· 条件を満たし継続（モジュールが起動）'],
+  [/^· conditions met, hotspot was opened manually, leaving it alone$/,
+   '· 条件满足，热点是手动开的，不干预', '· 条件を満たすが手動起動のため放置'],
+  [/^· hotspot state: opened by this script$/,
+   '· 热点状态：本脚本开启', '· モジュールがホットスポットを起動'],
+  [/^· hotspot state: off$/, '· 热点状态：已关闭', '· ホットスポット停止中'],
+];
+function trLog(s, col) {
+  for (let i = 0; i < LOG_RULES.length; i++) {
+    const m = s.match(LOG_RULES[i][0]);
+    if (m) return LOG_RULES[i][col].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  return s;
+}
+
 let LANG = 'auto';
 function curLang() {
   if (LANG !== 'auto') return LANG;
@@ -832,12 +870,15 @@ function curLang() {
 }
 function trNode(s) {
   const lg = curLang();
-  if (lg === 'zh' || !s) return s;
+  if (!s) return s;
+  /* 界面文案是中文源文，日志文案是英文源文：中文界面只需要反过来翻日志那一半 */
+  if (lg === 'zh') return trLog(s, 1);
   if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][lg === 'ja' ? 1 : 0];
   for (let i = 0; i < RULES.length; i++) {
     const m = s.match(RULES[i][0]);
     if (m) return RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
   }
+  if (lg === 'ja') return trLog(s, 2);
   return s;
 }
 /* 整段文本（snackbar 之类拼接出来的）用片段替换 */
@@ -857,8 +898,8 @@ function trFrag(s) {
 /* 把一棵子树里的文本节点批量翻译 */
 function localize(root, force) {
   if (!root) return;
+  /* 不再对 zh 直接跳过：日志行是英文，中文界面需要把它们翻回来 */
   const lg = curLang();
-  if (lg === 'zh' && !force) return;
   if (!document.createTreeWalker || !window.NodeFilter) return;
   try {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
@@ -2153,31 +2194,31 @@ function loadDemo() {
     ap: 'wlan2', ap_up: '1', clients: '2',
     alias_ip: '10.0.0.15 192.168.1.1', alias_cfg: '192.168.1.1',
     batt_status: 'Charging', batt_level: '75', batt_temp: '36.0',
-    last_charge: '[11-29 11:26:28] \u2713 \u5df2\u63a5\u7535(2), \u7535\u91cf 75% > 50% (\u529f\u7387 12.4W)',
-    last_temp: '[11-29 11:26:30] \u2713 \u6e29\u5ea6 \u7535\u6c60 36.0\u2103 / \u673a\u8eab 41.2\u2103 / \u82af\u7247 \u574778\u2103(\u77ac80\u2103)',
-    last_geo: '[11-29 11:26:32] \u2713 \u4f4d\u7f6e(fused) 39.9087000,116.3975000 \u5728 300m \u5185',
-    last_act: '[11-29 11:26:35] \u00b7 \u6761\u4ef6\u6ee1\u8db3\uff0c\u70ed\u70b9\u4fdd\u6301\uff08\u672c\u811a\u672c\u5f00\u542f\uff09',
+    last_charge: '[11-29 11:26:28] ✓ on charger (2), battery 75% > 50% (12.40W)',
+    last_temp: '[11-29 11:26:30] ✓ temps: battery 36.0℃ / skin 41.2℃ / die avg 78.0℃ (peak 80.0℃)',
+    last_geo: '[11-29 11:26:32] ✓ location(fused) 39.9087000,116.3975000 within 300m',
+    last_act: '[11-29 11:26:35] · conditions met, hotspot kept (opened by this script)',
     lastfix: (now - 90) + ' 39.9087000 116.3975000',
     vpn_off: '0', vpn_rules: '3', vpn_iface: 'tun0',
     vpn_state: (now - 120) + '|tun0|tun0|198.19.255.254|wlan2|auto/1',
     cfg_mtime: String(now - 3600), log_lines: '312', poll: '30', geo_r: '300'
   };
   S.logText = [
-    '[11-29 11:25:49] [vpn] \u2713 \u5df2\u5171\u4eab\uff1awlan2 \u2192 tun0\uff08\u8868 tun0\uff09\uff0cDNS 198.19.255.254\uff0cIPv6 1 \u62e6\u622a',
-    '[11-29 11:26:28] ================ \u5b88\u62a4\u542f\u52a8 ================',
-    '[11-29 11:26:28] \u56f4\u680f 39.90870000,116.39750000 r=300m | \u7535\u91cf>50% | \u7535\u6c6045\u2103 \u673a\u8eab55\u2103 \u82af\u724790\u2103 | \u95f4\u9694 30s',
-    '[11-29 11:26:28] \u2713 \u5df2\u63a5\u7535(2), \u7535\u91cf 75% > 50% (\u529f\u7387 12.4W)',
-    '[11-29 11:26:30] \u2713 \u6e29\u5ea6 \u7535\u6c60 36.0\u2103 / \u673a\u8eab 41.2\u2103 / \u82af\u7247 \u574778\u2103(\u77ac80\u2103)',
-    '[11-29 11:26:32] \u2713 \u4f4d\u7f6e(fused) 39.9087000,116.3975000 \u5728 300m \u5185',
-    '[11-29 11:26:33] \u2713 \u70ed\u70b9\u5df2\u5f00\u542f\uff08\u6807\u8bb0\u4e3a\u672c\u811a\u672c\u5f00\u542f\uff09',
-    '[11-29 11:26:33] \u2713 \u5df2\u4e3a wlan2 \u6dfb\u52a0\u56fa\u5b9a\u5730\u5740 192.168.1.1',
-    '[11-29 11:26:33] \u2713 \u5df2\u6dfb\u52a0\u8def\u7531 192.168.1.0/24 \u2192 local_network',
-    '[11-29 11:26:34] \u2713 \u9632\u706b\u5899\u5df2\u653e\u884c 10.0.0.0/24 \u2192 8022',
-    '[11-29 11:26:35] \u00b7 \u6761\u4ef6\u6ee1\u8db3\uff0c\u70ed\u70b9\u4fdd\u6301\uff08\u672c\u811a\u672c\u5f00\u542f\uff09',
-    '[11-29 11:26:49] [vpn] \u2713 \u5df2\u5171\u4eab\uff1awlan2 \u2192 tun0\uff08\u8868 tun0\uff09\uff0cDNS 198.19.255.254\uff0cIPv6 1 \u62e6\u622a',
-    '[11-29 11:27:05] \u2717 \u673a\u8eab\u6e29\u5ea6 55.8\u2103 > 55\u2103',
-    '[11-29 11:27:05] \u00b7 \u70ed\u70b9\u72b6\u6001\uff1a\u5df2\u5173\u95ed',
-    '[11-29 11:28:19] [vpn] \u00b7 \u624b\u52a8\u5173\u95ed\u5171\u4eab\uff08\u4e34\u65f6\uff0c\u91cd\u542f\u6216 vpn on \u89e3\u9664\uff09'
+    '[11-29 11:25:49] [vpn] ✓ sharing: wlan2 → tun0 (table tun0 #1177), DNS 198.19.255.254, IPv6 block 1, DoH 14 rules (blocking)',
+    '[11-29 11:26:28] ================ daemon started ================',
+    '[11-29 11:26:28] geofence 39.90870000,116.39750000 r=300m | battery>50% | batt45℃ skin55℃ die90℃ | interval 30s',
+    '[11-29 11:26:28] ✓ on charger (2), battery 75% > 50% (12.40W)',
+    '[11-29 11:26:30] ✓ temps: battery 36.0℃ / skin 41.2℃ / die avg 78.0℃ (peak 80.0℃)',
+    '[11-29 11:26:32] ✓ location(fused) 39.9087000,116.3975000 within 300m',
+    '[11-29 11:26:33] ✓ hotspot enabled (marked as opened by this script)',
+    '[11-29 11:26:33] ✓ added fixed address 192.168.1.1 to wlan2',
+    '[11-29 11:26:33] ✓ added route 192.168.1.0/24 → local_network',
+    '[11-29 11:26:34] ✓ firewall allowed 10.0.0.0/24 → 8022',
+    '[11-29 11:26:35] · conditions met, hotspot kept (opened by this script)',
+    '[11-29 11:26:49] [vpn] ✓ sharing: wlan2 → tun0 (table tun0 #1177), DNS 198.19.255.254, IPv6 block 1, DoH 14 rules (blocking)',
+    '[11-29 11:27:05] ✗ skin temp 55.8℃ > 55℃',
+    '[11-29 11:27:05] · hotspot state: off',
+    '[11-29 11:28:19] [vpn] · sharing disabled manually (temporary; undo with restart or vpn on)',
   ].join('\n');
   S.cfgText = demoConfigText();
   S.cfg = parseConfigText(S.cfgText);

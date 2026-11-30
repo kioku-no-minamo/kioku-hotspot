@@ -36,13 +36,17 @@ ap_iface() {
 }
 
 # 从日志里取每个条件组"最后一次结论"，用于展示 ✓/✗
+#
+# 注意：daemon.sh 的日志文本是**英文**（约定见 e35f8ab），这里是两份必须同步修改的
+# 契约之一，另一份是 webroot/index.html 里的 LOG_RULES（英文 → 中文/日文）。
+# 改 daemon.sh 的结论措辞时，这两处都要跟着改，否则状态页会一直显示 ?。
 last_verdicts() {
   [ -f "$LOG" ] || return 0
   awk '
-    /✓ 温度|✗ 电池温度|✗ 机身温度|✗ 芯片温度/            { t = $0 }
-    /✓ 已接电|✓ 已充满|✗ 未接充电器|✗ 未充电|✗ 电量不足/ { c = $0 }
-    /✓ 位置|✗ 位置/                                     { g = $0 }
-    /· 条件|· 强制模式|· 热点状态/                       { a = $0 }
+    /✓ temps:|✗ battery temp|✗ skin temp|✗ die temp/                              { t = $0 }
+    /✓ on charger|✓ fully charged|✗ no charger|✗ not charging|✗ battery too low/  { c = $0 }
+    /✓ location|✗ location/                                                       { g = $0 }
+    /· force mode|· conditions met|· hotspot state|· ✈ airplane mode/             { a = $0 }
     END {
       printf "last_charge=%s\n", c
       printf "last_temp=%s\n",   t
