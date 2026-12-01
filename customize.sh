@@ -11,29 +11,34 @@ fi
 
 MODPATH=${MODPATH:-${0%/*}}
 
-# ---- 保留上一版的配置 ---------------------------------------------------
-# 刷入会替换整个模块目录，而 config.conf 里有热点密码和精确坐标、也不在 zip 里，
-# 不主动保留的话每次升级都会被重置成默认值。
-# 目前只保留这一项；要连带保留其它运行时数据，把文件名加进 PRESERVE 即可
-# （clients.allow 同样会被清掉，portfwd.conf 会被 zip 里的版本覆盖）。
+# ---- 保留上一版的运行时数据 ---------------------------------------------
+# 刷入会替换整个模块目录，而这些东西都不在 zip 里（或会被 zip 里的默认版覆盖），
+# 不主动保留就是每次升级都重置：热点密码、精确坐标、白名单、端口转发规则。
 MODID=${MODID:-auto_hotspot}
-PRESERVE="config.conf"
+PRESERVE="config.conf clients.allow portfwd.conf"
+# 其中只有 config.conf 会被 sh source，需要语法自检；另外两个是纯数据文件，
+# 格式不是 shell（MAC 列表 / 协议:端口>IP:端口），不能拿 sh -n 去判。
+SHELL_SOURCED="config.conf"
 
 for _old in "/data/adb/modules/$MODID" "/data/adb/modules_update/$MODID"; do
   [ -d "$_old" ] || continue
   for _f in $PRESERVE; do
     [ -f "$_old/$_f" ] || continue
-    if cp -f "$_old/$_f" "$MODPATH/$_f" 2>/dev/null; then
-      if sh -n "$MODPATH/$_f" 2>/dev/null; then
-        chmod 600 "$MODPATH/$_f" 2>/dev/null
-        ui_print "- 已保留原 $_f（$(wc -c < "$MODPATH/$_f" | tr -d ' ') 字节）"
-      else
-        rm -f "$MODPATH/$_f"
-        ui_print "! 原 $_f 语法异常，本次改用默认"
-      fi
-    else
+    if ! cp -f "$_old/$_f" "$MODPATH/$_f" 2>/dev/null; then
       ui_print "! 保留 $_f 失败，本次改用默认"
+      continue
     fi
+    case " $SHELL_SOURCED " in
+      *" $_f "*)
+        if ! sh -n "$MODPATH/$_f" 2>/dev/null; then
+          rm -f "$MODPATH/$_f"
+          ui_print "! 原 $_f 语法异常，本次改用默认"
+          continue
+        fi
+        ;;
+    esac
+    chmod 600 "$MODPATH/$_f" 2>/dev/null
+    ui_print "- 已保留原 $_f（$(wc -c < "$MODPATH/$_f" | tr -d ' ') 字节）"
   done
   break
 done
