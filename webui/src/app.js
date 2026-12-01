@@ -1,0 +1,839 @@
+/* ============================================================================
+   Auto Hotspot WebUI —— Lit + @material/web 重写版
+   数据层（parseKV / parseDev / parseConfigText / SCHEMA / 词表）沿用原实现
+   ========================================================================== */
+import { html, render, nothing } from 'lit';
+import { unsafeHTML } from 'lit/directives/unsafe-html.js';
+import { icon, mountIcons } from './icons.js';
+import { inManager } from './ksu.js';
+import * as A from './api.js';
+import { t, tf, setLang, getLang, curLang } from './lib/i18n.js';
+import { SCHEMA } from './lib/schema.js';
+import {
+  parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
+  fmtClock, fmtAge, fmtDur, fmtSize, haversine, unquote, fmtValue, logCls, esc as rawEsc,
+} from './lib/pure.js';
+
+const ic = (n, s = 24, slot = '') => unsafeHTML(icon(n, s, slot));
+const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+
+/* ------------------------------------------------------------------ 状态 -- */
+const TABS = [
+  { id: 'status', icon: 'bolt',     label: '状态' },
+  { id: 'ctrl',   icon: 'tune',     label: '控制' },
+  { id: 'cfg',    icon: 'dns',      label: '配置' },
+  { id: 'dev',    icon: 'memory',   label: '设备' },
+  { id: 'log',    icon: 'terminal', label: '日志' },
+];
+
+const S = {
+  tab: 'status',
+  lang: 'auto',
+  theme: 'auto',
+  st: null,
+  dev: null,
+  cfg: null,
+  edits: {},
+  logText: '',
+  logErr: false,
+  logFollow: false,
+  clientsOpen: false,
+  apText: '',
+  vpnDetail: '',
+  pfProto: 'tcp',
+  pf: { lport: '', dip: '', dport: '' },
+  busy: 0,
+  busyText: '',
+};
+
+const store = {
+  get(k, d) { try { return localStorage.getItem('ah.' + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ah.' + k, v); } catch { /* noop */ } },
+};
+
+/* ------------------------------------------------------------------ 工具 -- */
+const kvRow = (k, v) => html`<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+const sect = (title) => html`<div class="sect-title">${title}</div>`;
+const badge = (cls, text) => html`<span class="badge ${cls}">${text}</span>`;
+const loading = () => html`<div class="card"><p class="muted small" style="margin:0">${t('正在读取…')}</p></div>`;
+
+function cfgVal(k, d = '') {
+  const rec = S.cfg && S.cfg.map[k];
+  return rec ? rec.val : d;
+}
+function editedVal(k, d = '') {
+  return (k in S.edits) ? S.edits[k] : cfgVal(k, d);
+}
+
+const busyOn = (text) => { S.busy++; S.busyText = text || ''; paint(); };
+const busyOff = () => { S.busy = Math.max(0, S.busy - 1); if (!S.busy) S.busyText = ''; paint(); };
+
+/* ------------------------------------------------------------------ 启动 -- */
+function boot() {
+  mountIcons();
+  S.lang = store.get('lang', 'auto');
+  S.theme = store.get('theme', 'auto');
+  setLang(S.lang);
+  applyTheme();
+  paint();
+  refreshStatus();
+}
+
+function applyTheme() {
+  const el = document.documentElement;
+  if (S.theme === 'auto') el.removeAttribute('data-theme');
+  else el.setAttribute('data-theme', S.theme);
+}
+
+function cycleLang() {
+  const order = ['auto', 'zh', 'en', 'ja'];
+  S.lang = order[(order.indexOf(S.lang) + 1) % order.length];
+  setLang(S.lang);
+  store.set('lang', S.lang);
+  paint();
+}
+
+function cycleTheme() {
+  const order = ['auto', 'light', 'dark'];
+  S.theme = order[(order.indexOf(S.theme) + 1) % order.length];
+  applyTheme();
+  store.set('theme', S.theme);
+  paint();
+}
+
+/* ------------------------------------------------------------------ 数据 -- */
+async function refreshStatus() {
+  if (!inManager) { S.st = parseKV(demoStatus()); paint(); return; }
+  const r = await A.api('status');
+  S.st = parseKV(r);
+  paint();
+}
+
+async function refreshDev() {
+  if (!inManager) { S.dev = demoDev(); paint(); return; }
+  S.dev = parseDev(await A.api('dev'));
+  paint();
+}
+
+async function loadCfg() {
+  if (!inManager) { S.cfg = parseConfigText(demoConf()); paint(); return; }
+  S.cfg = parseConfigText(await A.api('config'));
+  paint();
+}
+
+async function refreshLog() {
+  if (!inManager) { S.logText = demoLog(); paint(); return; }
+  S.logText = await A.api('log', S.logErr ? 'err' : '160');
+  paint();
+}
+
+async function switchTab(id) {
+  S.tab = id;
+  paint();
+  if (id === 'status' && !S.st) refreshStatus();
+  if (id === 'ctrl' && !S.st) refreshStatus();
+  if (id === 'dev' && !S.dev) refreshDev();
+  if (id === 'cfg' && !S.cfg) loadCfg();
+  if (id === 'log') refreshLog();
+}
+
+/* ------------------------------------------------------------------ 动作 -- */
+async function act(fn, text) {
+  if (!inManager) return snack('预览模式，不执行');
+  busyOn(text);
+  try { await fn(); } catch (e) { snack(String(e && e.message || e)); }
+  finally { busyOff(); }
+}
+
+async function doForce(on) {
+  await act(async () => { await A.apiRaw('forceap', on ? 'on' : 'off'); await refreshStatus(); }, on ? '开启强制…' : '退出强制…');
+}
+async function doRestart() {
+  await act(async () => { await A.apiRaw('restart'); await refreshStatus(); }, '重启守护…');
+}
+async function doVpn(cmd) {
+  await act(async () => {
+    const r = await A.apiRaw('vpn', cmd);
+    S.vpnDetail = (r.out || r.err || '').trim();
+    await refreshStatus();
+  }, '正在执行…');
+}
+async function doLoc() {
+  await act(async () => {
+    const r = await A.api('loc');
+    const fix = parseFix(r);
+    snack(fix ? tf('已定位') : tf('定位失败'));
+    await refreshStatus();
+  }, '定位中…');
+}
+async function doClients() {
+  await act(async () => {
+    const r = await A.api('clients');
+    S.clientsData = r;
+    S.clientsOpen = true;
+    paint();
+  }, '读取客户端…');
+}
+async function doReadAp() {
+  await act(async () => { S.apText = await A.api('ap'); paint(); }, '读取中…');
+}
+
+/* ------------------------------------------------------------- 强制 / 配置 -- */
+async function saveCfg(restart) {
+  if (!inManager) return snack('预览模式，不执行');
+  if (anyInvalid()) return snack('有字段格式不对，先修好再保存');
+  const text = buildConfig();
+  busyOn('写入配置…');
+  const r = await A.saveConfigText(text);
+  busyOff();
+  if (!r.ok) return snack('保存失败：' + r.msg);
+  S.edits = {};
+  await loadCfg();
+  const bk = r.backup ? '（备份 ' + r.backup.replace(/^.*\//, '') + '）' : '';
+  snack('已保存' + bk + (restart ? '' : '，重启守护后生效'), restart ? null : { label: '立即重启', run: doRestart });
+  if (restart) doRestart();
+}
+
+function itemValid(it) {
+  const v = editedVal(it.k, it.def === undefined ? '' : it.def);
+  if (it.type === 'int') return /^-?\d+$/.test(String(v).trim());
+  if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(String(v).trim());
+  if (it.type === 'enum') return it.options.indexOf(String(v)) >= 0;
+  if (it.type === 'bool') return v === '0' || v === '1';
+  return String(v).indexOf('\n') < 0;
+}
+const anyInvalid = () => SCHEMA.some((g) => g.items.some((it) => !itemValid(it)));
+
+function buildConfig() {
+  const lines = S.cfg.lines.slice();
+  Object.keys(S.edits).forEach((k) => {
+    const rec = S.cfg.map[k];
+    const raw = k + '=' + fmtValue(S.edits[k], rec ? rec.raw : '');
+    if (rec) lines[rec.idx] = raw; else lines.push(raw);
+  });
+  return lines.join('\n');
+}
+
+/* ------------------------------------------------------------ 设备页动作 -- */
+const devAct = (action, arg) => act(async () => { await A.devact(action, arg); await refreshDev(); }, '处理中…');
+
+async function pfAdd() {
+  const { lport, dip, dport } = S.pf;
+  if (!/^\d+$/.test(lport) || !/^\d+$/.test(dport) || !dip) return snack('端口和目标 IP 要填对');
+  await act(async () => {
+    await A.devact('pfadd', S.pfProto, lport, dip, dport);
+    S.pf = { lport: '', dip: '', dport: '' };
+    await refreshDev();
+  }, '添加中…');
+}
+
+async function restoreBk(f) {
+  const ok = await confirmDlg('恢复备份', `会用 ${f.replace(/^ah_backup_/, '')} 覆盖当前配置与名单，确定吗？`);
+  if (!ok) return;
+  await act(async () => { await A.devact('restore', f); await refreshDev(); }, '恢复中…');
+}
+
+/* ---------------------------------------------------------------- 提示 -- */
+let snackState = null;
+function snack(msg, action) {
+  snackState = { msg: tf(msg), action };
+  paint();
+  clearTimeout(snack._t);
+  snack._t = setTimeout(() => { snackState = null; paint(); }, action ? 6000 : 3200);
+}
+
+function confirmDlg(title, body) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('md-dialog');
+    dlg.innerHTML = `
+      <div slot="headline">${rawEsc(t(title))}</div>
+      <div slot="content" style="font-size:14px;line-height:20px">${rawEsc(tf(body))}</div>
+      <div slot="actions">
+        <md-text-button value="cancel">${rawEsc(t('取消'))}</md-text-button>
+        <md-text-button value="ok">${rawEsc(t('确定'))}</md-text-button>
+      </div>`;
+    document.body.appendChild(dlg);
+    dlg.addEventListener('closed', () => { const v = dlg.returnValue === 'ok'; dlg.remove(); resolve(v); });
+    dlg.show();
+  });
+}
+
+/* ================================================================ 视图：状态 -- */
+function statusView() {
+  const st = S.st;
+  if (!st) return loading();
+
+  const force = st.force === '1', apUp = st.ap_up === '1', alive = st.alive === '1';
+  const lvl = num(st.batt_level, NaN);
+  const minB = num(cfgVal('MIN_BATTERY_LEVEL', '50'), 50);
+  const radius = num(cfgVal('GEO_RADIUS_M', '200'), 200);
+  const fix = parseFix(st.lastfix);
+  const dist = fix ? haversine(fix.lat, fix.lon,
+    num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
+  const v = vpnSummary(st);
+
+  const condRow = (verdict, title, sub, tail) => {
+    const cls = verdict === 'ok' ? 'ok' : verdict === 'bad' ? 'bad' : 'info';
+    const ico = verdict === 'ok' ? 'check' : verdict === 'bad' ? 'close' : 'info';
+    return html`
+      <div class="row" style="align-items:flex-start">
+        <span class="badge ${cls}" style="width:30px;height:30px;padding:0;justify-content:center;border-radius:50%">
+          ${ic(ico, 16)}
+        </span>
+        <div style="flex:1;min-width:0">
+          <div class="kv" style="padding:0;display:block">
+            <div style="font-size:14px;font-weight:500">${title}</div>
+            <div class="small muted" style="margin-top:2px">${sub}</div>
+          </div>
+        </div>
+        <div class="small muted mono" style="flex:0 0 auto">${tail}</div>
+      </div>`;
+  };
+
+  return html`
+    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>预览模式：数据是示例，操作不会执行。</div></div>` : nothing}
+
+    <div class="card hero">
+      <div class="row" style="align-items:flex-start">
+        <div style="flex:1;min-width:0">
+          <div class="cap">${force ? '强制模式' : '自动判定'}</div>
+          <div class="big">${force ? '忽略条件' : (apUp ? '热点已开' : '待命中')}</div>
+          <div class="cap">${force ? '守护只负责保持热点' : '充电 + 电量 + 温度 + 围栏 全满足才开'}</div>
+        </div>
+        ${badge(alive ? 'ok' : 'bad', alive ? '守护运行中' : '守护未运行')}
+      </div>
+      <div class="hero-grid">
+        <div class="hero-cell"><div class="k">电量</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
+        <div class="hero-cell"><div class="k">热点</div><div class="v">${apUp ? (st.ap || '开启') : '关闭'}</div></div>
+        <div class="hero-cell"><div class="k">客户端</div><div class="v">${num(st.clients, 0)} 台</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>条件判定</h2><span class="sub">每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮</span></div>
+      ${force ? html`<div class="note">${ic('info', 20)}<div>强制模式中：下面是最进入强制模式前的判定，仅供参考。</div></div>` : nothing}
+      ${condRow(verdictOf(st.last_charge), '充电 + 电量',
+        st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
+        isFinite(lvl) ? `${lvl}% > ${minB}%` : '—')}
+      ${condRow(verdictOf(st.last_temp), '温度三源',
+        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '') : `阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')} / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')} / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}`,
+        (st.batt_temp || '?') + '℃')}
+      ${condRow(verdictOf(st.last_geo), '地理围栏',
+        st.last_geo ? st.last_geo.replace(/^\[[^\]]*\]\s*/, '') : (fix ? `缓存坐标 · ${fmtAge(num(st.now, Date.now() / 1000) - fix.ts)}` : '暂无可用定位'),
+        dist === null ? '—' : `${Math.round(dist)} / ${radius} m`)}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>网络与热点</h2>${badge(apUp ? 'ok' : '', apUp ? 'UP' : 'DOWN')}</div>
+      ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
+      ${kvRow('手机地址', (String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—')}
+      ${kvRow('固定入口', cfgVal('PHONE_ALIAS_IP') ? `${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}` : '未设置')}
+      ${kvRow('热点所有权', st.owned === '1' ? '模块开启' : (apUp ? '手动开启' : '—'))}
+      ${kvRow('VPN 共享', html`${badge(v.cls, v.text)} <span class="small muted">${v.note}</span>`)}
+      ${kvRow('最近动作', (st.last_act || '—').replace(/^\[[^\]]*\]\s*/, ''))}
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
+        <md-text-button @click=${() => switchTab('log')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
+      </div>
+      ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
+    </div>
+
+    <div class="card outlined">
+      <div class="card-head"><h2>快捷操作</h2></div>
+      <div class="row" style="flex-wrap:wrap">
+        ${force
+          ? html`<md-filled-button @click=${() => doForce(false)}>${ic('power', 18, 'icon')}退出强制模式</md-filled-button>`
+          : html`<md-filled-button @click=${() => doForce(true)}>${ic('power', 18, 'icon')}强制开热点</md-filled-button>`}
+        <md-outlined-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-outlined-button>
+      </div>
+      <p class="small muted" style="margin:0">强制模式 = <span class="mono">ah on</span>；退出 = <span class="mono">ah off</span>，会同时关闭热点。</p>
+    </div>`;
+}
+
+function clientsBlock(raw) {
+  const ifc = /(^|\n)ifc=([^\n]*)/.exec(raw)?.[2] || '';
+  const stas = [], neigh = [];
+  String(raw).split('\n').forEach((l) => {
+    if (l.startsWith('sta=')) stas.push(l.slice(4).split('|'));
+    else if (l.startsWith('neigh=')) neigh.push(l.slice(6).split('|'));
+  });
+  if (!ifc) return html`<p class="small muted" style="margin:0">热点未开启</p>`;
+  return html`
+    <div class="sep"></div>
+    ${stas.length
+      ? stas.map((s) => kvRow(s[0], `信号 ${s[1]} dBm · 空闲 ${s[2] || '?'}`))
+      : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
+    ${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0).length
+      ? html`${sect('邻居表')}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
+          .map((n) => kvRow(n[0], n[1] && n[1] !== '-' ? n[1] : '未解析'))}`
+      : nothing}`;
+}
+
+/* ================================================================ 视图：控制 -- */
+function ctrlView() {
+  const st = S.st || {};
+  const force = st.force === '1', alive = st.alive === '1';
+  const v = vpnSummary(st);
+  const fix = parseFix(st.lastfix);
+  const now = num(st.now, Date.now() / 1000);
+  const radius = num(cfgVal('GEO_RADIUS_M', '200'), 200);
+  const dist = fix ? haversine(fix.lat, fix.lon,
+    num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
+
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>强制模式</h2>${badge(force ? 'ok' : '', force ? '开启中' : '关闭')}</div>
+      <div class="row">
+        <p class="small muted" style="flex:1;margin:0">无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。</p>
+        <md-switch ?selected=${force} @change=${(e) => doForce(e.target.selected)}></md-switch>
+      </div>
+      <p class="small muted" style="margin:0">退出强制模式会同时关闭热点，之后由守护按条件重新判定。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>守护进程</h2>${badge(alive ? 'ok' : 'bad', alive ? '运行中' : '未运行')}</div>
+      ${kvRow('PID', alive ? st.pid : '—')}
+      ${kvRow('轮询间隔', `${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒`)}
+      ${kvRow('配置修改于', fmtClock(st.cfg_mtime))}
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-filled-tonal-button>
+        <md-text-button @click=${() => switchTab('cfg')}>${ic('dns', 18, 'icon')}修改配置</md-text-button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</div>
+      ${kvRow('接口 / 规则', v.note)}
+      ${kvRow('配置', `VPN_SHARE=${cfgVal('VPN_SHARE', 'auto')} · DNS=${cfgVal('VPN_SHARE_DNS', 'auto')} · BLOCK_V6=${cfgVal('VPN_SHARE_BLOCK_V6', '1')}`)}
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${() => doVpn('on')}>${ic('lock', 18, 'icon')}立即开启</md-filled-tonal-button>
+        <md-outlined-button @click=${() => doVpn('off')}>临时关闭</md-outlined-button>
+        <md-text-button @click=${() => doVpn('detect')}>探测环境</md-text-button>
+      </div>
+      ${S.vpnDetail ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${S.vpnDetail}</pre>` : nothing}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</div>
+      ${kvRow('最近坐标', fix ? `${fix.lat.toFixed(6)}, ${fix.lon.toFixed(6)}` : '—')}
+      ${kvRow('距圆心', dist === null ? '—' : `${Math.round(dist)} 米 / 半径 ${radius} 米`)}
+      ${kvRow('缓存时间', fix ? fmtClock(fix.ts) : '—')}
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${doLoc}>${ic('globe', 18, 'icon')}立即定位</md-filled-tonal-button>
+        <md-outlined-button @click=${() => copyMap(fix)}>复制地图链接</md-outlined-button>
+        ${fix ? html`<md-text-button @click=${() => useGeo(fix)}>设为围栏圆心</md-text-button>` : nothing}
+      </div>
+      <p class="small muted" style="margin:0">立即定位最多要等 30~40 秒。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>客户端与 AP</h2></div>
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}读取客户端</md-filled-tonal-button>
+        <md-outlined-button @click=${doReadAp}>读取 AP 配置</md-outlined-button>
+      </div>
+      ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
+      ${S.apText ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${S.apText}</pre>` : nothing}
+    </div>`;
+}
+
+async function copyMap(fix) {
+  if (!fix) return snack('还没有坐标');
+  const url = `https://www.google.com/maps?q=${fix.lat},${fix.lon}`;
+  try { await navigator.clipboard.writeText(url); snack('已复制地图链接'); }
+  catch { snack(url); }
+}
+function useGeo(fix) {
+  if (!S.cfg) { snack('先加载配置页'); return; }
+  S.edits.GEO_CENTER_LAT = fix.lat.toFixed(6);
+  S.edits.GEO_CENTER_LON = fix.lon.toFixed(6);
+  snack('已填入围栏圆心，去配置页保存');
+  switchTab('cfg');
+}
+
+/* ================================================================ 视图：配置 -- */
+function cfgView() {
+  if (!S.cfg) return loading();
+
+  const field = (it) => {
+    const v = editedVal(it.k, it.def === undefined ? '' : it.def);
+    const bad = !itemValid(it);
+    if (it.type === 'enum') {
+      return html`
+        <div style="margin-bottom:18px">
+          <div class="small muted" style="margin-bottom:8px">${tf(it.label)}</div>
+          <div class="row row-wrap" style="gap:8px">
+            ${it.options.map((o, i) => html`
+              <md-filter-chip label=${tf((it.labels && it.labels[i]) || o)}
+                ?selected=${String(v) === o}
+                @click=${() => { S.edits[it.k] = o; paint(); }}></md-filter-chip>`)}
+          </div>
+          ${it.hint ? html`<div class="small muted" style="margin-top:6px">${tf(it.hint)}</div>` : nothing}
+        </div>`;
+    }
+    if (it.type === 'bool') {
+      return html`
+        <div class="row" style="margin-bottom:18px">
+          <div style="flex:1;min-width:0">
+            <div class="small" style="font-weight:500">${tf(it.label)}</div>
+            ${it.hint ? html`<div class="small muted" style="margin-top:2px">${tf(it.hint)}</div>` : nothing}
+          </div>
+          <md-switch ?selected=${String(v) === '1'}
+            @change=${(e) => { S.edits[it.k] = e.target.selected ? '1' : '0'; paint(); }}></md-switch>
+        </div>`;
+    }
+    return html`
+      <div style="margin-bottom:18px">
+        <md-filled-text-field
+          label=${tf(it.label) + (it.unit ? `（${it.unit}）` : '')}
+          type=${it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'text')}
+          .value=${String(v)}
+          ?error=${bad}
+          .errorText=${bad ? (it.type === 'int' ? '需要整数' : it.type === 'num' ? '需要数字' : '取值非法') : ''}
+          supportingText=${it.hint ? tf(it.hint) : ''}
+          @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}
+        ></md-filled-text-field>
+      </div>`;
+  };
+
+  const known = {};
+  SCHEMA.forEach((g) => g.items.forEach((it) => { known[it.k] = 1; }));
+  const extra = Object.keys(S.cfg.map).filter((k) => !known[k]);
+  const nEdits = Object.keys(S.edits).length;
+
+  return html`
+    <div class="card outlined">
+      <div class="card-head"><h2>config.conf</h2><span class="sub">${S.cfg.lines.length} 行</span></div>
+      <p class="small muted" style="margin:0">只改你动过的键，注释与顺序原样保留。保存前会做 <span class="mono">sh -n</span> 语法校验，并自动备份。</p>
+    </div>
+
+    ${SCHEMA.map((g) => html`
+      ${sect(tf(g.title))}
+      <div class="card">${g.items.map(field)}</div>`)}
+
+    ${extra.length
+      ? html`${sect('其它（原样保留）')}
+        <div class="card">
+          ${extra.map((k) => kvRow(k, S.cfg.map[k].val || '（空）'))}
+          <p class="small muted" style="margin:0">这些键不在界面里，保存时不会被改动。</p>
+        </div>`
+      : nothing}
+
+    ${nEdits === 0
+      ? html`<p class="small muted" style="text-align:center;margin:8px 0 0">还没有改动</p>`
+      : nothing}`;
+}
+
+/* ================================================================ 视图：设备 -- */
+function devView() {
+  const d = S.dev;
+  if (!d) return loading();
+  const k = d.kv;
+  const wl = k.whitelist === '1', pt = k.portal === '1';
+
+  return html`
+    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>预览模式：数据是示例。</div></div>` : nothing}
+
+    <div class="card">
+      <div class="card-head"><h2>客户端访问控制</h2>${badge(wl ? 'ok' : '', wl ? '白名单已开' : '白名单未开')}</div>
+      <div class="row">
+        <p class="small muted" style="flex:1;margin:0">开启白名单后，只有名单里的 MAC 会被放行。</p>
+        <md-switch ?selected=${wl} @change=${(e) => devAct('whitelist', e.target.selected ? '1' : '0')}></md-switch>
+      </div>
+      <div class="row">
+        <p class="small muted" style="flex:1;margin:0">受限提示页：被拦下的设备访问任意网页都会看到本地提示页。</p>
+        <md-switch ?selected=${pt} @change=${(e) => devAct('portal', e.target.selected ? '1' : '0')}></md-switch>
+      </div>
+      ${kvRow('监听端口', 'tcp/' + (k.portal_port || '8088'))}
+      <div class="row">
+        <md-filled-text-field label="客户端上限（0 = 不限）" type="text" .value=${String(S.devMax ?? k.max_clients ?? '0')}
+          @input=${(e) => { S.devMax = e.target.value; }}></md-filled-text-field>
+        <md-filled-tonal-button @click=${() => devAct('max', S.devMax ?? k.max_clients ?? '0')}>应用</md-filled-tonal-button>
+      </div>
+      ${kvRow('热点接口', k.ifc ? `${k.ifc} · ${k.ap_ip || '—'}` : '未开启')}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>在线设备</h2><span class="sub">${d.sta.length} 台</span></div>
+      ${d.sta.length
+        ? html`<md-list style="background:transparent;padding:0">
+            ${d.sta.map((s) => {
+              const mac = String(s[0]).toLowerCase();
+              const stt = devState(mac, d);
+              const ok = stt === 'ok';
+              return html`
+                <md-list-item>
+                  <div slot="start" class="badge ${ok ? 'ok' : 'bad'}" style="width:32px;height:32px;padding:0;justify-content:center;border-radius:50%">
+                    ${ic(ok ? 'check' : 'close', 16)}
+                  </div>
+                  <div slot="headline" class="mono">${mac}</div>
+                  <div slot="supporting-text">${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm</div>
+                  <div slot="end" class="row" style="gap:2px">
+                    ${ok ? nothing : html`<md-text-button @click=${() => devAct('allow', mac)}>允许</md-text-button>`}
+                    ${stt === 'blocked'
+                      ? html`<md-text-button @click=${() => devAct('unkick', mac)}>解封</md-text-button>`
+                      : html`<md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
+                          @click=${() => devAct('kick', mac + ' 300')}>踢出</md-text-button>`}
+                  </div>
+                </md-list-item>`;
+            })}
+          </md-list>`
+        : html`<p class="small muted" style="margin:0">暂无设备关联。</p>`}
+      <div class="row">
+        <md-filled-text-field label="手动输入 MAC（aa:bb:cc:11:22:33）" type="text" .value=${S.devMac ?? ''}
+          @input=${(e) => { S.devMac = e.target.value; }}></md-filled-text-field>
+        <md-filled-tonal-button @click=${() => devAct('allow', S.devMac)}>放行</md-filled-tonal-button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>白名单与封禁</h2><span class="sub">${d.allow.length} / ${d.block.length}</span></div>
+      ${d.allow.length
+        ? html`<div class="row row-wrap" style="gap:8px">
+            ${d.allow.map((m) => html`
+              <md-input-chip label=${m} remove-only
+                @remove=${() => devAct('deny', m)}></md-input-chip>`)}
+          </div>`
+        : html`<p class="small muted" style="margin:0">白名单为空。</p>`}
+      ${d.block.length
+        ? html`${sect('临时封禁')}${d.block.map((b) => {
+            const left = Math.max(0, (+b[1] || 0) - Math.floor(Date.now() / 1000));
+            return html`<div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono">${String(b[0]).toLowerCase()}</div>
+                <div class="small muted">自动解封剩余 ${fmtDur(left)}</div>
+              </div>
+              <md-text-button @click=${() => devAct('unkick', String(b[0]).toLowerCase())}>解封</md-text-button>
+            </div>`;
+          })}`
+        : nothing}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>端口转发</h2><span class="sub">${d.pf.length} 条</span></div>
+      ${d.pf.length
+        ? d.pf.map((r) => html`
+            <div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono">${r[1]} ${r[2]} → ${r[3]}:${r[4]}</div>
+                <div class="small muted">第 ${r[0]} 条</div>
+              </div>
+              <md-text-button @click=${() => devAct('pfdel', r[0])}>删除</md-text-button>
+            </div>`)
+        : html`<p class="small muted" style="margin:0">还没有规则。</p>`}
+      <div class="sep"></div>
+      <div class="row" style="gap:8px">
+        ${['tcp', 'udp'].map((p) => html`
+          <md-filter-chip label=${p.toUpperCase()} ?selected=${S.pfProto === p}
+            @click=${() => { S.pfProto = p; paint(); }}></md-filter-chip>`)}
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <md-filled-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${S.pf.lport}
+          @input=${(e) => { S.pf.lport = e.target.value; }}></md-filled-text-field>
+        <md-filled-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${S.pf.dip}
+          @input=${(e) => { S.pf.dip = e.target.value; }}></md-filled-text-field>
+        <md-filled-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${S.pf.dport}
+          @input=${(e) => { S.pf.dport = e.target.value; }}></md-filled-text-field>
+      </div>
+      <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>使用统计</h2><span class="sub">最近 ${d.stats.length} 天</span></div>
+      ${d.stats.length
+        ? d.stats.slice().sort((a, b) => (a[0] < b[0] ? 1 : -1)).map((r) => html`
+            ${kvRow(html`<span class="mono">${r[0]}</span>`,
+              html`${fmtDur(r[1])} · ${num(r[2], 0)} 次 · 峰值 ${num(r[3], 0)} 台<br>
+                   <span class="small muted">${num(r[4], 0).toFixed(1)} mAh · 最高 ${num(r[5], 0).toFixed(1)}℃</span>`)}`)
+        : html`<p class="small muted" style="margin:0">还没有数据。</p>`}
+      <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
+        @click=${() => devAct('statsreset')}>清空统计</md-text-button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>配置备份</h2><span class="sub">${d.bk.length} 个</span></div>
+      <p class="small muted" style="margin:0">备份 config.conf、clients.allow、portfwd.conf，含热点密码与精确坐标。</p>
+      <md-filled-tonal-button @click=${() => devAct('backup')}>${ic('save', 18, 'icon')}立即备份</md-filled-tonal-button>
+      ${d.bk.length
+        ? html`${sect('已有备份')}${d.bk.map((b) => {
+            const nm = String(b[0] || '');
+            return html`<div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono" style="word-break:break-all">${nm.replace(/^ah_backup_/, '').replace(/\.tar\.gz$/, '')}</div>
+                <div class="small muted">${fmtSize(b[1])} · ${fmtClock(b[2])}</div>
+              </div>
+              <md-text-button @click=${() => restoreBk(nm)}>恢复</md-text-button>
+            </div>`;
+          })}`
+        : nothing}
+    </div>`;
+}
+
+/* ================================================================ 视图：日志 -- */
+function logView() {
+  const lines = String(S.logText || '').split('\n');
+  const n = lines.filter((x) => x !== '').length;
+  return html`
+    <div class="card" style="gap:12px">
+      <div class="card-head"><h2>运行日志</h2><span class="sub">${n} 行</span></div>
+      <div class="row row-wrap" style="gap:8px">
+        <md-filter-chip label="最近 160 行" ?selected=${!S.logErr}
+          @click=${() => { S.logErr = false; refreshLog(); }}></md-filter-chip>
+        <md-filter-chip label="只看错误" ?selected=${S.logErr}
+          @click=${() => { S.logErr = true; refreshLog(); }}></md-filter-chip>
+        <span class="spacer"></span>
+        <md-switch ?selected=${S.logFollow}
+          @change=${(e) => { S.logFollow = e.target.selected; paint(); if (S.logFollow) refreshLog(); }}></md-switch>
+      </div>
+      <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${l}</span>`).join('\n')}</pre></div>
+      <div class="row" style="flex-wrap:wrap">
+        <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}刷新</md-filled-tonal-button>
+        <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}复制</md-outlined-button>
+      </div>
+      <p class="small muted" style="margin:0">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span></p>
+    </div>`;
+}
+
+async function copyLog() {
+  try { await navigator.clipboard.writeText(S.logText || ''); snack('已复制'); }
+  catch { snack('复制失败'); }
+}
+
+/* ================================================================ 外壳 -- */
+function statusSummary() {
+  const st = S.st;
+  if (!st) return '正在读取…';
+  const force = st.force === '1', apUp = st.ap_up === '1', alive = st.alive === '1';
+  const lvl = num(st.batt_level, NaN);
+  return `${force ? '强制模式' : (apUp ? '热点已开' : '自动待命')} · 电量 ${isFinite(lvl) ? lvl + '%' : '?'}` +
+         (alive ? ` · PID ${st.pid}` : ' · 守护未运行');
+}
+
+function topBar() {
+  const cur = TABS.find((x) => x.id === S.tab);
+  return html`
+    <header class="top-bar">
+      <div class="titles">
+        <h1>${tf(cur.label)}</h1>
+        ${S.tab === 'status' || S.tab === 'ctrl'
+          ? html`<p class="sub">${tf(statusSummary())}</p>` : nothing}
+      </div>
+      <md-icon-button @click=${cycleLang} aria-label="Language">${ic('globe')}</md-icon-button>
+      <md-icon-button @click=${cycleTheme} aria-label="Theme">${ic('power')}</md-icon-button>
+      <md-icon-button @click=${onRefresh} aria-label="Refresh">${ic('refresh')}</md-icon-button>
+    </header>`;
+}
+
+function onRefresh() {
+  if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus();
+  else if (S.tab === 'dev') refreshDev();
+  else if (S.tab === 'cfg') loadCfg();
+  else refreshLog();
+}
+
+function bottomNav() {
+  return html`
+    <nav class="bottom-nav" role="tablist">
+      ${TABS.map((x) => html`
+        <button class="nav-tab ${S.tab === x.id ? 'active' : ''}" role="tab"
+          aria-selected=${S.tab === x.id ? 'true' : 'false'}
+          @click=${() => switchTab(x.id)}>
+          <span class="icon-pill">${ic(x.icon)}</span>
+          <span class="label">${tf(x.label)}</span>
+        </button>`)}
+    </nav>`;
+}
+
+function saveBar() {
+  if (S.tab !== 'cfg') return nothing;
+  const n = Object.keys(S.edits).length;
+  const bad = anyInvalid();
+  return html`
+    <div class="savebar ${n > 0 ? 'show' : ''}">
+      <span class="txt">${n > 0 ? `已修改 ${n} 项` : ''}</span>
+      <md-text-button ?disabled=${bad} @click=${() => { S.edits = {}; paint(); }}>放弃</md-text-button>
+      <md-outlined-button ?disabled=${bad} @click=${() => saveCfg(false)}>保存</md-outlined-button>
+      <md-filled-button ?disabled=${bad} @click=${() => saveCfg(true)}>保存并重启</md-filled-button>
+    </div>`;
+}
+
+function snackBar() {
+  if (!snackState) return nothing;
+  return html`
+    <div class="snackbar-mod" style="position:fixed;left:0;right:0;bottom:calc(76px + var(--bottom-inset));z-index:200;display:flex;justify-content:center;padding:0 16px;pointer-events:none">
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:600px;
+                  min-height:48px;padding:10px 8px 10px 16px;border-radius:var(--radius-xs);
+                  background:var(--md-sys-color-inverse-surface);color:var(--md-sys-color-inverse-on-surface);
+                  font-size:14px;line-height:20px;letter-spacing:.25px">
+        <span>${snackState.msg}</span>
+        ${snackState.action
+          ? html`<md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-inverse-primary)"
+              @click=${() => { const a = snackState.action; snackState = null; paint(); a.run(); }}>${a0(snackState.action)}</md-text-button>`
+          : nothing}
+      </div>
+    </div>`;
+}
+const a0 = (a) => (typeof a === 'string' ? a : a.label);
+
+/* ================================================================ 渲染 -- */
+const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, log: logView };
+
+function paint() {
+  render(html`
+    <div class="app-root">
+      ${topBar()}
+      <div class="page-scroller">${VIEWS[S.tab]()}</div>
+      ${bottomNav()}
+      ${saveBar()}
+      ${snackBar()}
+    </div>`, document.getElementById('app'));
+}
+
+/* ================================================================ 预览数据 -- */
+function demoStatus() {
+  return [
+    'alive=1', 'pid=22886', 'force=0', 'ap_up=1', 'ap=ap0', 'owned=1',
+    'clients=2', 'batt_level=75', 'batt_status=Charging', 'batt_temp=31.2',
+    'last_charge=[2026-12-01 18:02:11] ✓ 充电中 · 电量 75% 高于下限 50%',
+    'last_temp=[2026-12-01 18:02:11] ✓ 电池 31.2℃ / 机身 34.0℃ / 芯片 42.0℃',
+    'last_geo=[2026-12-01 18:02:11] ✓ 距圆心 42 m，在 200 m 内',
+    'lastfix=' + Math.floor(Date.now() / 1000 - 90) + ' 31.230416 121.473701',
+    'alias_ip=192.168.1.1', 'poll=30', 'now=' + Math.floor(Date.now() / 1000),
+    'vpn_iface=tun0', 'vpn_rules=3', 'last_act=[2026-12-01 18:01:40] 条件满足，开启热点',
+    'cfg_mtime=' + Math.floor(Date.now() / 1000 - 3600),
+  ].join('\n');
+}
+function demoDev() {
+  const now = Math.floor(Date.now() / 1000);
+  return [
+    'whitelist=1', 'portal=1', 'portal_port=8088', 'max_clients=0',
+    'ifc=ap0', 'ap_ip=192.168.1.1',
+    '#sta', 'aa:bb:cc:11:22:33|-48|120', 'de:ad:be:ef:00:01|-61|8',
+    '#allow', 'aa:bb:cc:11:22:33',
+    '#block', 'de:ad:be:ef:00:02|' + (now + 240),
+    '#pf', '1|tcp|8080|192.168.1.2|80',
+    '#stats', '2026-12-01|3600|3|5|120.5|38.2', '2026-11-30|7200|6|4|240.1|39.0',
+    '#bk', 'ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
+    '#pl',
+  ].join('\n');
+}
+function demoConf() {
+  return [
+    '# Auto Hotspot 配置', '',
+    'MIN_BATTERY_LEVEL=50', 'GEO_CENTER_LAT=31.230416', 'GEO_CENTER_LON=121.473701',
+    'GEO_RADIUS_M=200', 'POLL_INTERVAL=30', 'MAX_BATTERY_TEMP_C=45',
+    'MAX_SKIN_TEMP_C=55', 'MAX_DIE_TEMP_C=90', 'VPN_SHARE=auto',
+    'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1',
+  ].join('\n');
+}
+function demoLog() {
+  return [
+    '[18:01:40] ✓ 条件满足，开启热点',
+    '[18:01:41] [vpn] tun0 已就绪，下发 3 条规则',
+    '[18:02:11] ✓ 充电中 · 电量 75% 高于下限 50%',
+    '[18:02:52] ✗ 机身温度 56.4℃ 超过阈值 55℃，关闭热点',
+    '[18:03:10] · 等待条件恢复',
+  ].join('\n');
+}
+
+boot();

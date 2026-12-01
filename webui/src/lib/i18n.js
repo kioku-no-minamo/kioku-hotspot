@@ -1,0 +1,364 @@
+/* 多语言词表：从原版原样抽出 */
+
+const DICT = {
+  '状态': ['Status','状態'], '控制': ['Control','操作'], '配置': ['Config','設定'], '日志': ['Logs','ログ'],
+  '刷新': ['Refresh','更新'], '电量': ['Battery','バッテリー'], '热点': ['Hotspot','ホットスポット'],
+  '客户端': ['Clients','クライアント'], '条件判定': ['Conditions','条件判定'],
+  '充电 + 电量': ['Charging + level','充電 + 残量'], '温度三源': ['Temperatures','温度（3 系統）'],
+  '地理围栏': ['Geo fence','ジオフェンス'], '网络与热点': ['Network & hotspot','ネットワークとホットスポット'],
+  'AP 接口': ['AP interface','AP インターフェース'], '手机地址': ['Phone address','端末アドレス'],
+  '固定入口': ['Fixed alias','固定アドレス'], '热点所有权': ['Ownership','所有権'],
+  'VPN 共享': ['VPN sharing','VPN 共有'], '最近动作': ['Last action','最後の動作'],
+  '查看客户端': ['Show clients','クライアント表示'], '收起客户端': ['Hide clients','クライアントを隠す'],
+  '快捷操作': ['Quick actions','クイック操作'], '强制开热点': ['Force hotspot on','強制オン'],
+  '退出强制模式': ['Exit force mode','強制モード解除'], '重启守护': ['Restart daemon','デーモン再起動'],
+  '强制模式': ['Force mode','強制モード'], '守护进程': ['Daemon','デーモン'],
+  '运行日志': ['Runtime log','実行ログ'], '客户端与 AP': ['Clients & AP','クライアントと AP'],
+  '读取客户端': ['Read clients','クライアント取得'], '读取 AP 配置': ['Read AP config','AP 設定を取得'],
+  '热点流量走 VPN': ['Hotspot over VPN','ホットスポットを VPN 経由'],
+  '接口 / 规则': ['Interface / rules','インターフェース / ルール'],
+  '立即开启': ['Enable now','今すぐ有効化'], '临时关闭': ['Disable temporarily','一時的に無効化'],
+  '探测环境': ['Detect environment','環境を検出'], '定位': ['Location','位置情報'],
+  '最近坐标': ['Last fix','最新の座標'], '距圆心': ['Distance','中心からの距離'],
+  '缓存时间': ['Cached at','キャッシュ時刻'], '立即定位': ['Locate now','今すぐ測位'],
+  '复制地图链接': ['Copy map link','地図リンクをコピー'], '设为围栏圆心': ['Set as fence centre','フェンス中心に設定'],
+  '配置修改于': ['Config modified','設定の更新'], '修改配置': ['Edit config','設定を編集'],
+  '已修改': ['Changed','変更'],
+  '触发条件': ['Trigger','トリガー'], '温度上限': ['Temperature limits','温度上限'],
+  '热点参数': ['Hotspot params','ホットスポット設定'], '手机固定地址': ['Fixed phone address','端末の固定アドレス'],
+  '行为': ['Behaviour','動作'], '通知': ['Notifications','通知'], '其它（原样保留）': ['Others (kept as-is)','その他（そのまま保持）'],
+  '最低电量': ['Min battery','最低バッテリー'], '电池温度': ['Battery temp','バッテリー温度'],
+  '机身温度': ['Skin temp','筐体温度'], '芯片温度（平均）': ['SoC temp (avg)','SoC 温度（平均）'],
+  '芯片瞬时硬上限': ['SoC hard limit','SoC 瞬時上限'], '滑动窗口': ['Window','ウィンドウ'],
+  '窗口样本数': ['Samples','サンプル数'], '圆心纬度': ['Centre latitude','中心の緯度'],
+  '圆心经度': ['Centre longitude','中心の経度'], '围栏半径': ['Radius','半径'],
+  '热点开着时沿用定位': ['Reuse fix while on','稼働中は前回の測位を使用'],
+  '定位“新鲜”上限': ['Fresh fix limit','測位の鮮度上限'],
+  '定位不可用时回退': ['Fallback when no fix','測位不可時のフォールバック'],
+  '最后兜底时长': ['Last-resort window','最終フォールバック'], '安全类型': ['Security','セキュリティ'],
+  '密码': ['Password','パスワード'], '强制信道频率': ['Forced channel freq','強制チャネル周波数'],
+  '信道带宽': ['Bandwidth','帯域幅'], '别名 IP': ['Alias IP','エイリアス IP'],
+  '前缀长度': ['Prefix length','プレフィックス長'], '轮询间隔': ['Poll interval','ポーリング間隔'],
+  '关闭确认轮数': ['Close confirm rounds','クローズ確認回数'],
+  '常驻状态通知': ['Persistent status','常駐ステータス通知'],
+  '隐藏系统热点通知': ['Hide system hotspot notice','システム通知を隠す'],
+  '自动共享': ['Auto share','自動共有'], '指定 VPN 接口': ['VPN interface','VPN インターフェース'],
+  'DNS 劫持目标': ['DNS target','DNS 転送先'], '阻断 IPv6 转发': ['Block IPv6 forwarding','IPv6 転送を遮断'],
+  '隧道消失后等待': ['Wait after tunnel loss','トンネル消失後の待機'],
+  '开启': ['On','オン'], '关闭': ['Off','オフ'], '阻断': ['Block','遮断'], '放行': ['Allow','許可'],
+  '隐藏': ['Hide','隠す'], '保留': ['Keep','保持'], '自动': ['Auto','自動'],
+  '自动判定': ['Auto','自動判定'], '强制模式': ['Force mode','強制モード'],
+  '热点已开': ['Hotspot on','ホットスポット稼働中'], '热点待命': ['Standby','待機中'],
+  '忽略条件': ['Ignoring rules','条件を無視'], '守护运行中': ['Daemon running','デーモン稼働中'],
+  '守护未运行': ['Daemon stopped','デーモン停止'], '运行中': ['Running','稼働中'], '未运行': ['Stopped','停止'],
+  '已生效': ['Active','有効'], '未启用': ['Disabled','無効'], '已临时关闭': ['Temporarily off','一時停止中'],
+  '待下发': ['Pending','適用待ち'], '模块开启（会按条件关闭）': ['Opened by module','モジュールが起動'],
+  '手动开启（不干预）': ['Opened manually','手動で起動'],
+  '充电中且电量大于此值才开热点。': ['Open only when charging and level is above this.','充電中かつ残量がこの値超のときだけ起動。'],
+  '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。': ['Uses the HAL skin sensor; first OEM thermal step is 60℃.','thermalservice HAL の skin を使用。最初の温度制限は 60℃。'],
+  '对滑动平均判定，空闲就有 75~79℃，别设太低。': ['Compared against a moving average; idle is already 75~79℃.','移動平均で判定。アイドルでも 75~79℃。'],
+  '瞬时值一超过立刻关热点，不等平均。': ['Closes immediately when the instant value exceeds this.','瞬時値が超えたら即座に停止。'],
+  '防止 STA 断开导致坐标漂移抖动。': ['Avoids jitter when the STA disconnects.','STA 切断による座標の揺れを防ぐ。'],
+  '0 = 严格模式：拿不到定位就不开热点。': ['0 = strict: no fix, no hotspot.','0 = 厳格：測位できなければ起動しない。'],
+  '仅在 TetheringManager 开启失败、回退 cmd wifi 时使用。': ['Only used when the TetheringManager path fails.','TetheringManager 失敗時のフォールバックでのみ使用。'],
+  '留空 = 固件自动选。5745 = ch149。': ['Empty = firmware auto. 5745 = ch149.','空 = ファームウェア自動。5745 = ch149。'],
+  '留空 = 不改动。热点开启后加到 AP 接口，电脑可直接访问。': ['Empty = keep default. Added to the AP interface once the hotspot is up.','空 = 変更しない。起動後に AP インターフェースへ追加。'],
+  '非温度类条件连续失败几轮才关热点（防抖动）。': ['Rounds of failure before closing (anti-jitter).','連続失敗がこの回数に達したら停止（揺れ防止）。'],
+  '由模块自带 App 发原生通知，显示速率和客户端数；改完重启守护生效。': ['Native notification from the bundled app with rates and client count; restart the daemon to apply.','同梱アプリがネイティブ通知を表示（速度と台数）。デーモン再起動で反映。'],
+  '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。': ['Snoozes the system hotspot notice every round; uninstall restores it.','毎回システムの通知を snooze。アンインストールで元に戻る。'],
+  'auto / off / 具体 IPv4。off 会有 DNS 泄漏。': ['auto / off / an IPv4. off leaks DNS.','auto / off / IPv4。off は DNS リークあり。'],
+  '留空自动挑。装了多个 VPN 时例如 tun0。': ['Empty = auto pick (e.g. tun0 when several VPNs).','空 = 自動選択（複数 VPN なら tun0 など）。'],
+  '防止客户端 v6 绕过 VPN 直接走蜂窝。': ['Stops clients bypassing the VPN over IPv6.','クライアントの IPv6 直抜けを防ぐ。'],
+  '立即定位最多要等 30~40 秒（会依次询问 passive/fused/gps/network）。': ['Locating can take 30~40s (queries passive/fused/gps/network).','測位は最大 30~40 秒（passive/fused/gps/network の順）。'],
+  '只改你动过的键，注释、顺序、其余内容原样保留。保存前会做': ['Only the keys you edit are rewritten; comments and order are kept. Before saving it runs','変更したキーだけ書き換えます。コメントと順序は保持。保存前に'],
+  '语法校验，并自动备份为': ['syntax check and makes a backup named','の構文チェックを行い、次としてバックアップします'],
+  'config.conf.bak.日期时间': ['config.conf.bak.<datetime>','config.conf.bak.<日時>'],
+  '这些键不在界面里，但保存时不会被改动。': ['These keys are not in the UI and are left untouched.','これらは UI に無く、保存時も変更されません。'],
+  '改 config.conf 后必须重启守护才生效；重启会清空状态键与温度历史。': ['Restart the daemon after editing config.conf; it clears state and temperature history.','config.conf の変更はデーモン再起動で反映。状態と温度履歴は消えます。'],
+  '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。等价于': ['Ignores charging/temperature/location and keeps the hotspot on until you exit. Same as','充電/温度/位置を無視して手動解除まで維持。同等：'],
+  '退出强制模式会同时关闭热点，之后由守护按条件重新判定。': ['Exiting force mode also turns the hotspot off; the daemon then applies the rules again.','強制モード解除でホットスポットも停止し、以降は条件判定に戻ります。'],
+  '强制模式中：下面的 ✓/✗ 是进入强制模式前的最后一次判定，仅供参考。': ['Force mode: the ✓/✗ below are from before force mode was enabled.','強制モード中：下の ✓/✗ は強制モード前の最後の判定です。'],
+  '当前不是 KernelSU 管理器的 WebUI 环境（预览模式）。下面的数据是示例，所有操作都不会执行。': ['Not running inside the KernelSU manager (preview). Data below is sample and nothing is executed.','KernelSU マネージャー内ではありません（プレビュー）。表示はサンプルで実行されません。'],
+  '守护超过 1200 行会自动滚动到最近 300 行。': ['The log rolls to the last 300 lines past 1200.','1200 行を超えると直近 300 行に切り詰めます。'],
+  '来源': ['Source','取得元'], '行': ['lines','行'],
+  '暂无已关联设备': ['No associated devices','接続中の端末なし'], '邻居表（IP ↔ MAC）': ['Neighbours (IP ↔ MAC)','近隣テーブル（IP ↔ MAC）'],
+  '热点未开启': ['Hotspot is off','ホットスポット停止中'], '正在读取状态…': ['Reading status…','状態を読み込み中…'],
+  '正在读取配置…': ['Reading config…','設定を読み込み中…'], '读取中…': ['Loading…','読み込み中…'],
+  '正在读取…': ['Reading…','読み込み中…'], '处理中…': ['Working…','処理中…'],
+  '只看错误': ['Errors only','エラーのみ'], '实时跟随': ['Follow live','リアルタイム追従'],
+  '跟随中 · 停止': ['Following · stop','追従中 · 停止'], '放弃': ['Discard','破棄'], '保存': ['Save','保存'],
+  '保存并重启': ['Save & restart','保存して再起動'], '后台运行': ['Run in background','バックグラウンドで実行'],
+  '好': ['OK','OK'], '预览模式，不执行': ['Preview mode: not executed','プレビューのため実行しません'],
+  '正在开启热点（10~20 秒）…': ['Opening hotspot (10~20s)…','ホットスポット起動中（10~20 秒）…'],
+  '正在关闭热点…': ['Closing hotspot…','ホットスポット停止中…'], '正在重启守护…': ['Restarting daemon…','デーモン再起動中…'],
+  '正在下发 VPN 共享…': ['Applying VPN sharing…','VPN 共有を適用中…'],
+  '正在撤销 VPN 共享…': ['Reverting VPN sharing…','VPN 共有を解除中…'],
+  '正在探测环境…': ['Detecting environment…','環境を検出中…'],
+  '定位中，最多 40 秒…': ['Locating, up to 40s…','測位中、最大 40 秒…'],
+  '写入配置…': ['Writing config…','設定を書き込み中…'],
+  '已保存': ['Saved','保存しました'], '已放弃修改': ['Changes discarded','変更を破棄しました'],
+  '已进入强制模式': ['Force mode enabled','強制モードを有効化'], '已退出强制模式': ['Force mode disabled','強制モードを解除'],
+  '已开启热点 VPN 共享': ['Hotspot VPN sharing on','ホットスポットの VPN 共有を有効化'],
+  '已临时关闭（重启失效）': ['Temporarily off (until reboot)','一時停止（再起動まで）'],
+  '守护已重启': ['Daemon restarted','デーモンを再起動しました'],
+  '已填入围栏圆心，记得保存': ['Fence centre filled in — remember to save','フェンス中心を入力しました。保存を忘れずに'],
+  '地图链接已复制': ['Map link copied','地図リンクをコピーしました'],
+  '还没有可用的定位缓存': ['No cached fix yet','利用できる測位キャッシュがありません'],
+  '有字段格式不对，先修好再保存': ['Some fields are invalid — fix them first','不正な項目があります。修正してください'],
+  '已转到后台，完成后状态会自动刷新': ['Moved to background; status refreshes when done','バックグラウンドへ。完了後に自動更新されます'],
+  '，重启守护后生效': [', restart the daemon to apply', '（再起動で反映）'],
+  '，会同时关闭热点。': [' (also turns the hotspot off).','（ホットスポットも停止します）'],
+  '；退出 =': ['; exit =',' / 解除 ='],
+  '强制模式 =': ['Force mode =','強制モード ='],
+  '缓存坐标 ·': ['Cached fix ·','キャッシュ座標 ·'],
+  '阈值 电池': ['Limits battery','上限 バッテリー'],
+  '暂无可用定位': ['No fix available','利用可能な測位なし'],
+  '没有可用的 VPN 接口': ['No usable VPN interface','利用可能な VPN インターフェースなし'],
+  '检测到': ['Detected','検出：'], '重启或点“开启”恢复': ['Reboot or tap "Enable" to restore','再起動か「有効化」で復帰'],
+  '（室内可到窗边再试）': [' (try near a window)','（窓際で再試行）'],
+  '立即重启': ['Restart now','今すぐ再起動'],
+  '未设置': ['Not set','未設定'],
+  '守护只负责保持热点，不再判定充电/温度/位置': ['The daemon only keeps the hotspot on; charging/temperature/location are not evaluated','デーモンはホットスポット維持のみ。充電/温度/位置は判定しません'],
+  '阈值 电池 ': ['Limits battery ','上限 バッテリー '],
+  '最低电量（%）': ['Min battery (%)','最低バッテリー（%）'],
+  '电池温度（℃）': ['Battery temp (℃)','バッテリー温度（℃）'],
+  '机身温度（℃）': ['Skin temp (℃)','筐体温度（℃）'],
+  '芯片温度（平均）（℃）': ['SoC temp, avg (℃)','SoC 温度・平均（℃）'],
+  '芯片瞬时硬上限（℃）': ['SoC hard limit (℃)','SoC 瞬時上限（℃）'],
+  '滑动窗口（秒）': ['Window (s)','ウィンドウ（秒）'],
+  '窗口样本数（个）': ['Samples (count)','サンプル数（個）'],
+  '围栏半径（米）': ['Radius (m)','半径（m）'],
+  '热点开着时沿用定位（秒）': ['Reuse fix while on (s)','稼働中の測位再利用（秒）'],
+  '定位“新鲜”上限（秒）': ['Fresh fix limit (s)','測位の鮮度上限（秒）'],
+  '定位不可用时回退（秒）': ['Fallback when no fix (s)','測位不可時の代替（秒）'],
+  '最后兜底时长（秒）': ['Last-resort window (s)','最終フォールバック（秒）'],
+  '强制信道频率（MHz）': ['Forced channel freq (MHz)','強制チャネル周波数（MHz）'],
+  '轮询间隔（秒）': ['Poll interval (s)','ポーリング間隔（秒）'],
+  '关闭确认轮数（轮）': ['Close confirm (rounds)','クローズ確認（回）'],
+  '隧道消失后等待（秒）': ['Wait after tunnel loss (s)','トンネル消失後の待機（秒）'],
+  '热点走 VPN': ['Hotspot over VPN','ホットスポットを VPN 経由'],
+  '充电 + 电量 + 温度 + 围栏 全部满足才开热点': ['Opens only when charging, level, temperature and location all pass','充電・残量・温度・位置がすべて満たされたときだけ起動'],
+  '，守护超过 1200 行会自动滚动到最近 300 行。': [', it rolls to the last 300 lines past 1200.', '。1200 行を超えると直近 300 行に切り詰めます。'],
+  '语言：': ['Language: ', 'Language: '],
+  '自动待命': ['Standby','待機中'],
+  '设备': ['Devices','デバイス'],
+  '客户端访问控制': ['Client access','クライアント制御'],
+  '白名单已开': ['Allow-list on','許可リスト有効'], '白名单未开': ['Allow-list off','許可リスト無効'],
+  '默认关闭时，知道热点密码的设备都能上网；开启白名单后，只有名单里的 MAC 会被放行。':
+    ['Off by default: any device with the password gets online. Turn it on and only MACs on the list are allowed.',
+     '既定はオフ：パスワードを知っていれば接続可。オンにするとリスト内の MAC のみ許可。'],
+  '受限提示页': ['Notice page','制限ページ'],
+  '受限提示页：被拦下的设备访问任意网页都会看到本地提示页，关掉则直接断网。':
+    ['Notice page: blocked devices see a local page for any web request; turn it off and they simply lose the network.',
+     '制限ページ：遮断された端末は任意の Web アクセスでローカルページを表示。オフにすると単に通信不可。'],
+  '监听端口': ['Listen port','待受ポート'],
+  '客户端上限（0 = 不限）': ['Client limit (0 = no limit)','クライアント上限（0 = 無制限）'],
+  '应用': ['Apply','適用'], '热点接口': ['Hotspot interface','ホットスポット IF'], '未开启': ['Off','停止中'],
+  '在线设备': ['Online devices','接続中の端末'],
+  '暂无设备关联（热点未开启，或还没有设备连上）。':
+    ['No devices attached (hotspot is off or nothing has connected yet).','接続中の端末はありません（停止中、または未接続）。'],
+  '允许': ['Allow','許可'], '解封': ['Unblock','解除'], '踢出': ['Kick','切断'],
+  '手动输入 MAC（aa:bb:cc:11:22:33）': ['Enter a MAC (aa:bb:cc:11:22:33)','MAC を入力（aa:bb:cc:11:22:33）'],
+  '封禁': ['Block','遮断'], '白名单与封禁': ['Allow-list & blocks','許可リストと遮断'],
+  '白名单为空，白名单关闭时不影响任何设备上网。':
+    ['The allow-list is empty. While it is off, nothing is affected.','許可リストは空です。オフの間は影響しません。'],
+  '临时封禁': ['Temporary blocks','一時遮断'],
+  '端口转发': ['Port forwarding','ポート転送'],
+  '把手机的某个端口转发到热点里的设备，例如 tcp 8080 → 192.168.1.2:80。':
+    ['Forwards a phone port to a device inside the hotspot, e.g. tcp 8080 → 192.168.1.2:80.',
+     '端末のポートをホットスポット内の機器へ転送。例：tcp 8080 → 192.168.1.2:80。'],
+  '删除': ['Delete','削除'], '还没有规则。': ['No rules yet.','ルールはまだありません。'],
+  '手机端口': ['Phone port','端末ポート'], '目标 IP': ['Target IP','転送先 IP'],
+  '目标端口': ['Target port','転送先ポート'], '添加': ['Add','追加'],
+  '使用统计': ['Usage stats','使用統計'],
+  '还没有数据，守护每轮记录一次，需要热点开过。':
+    ['No data yet. The daemon writes one row per round, so the hotspot must have run.',
+     'データはまだありません。デーモンが毎回記録します（稼働実績が必要）。'],
+  '清空统计': ['Clear stats','統計を消去'],
+  '配置备份': ['Config backup','設定バックアップ'],
+  '备份 config.conf、clients.allow、portfwd.conf，包内含热点密码与精确坐标，请自行保管。':
+    ['Backs up config.conf, clients.allow and portfwd.conf. The archive holds the hotspot password and exact coordinates — keep it private.',
+     'config.conf・clients.allow・portfwd.conf を保存。パスワードと正確な座標を含むため厳重に保管してください。'],
+  '立即备份': ['Back up now','今すぐバックアップ'], '已有备份': ['Existing backups','既存のバックアップ'],
+  '恢复': ['Restore','復元'], '执行中…': ['Working…','実行中…'],
+  'MAC 格式不对，应形如 aa:bb:cc:11:22:33':
+    ['Invalid MAC, expected aa:bb:cc:11:22:33','MAC の形式が不正です（aa:bb:cc:11:22:33）'],
+  '上限要填 0 或正整数': ['Limit must be 0 or a positive integer','上限は 0 または正の整数'],
+  '端口要填数字，目标 IP 形如 192.168.1.2':
+    ['Ports must be numeric and the IP like 192.168.1.2','ポートは数字、IP は 192.168.1.2 の形式'],
+  '会用备份覆盖当前配置，确定恢复？': ['Restoring overwrites the current config. Continue?','現在の設定を上書きします。復元しますか？'],
+  '清空全部统计记录？': ['Clear all usage stats?','統計をすべて消去しますか？'],
+  '读取设备信息失败': ['Failed to read device info','端末情報の取得に失敗'],
+  '移出白名单': ['Remove from allow-list','許可リストから削除'],
+  '主题：': ['Theme: ','テーマ：'], '跟随系统': ['Follow system','システムに従う'],
+  '浅色': ['Light','ライト'], '深色': ['Dark','ダーク'], '清空': ['Clear','消去'],
+  '失败：': ['Failed: ','失敗：'], '重启失败：': ['Restart failed: ','再起動に失敗：'],
+  '写入临时文件失败：': ['Failed to write temp file: ','一時ファイルの書き込みに失敗：'],
+  '读取 config.conf 失败：': ['Failed to read config.conf: ','config.conf の読み取りに失敗：'],
+  '读取状态失败：': ['Failed to read status: ','状態の取得に失敗：'],
+  '空内容': ['(empty)','(空)'], '无输出': ['(no output)','(出力なし)'],
+  '开启中': ['On','オン'],
+  '白名单模式：开': ['Allow-list: on','許可リスト：オン'],
+  '白名单模式：关': ['Allow-list: off','許可リスト：オフ'],
+  '受限页面：开': ['Notice page: on','制限ページ：オン'],
+  '受限页面：关': ['Notice page: off','制限ページ：オフ'],
+  '客户端上限': ['Client limit','クライアント上限'],
+  '已加入白名单': ['Added to allow-list','許可リストに追加'],
+  '已移出白名单': ['Removed from allow-list','許可リストから削除'],
+  '已封禁': ['Blocked','遮断しました'], '已解除封禁': ['Unblocked','遮断を解除しました'],
+  '已添加转发规则': ['Forwarding rule added','転送ルールを追加しました'],
+  '已删除转发规则': ['Forwarding rule deleted','転送ルールを削除しました'],
+  '备份完成': ['Backup done','バックアップ完了'],
+  '已恢复，重启守护后生效': ['Restored — restart the daemon to apply','復元しました（デーモン再起動で反映）'],
+  '统计已清空': ['Stats cleared','統計を消去しました'], '完成': ['Done','完了'],
+
+  /* ---- 拼接文案的碎片（渲染时和动态值粘在同一个文本节点里，只能靠碎片翻译）---- */
+  '(无输出)': ['(no output)','(出力なし)'],
+  '待命中': ['Standby','待機中'], '无缓存': ['No cache','キャッシュなし'],
+  '未解析': ['Unresolved','未解決'], '不阻断': ['No block','遮断しない'],
+  '定位不可用：': ['Location unavailable: ','測位できません：'],
+  '读取设备信息失败：': ['Failed to read device info: ','端末情報の取得に失敗：'],
+  '定位成功：': ['Location OK: ','測位成功：'],
+  '保存失败：': ['Save failed: ','保存に失敗：'],
+  '语言：跟随系统': ['Language: follow system','言語：システムに従う'],
+  '语言：中文': ['Language: Chinese','言語：中国語'],
+  /* fmtAge() 的单位碎片：让“1 天前”这类中间值也能跟随语言 */
+  ' 秒前': ['s ago',' 秒前'], ' 分钟前': ['m ago',' 分前'],
+  ' 小时前': ['h ago',' 時間前'], ' 天前': ['d ago',' 日前'],
+  ' 米': [' m',' m'],
+  /* api.sh 会以 snackbar 形式冒出来的报错原文 */
+  '语法检查未通过，已放弃写入': ['syntax check failed, nothing written','構文チェックに失敗（書き込み中止）'],
+  '备份失败': ['Backup failed','バックアップに失敗'],
+  '写入失败': ['Write failed','書き込みに失敗'],
+  '没有收到新配置': ['No new config received','新しい設定を受信できません'],
+  '备份文件名不合法': ['Invalid backup file name','バックアップ名が不正'],
+  '缺少关键配置项': ['Missing required keys','必須項目が不足'],
+  '未知动作': ['Unknown action','不明な操作'],
+  '未知命令': ['Unknown command','不明なコマンド'],
+
+};
+
+const RULES = [
+  [/^每 (\d+) 秒一轮$/, 'every {1}s', '{1} 秒ごと'],
+  [/^(\d+) 台$/, '{1} client(s)', '{1} 台'],
+  [/^(\d+) 米 \/ 半径 (\d+) 米$/, '{1} m / radius {2} m', '{1} m / 半径 {2} m'],
+  [/^(\d+) 米$/, '{1} m', '{1} m'],
+  [/^(\d+) 行$/, '{1} lines', '{1} 行'],
+  [/^(\d+) 条规则$/, '{1} rules', '{1} ルール'],
+  [/^(.+) · (\d+) 条规则$/, '{1} · {2} rules', '{1} · {2} ルール'],
+  [/^已修改 (\d+) 项$/, '{1} changed', '{1} 件変更'],
+  [/^（备份 (.*)）$/, '(backup {1})', '（バックアップ {1}）'],
+  [/^(\d+) 秒前$/, '{1}s ago', '{1} 秒前'],
+  [/^(\d+) 分钟前$/, '{1}m ago', '{1} 分前'],
+  [/^(\d+) 小时前$/, '{1}h ago', '{1} 時間前'],
+  [/^(\d+) 天前$/, '{1}d ago', '{1} 日前'],
+  [/^每 (\d+) 秒$/, 'every {1}s', '{1} 秒ごと'],
+  [/^(\d+) 秒$/, '{1}s', '{1} 秒'],
+  [/^电池 (.+)$/, 'Battery {1}', 'バッテリー {1}'],
+  [/^允许上网 · 信号 (.+) dBm · 空闲 (.*)$/, 'Allowed · {1} dBm · idle {2}', '許可 · {1} dBm · アイドル {2}'],
+  [/^已封禁 · 信号 (.+) dBm · 空闲 (.*)$/, 'Blocked · {1} dBm · idle {2}', 'ブロック · {1} dBm · アイドル {2}'],
+  [/^未授权 · 信号 (.+) dBm · 空闲 (.*)$/, 'Not allowed · {1} dBm · idle {2}', '未許可 · {1} dBm · アイドル {2}'],
+  [/^自动解封剩余 (.+)$/, '{1} until auto-unblock', '自動解除まで {1}'],
+  [/^第 (\d+) 条$/, 'rule {1}', '第 {1} 条'],
+  [/^(\d+) 条$/, '{1} rules', '{1} 件'],
+  [/^(\d+) 个$/, '{1}', '{1} 個'],
+  [/^最近 (\d+) 天$/, 'last {1} days', '直近 {1} 日'],
+  [/^(.+) · (\d+) 次 · 峰值 (\d+) 台$/, '{1} · {2} sessions · peak {3}', '{1} · {2} 回 · ピーク {3}'],
+  [/^([\d.]+) mAh · 最高 ([\d.]+)℃$/, '{1} mAh · max {2}℃', '{1} mAh · 最高 {2}℃'],
+
+  /* ---- 前端自己拼的整句（日志里没有结论行时用于兜底）---- */
+  [/^当前 (.+) · (.+)%$/, 'Now {1} · {2}%', '現在 {1} · {2}%'],
+  [/^阈值 电池 (.+)℃ \/ 机身 (.+)℃ \/ 芯片 (.+)℃$/,
+   'Limits battery {1}℃ / skin {2}℃ / SoC {3}℃',
+   '上限 バッテリー {1}℃ / 筐体 {2}℃ / SoC {3}℃'],
+  [/^缓存坐标 · (.+) · (.+), (.+)$/, 'Cached fix · {1} · {2}, {3}', 'キャッシュ座標 · {1} · {2}, {3}'],
+  [/^信号 (.+) dBm · 空闲 (.*)$/, 'Signal {1} dBm · idle {2}', '信号 {1} dBm · アイドル {2}'],
+  [/^检测到 (.+)$/, 'Detected {1}', '検出：{1}'],
+  [/^格式不对：需要整数$/, 'Invalid: integer expected', '形式不正：整数が必要'],
+  [/^格式不对：需要数字$/, 'Invalid: number expected', '形式不正：数値が必要'],
+  [/^格式不对：取值非法$/, 'Invalid value', '形式不正：不正な値'],
+
+];
+
+const LOG_RULES = [
+  [/^✓ on charger \((.+)\), battery (.+)% > (.+)% \((.+)W\)$/,
+   '✓ 已接电({1})，电量 {2}% > {3}%（{4}W）', '✓ 充電中（{1}）{2}% > {3}%（{4}W）'],
+  [/^✓ fully charged \(status=5\), battery (.+)%$/,
+   '✓ 已充满 (status=5)，电量 {1}%', '✓ 満充電（status=5）{1}%'],
+  [/^✗ battery too low: charging but (.+)% <= (.+)%$/,
+   '✗ 电量不足：充电中但 {1}% <= {2}%', '✗ 残量不足：充電中だが {1}% <= {2}%'],
+  [/^✗ no charger connected \(status=(.+)\)$/,
+   '✗ 未接充电器 (status={1})', '✗ 充電器なし（status={1}）'],
+  [/^✗ not charging \(status=(.+)\)$/,
+   '✗ 未充电 (status={1})', '✗ 充電していない（status={1}）'],
+  [/^✓ temps: battery (.+)℃ \/ skin (.+)℃ \/ die avg (.+)℃ \(peak (.+)℃\)$/,
+   '✓ 温度 电池 {1}℃ / 机身 {2}℃ / 芯片 均{3}℃（瞬{4}℃）',
+   '✓ 温度 バッテリー {1}℃ / 筐体 {2}℃ / SoC 平均 {3}℃（瞬間 {4}℃）'],
+  [/^✗ battery temp (.+)℃ > (.+)℃$/,
+   '✗ 电池温度 {1}℃ > {2}℃', '✗ バッテリー温度 {1}℃ > {2}℃'],
+  [/^✗ skin temp (.+)℃ > (.+)℃$/,
+   '✗ 机身温度 {1}℃ > {2}℃', '✗ 筐体温度 {1}℃ > {2}℃'],
+  [/^✗ die temp avg (.+)℃ \(peak (.+)℃\) > (.+)℃$/,
+   '✗ 芯片温度均 {1}℃（瞬 {2}℃）> {3}℃', '✗ SoC 温度平均 {1}℃（瞬間 {2}℃）> {3}℃'],
+  [/^✗ die temp spike (.+)℃ > hard limit (.+)℃$/,
+   '✗ 芯片温度骤升 {1}℃ > 硬上限 {2}℃', '✗ SoC 温度急上昇 {1}℃ > 上限 {2}℃'],
+  [/^✓ location\((.+)\) (.+) within (.+)m$/,
+   '✓ 位置({1}) {2} 在 {3}m 内', '✓ 位置（{1}）{2} は {3}m 以内'],
+  [/^✗ location\((.+)\) (.+) outside (.+)m geofence$/,
+   '✗ 位置({1}) {2} 超出 {3}m 围栏', '✗ 位置（{1}）{2} は {3}m の外'],
+  [/^✗ location unavailable: (.*)$/, '✗ 位置不可用: {1}', '✗ 測位不可：{1}'],
+  [/^· force mode \(ignoring charge\/temperature\/location conditions\)$/,
+   '· 强制模式（忽略充电/温度/位置条件）', '· 強制モード（条件を無視）'],
+  [/^· conditions met, hotspot kept \(opened by this script\)$/,
+   '· 条件满足，热点保持（本脚本开启）', '· 条件を満たし継続（モジュールが起動）'],
+  [/^· conditions met, hotspot was opened manually, leaving it alone$/,
+   '· 条件满足，热点是手动开的，不干预', '· 条件を満たすが手動起動のため放置'],
+  [/^· hotspot state: opened by this script$/,
+   '· 热点状态：本脚本开启', '· モジュールがホットスポットを起動'],
+  [/^· hotspot state: off$/, '· 热点状态：已关闭', '· ホットスポット停止中'],
+];
+
+let LANG = 'auto';
+export function setLang(l) { LANG = l; }
+export function getLang() { return LANG; }
+export function curLang() {
+  if (LANG !== 'auto') return LANG;
+  const l = String((navigator && navigator.language) || 'en').toLowerCase();
+  if (l.indexOf('ja') === 0) return 'ja';
+  if (l.indexOf('zh') === 0) return 'zh';
+  return 'en';
+}
+function trLog(s, col) {
+  for (let i = 0; i < LOG_RULES.length; i++) {
+    const m = s.match(LOG_RULES[i][0]);
+    if (m) return LOG_RULES[i][col].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  return s;
+}
+/** 单条文案翻译 */
+export function t(s) {
+  const lg = curLang();
+  if (!s) return s;
+  if (lg === 'zh') return trLog(s, 1);
+  if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][lg === 'ja' ? 1 : 0];
+  for (let i = 0; i < RULES.length; i++) {
+    const m = s.match(RULES[i][0]);
+    if (m) return RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  if (lg === 'ja') return trLog(s, 2);
+  return s;
+}
+/** 拼接出来的整句翻译 */
+export function tf(s) {
+  const lg = curLang();
+  if (lg === 'zh' || !s) return s;
+  let out = String(s);
+  Object.keys(DICT).sort((a, b) => b.length - a.length).forEach(k => {
+    if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][lg === 'ja' ? 1 : 0]);
+  });
+  for (let i = 0; i < RULES.length; i++) {
+    out = out.replace(RULES[i][0], RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, '$$$1'));
+  }
+  if (lg === 'en') out = out.split('，').join(', ');
+  return out;
+}

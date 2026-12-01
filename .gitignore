@@ -29,3 +29,7 @@ out/
 # getloc/classes.dex   —— 定位组件（docs 内有完整源码）
 # tether/classes.dex   —— 热点启停组件（无源码留存，必须保留）
 src/**/out/
+
+# ===== WebUI 构建链 =====
+webui/node_modules/
+webui/dist/

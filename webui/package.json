@@ -1,0 +1,20 @@
+{
+  "name": "auto_hotspot-webui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:mod": "vite build && node tools/clean-assets.mjs"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@material-design-icons/svg": "^0.14.15",
+    "@material/web": "^2.5.0",
+    "lit": "^3.3.3"
+  }
+}
