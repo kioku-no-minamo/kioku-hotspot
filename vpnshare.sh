@@ -30,6 +30,7 @@ case "$0" in */*) MODDIR=$(cd "${0%/*}" && pwd) ;; *) MODDIR=$(pwd) ;; esac
 : "${VPN_SHARE_IDLE_TEARDOWN:=120}" # 隧道消失超过这么久就撤销（秒）
 : "${VPN_SHARE_LAN_SELF:=1}"        # 1 = 让手机自己也能访问热点客户端（ping/ssh/pcip）
 : "${VPN_SHARE_BLOCK_DOH:=0}"       # 1 = 拦掉客户端到公共 DoH 的 443；0 = 只统计不拦
+: "${VPN_SHARE_MSS:=1340}"     # 0=不改；否则把客户端 SYN 的 MSS 压到这个值（隧道路径 MTU ~1400）
 : "${VPN_SHARE_DOH_IPS:=223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12 \
 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 94.140.14.14 176.103.130.130}"
 
@@ -216,7 +217,7 @@ vs_remove() {
   local spec t c line lans
   # tetherctrl_* 会被系统重建，内建 FORWARD 不会 —— 两处都清
   for spec in "filter tetherctrl_FORWARD" "filter FORWARD" \
-              "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING"; do
+              "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING" "mangle FORWARD"; do
     t=${spec%% *}; c=${spec##* }
     $IPT -t "$t" -S "$c" 2>/dev/null | grep -F -- "--comment $TAG" | sed 's/^-A /-D /' \
       | while read -r line; do $IPT -t "$t" $line 2>/dev/null; done
@@ -285,6 +286,14 @@ vs_apply() {
   fi
   vs_ins nat tetherctrl_nat_POSTROUTING -i "$ifc" -o "$tun" \
     -m comment --comment $TAG -j MASQUERADE
+
+  # ③b MSS clamp：隧道里的实际路径 MTU 只有约 1400（tun0 是 1500，底层 rmnet 1400），
+  #     客户端按 1500 发出的 1460 字节段会被直接丢掉 —— 现象是 TCP 握手成功、
+  #     但 TLS/大响应全部卡死超时。把 SYN 的 MSS 压小即可，用 0 关闭。
+  if [ "${VPN_SHARE_MSS:-0}" != "0" ]; then
+    vs_ins mangle FORWARD -i "$ifc" -o "$tun" -p tcp --tcp-flags SYN,RST SYN \
+      -m comment --comment $TAG -j TCPMSS --set-mss "$VPN_SHARE_MSS"
+  fi
 
   # ④ DNS 劫持：客户端 53 端口直接进隧道里的 DNS，不经过蜂窝上游
   if [ -n "$dns" ]; then
