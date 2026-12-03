@@ -829,8 +829,10 @@ const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, 
 
 function paint() {
   const root = document.getElementById('app');
+  // 保存栏展开时要给滚动区多留一段内边距，否则它会把最后一个输入框压住
+  const barOpen = S.tab === 'cfg' && Object.keys(S.edits).length > 0;
   render(html`
-    <div class="app-root">
+    <div class="app-root ${barOpen ? 'has-savebar' : ''}">
       ${topBar()}
       <div class="page-scroller">${VIEWS[S.tab]()}</div>
       ${bottomNav()}

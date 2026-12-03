@@ -62,6 +62,13 @@ console.log('安全区底部:', bottomOk ? '✓ 用 --safe-area-inset-bottom' : 
 if (envOnly) console.log('安全区警告: ⚠ --top-inset 直接依赖 env()，真机上会是 0');
 if (!usesManagerInset || !bottomOk || envOnly) process.exitCode = 1;
 
+// 收起的保存栏必须彻底不参与命中测试：它贴在底栏上方，translateY(110%)
+// 之后正好落在底栏位置，会把导航条盖住、点击也吃掉
+const barGuard = /\.savebar\{[^}]*visibility:hidden/.test(cssBundle) &&
+                 /\.savebar\{[^}]*pointer-events:none/.test(cssBundle);
+console.log('保存栏收起:', barGuard ? '✓ 不遮挡底栏' : '✗ 收起后仍会盖住底栏');
+if (!barGuard) process.exitCode = 1;
+
 // ---- 本地化回归 -----------------------------------------------------------
 // 英文模式下 5 个页面都不该出现中文（示例数据已统一成线上那种英文日志）
 const CJK = /[\u4e00-\u9fff]/;

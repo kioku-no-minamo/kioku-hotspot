@@ -42,6 +42,11 @@ body {
 }
 .page-scroller::-webkit-scrollbar { display: none; }
 
+/* 保存栏展开时，滚动区底部多留出它的高度 */
+.has-savebar .page-scroller {
+  padding-bottom: calc(24px + var(--bottom-nav-height) + var(--bottom-inset) + 72px);
+}
+
 /* ---------- 卡片 ---------- */
 .card {
   display: flex; flex-direction: column; gap: 16px;
@@ -139,9 +144,22 @@ body {
   padding: 10px calc(16px + var(--right-inset)) 10px calc(16px + var(--left-inset));
   background: var(--md-sys-color-surface-container-high);
   border-top: 1px solid var(--md-sys-color-outline-variant);
-  transform: translateY(110%); transition: transform .25s cubic-bezier(.2,0,0,1);
+  /* 收起的姿势：只靠 translateY(110%) 是不够的 —— 保存栏本来就贴在导航条上面，
+     往下挪 110% 自己的高度之后正好落在导航条的位置，把底栏整个盖住，
+     连点击都被它吃掉（看起来就是"底栏没了、切不了页面"）。
+     所以收起时必须彻底不参与渲染和命中测试。 */
+  transform: translateY(110%);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform .25s cubic-bezier(.2,0,0,1), visibility 0s linear .25s;
 }
-.savebar.show { transform: none; }
+/* 展开：立刻可见，位移照常动画 */
+.savebar.show {
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform .25s cubic-bezier(.2,0,0,1), visibility 0s;
+}
 .savebar .txt { flex: 1; min-width: 0; font-size: 13px;
                 color: var(--md-sys-color-on-surface-variant); }
 

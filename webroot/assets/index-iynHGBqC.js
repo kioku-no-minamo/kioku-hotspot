@@ -795,7 +795,7 @@
               @click=${()=>{let e=Z.action;Z=null,$(),e.run()}}>${Ja(Z.action)}</md-text-button>`:v}
       </div>
     </div>`:v}var Ja=e=>typeof e==`string`?e:e.label,Ya={status:Ma,ctrl:Pa,cfg:La,dev:Ra,log:za};function $(){let e=document.getElementById(`app`);et(g`
-    <div class="app-root">
+    <div class="app-root ${W.tab===`cfg`&&Object.keys(W.edits).length>0?`has-savebar`:``}">
       ${Ha()}
       <div class="page-scroller">${Ya[W.tab]()}</div>
       ${Wa()}
