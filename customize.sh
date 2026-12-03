@@ -53,8 +53,20 @@ fi
 
 # 注意：system_server 读不到 /data/adb（SELinux），必须先拷到 /data/local/tmp 再装
 TMPAPK=/data/local/tmp/AutoHotspot.apk
+INSTALLED=0
 if cp -f "$APK" "$TMPAPK" 2>/dev/null && chmod 644 "$TMPAPK" 2>/dev/null \
    && pm install -r "$TMPAPK" >/dev/null 2>&1; then
+  INSTALLED=1
+else
+  # 签名换过时 pm install -r 必然失败，先卸再装（桌面快捷方式会没，需要重新拖）
+  if [ -f "$TMPAPK" ] && pm list packages 2>/dev/null | grep -qx "package:$PKG"; then
+    ui_print "! 组件签名不一致，先卸载旧组件再安装"
+    pm uninstall "$PKG" >/dev/null 2>&1
+    pm install "$TMPAPK" >/dev/null 2>&1 && INSTALLED=1
+  fi
+fi
+
+if [ "$INSTALLED" = "1" ]; then
   rm -f "$TMPAPK"
   # 通知权限（Android 13+ 运行时权限）预授权，省得用户再去设置里点
   pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
