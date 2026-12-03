@@ -30,9 +30,10 @@ mkdir -p "$STAGE" || { echo "!! 无法创建暂存目录" >&2; exit 1; }
 trap 'rm -rf "$STAGE"' EXIT INT TERM
 
 # ---- 运行时文件白名单 ----------------------------------------------------
+# README 与 docs 一起装进去：模块目录里能直接翻文档（用户反馈过"没 readme"）
 FILES="module.prop daemon.sh vpnshare.sh service.sh customize.sh uninstall.sh
-config.conf.example portfwd.conf"
-DIRS="tools webroot portal getloc tether"
+config.conf.example portfwd.conf README.md README.zh.md README.ja.md"
+DIRS="tools webroot portal getloc tether docs"
 
 for f in $FILES; do
   [ -f "$ROOT/$f" ] || { echo "!! 缺少 $f" >&2; exit 1; }

@@ -155,6 +155,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.31 | **About card and docs**: the Config tab got an "About" card with the project name `kioku-hotspot`, version, author and repository URL (copy button), and the WebUI `<title>` carries the project name too. The module zip now ships `README.md` (three languages) and `docs/`, so the installed module directory is self-documenting instead of scripts-only |
 | 1.30 | **Theme fixes**: ① `auto` never followed the system — the manager's injected Monet palette is a light set, which overrode the `prefers-color-scheme: dark` fallback. Now auto forces `data-theme=dark` when the system is dark, keeps Monet dynamic colour when it is light, and listens for system changes. ② The top-bar button was a **power icon**, so nobody could tell it was the theme switch — it now shows sun/moon/auto per mode. ③ The Control tab gained an "Appearance" card with Auto / Light / Dark chips |
 | 1.29 | **For fun: a Latin UI** — the language button gained a `la` stop (tabs read Status / Moderatio / Configuratio / Machinae / Acta). It is an overlay only (`src/lib/latin.js`, 114 terms and 12 rules); anything not covered falls back to English as a whole sentence, so it is "Latin beta" but never mixes in Chinese. The smoke test now asserts that switching to Latin leaves no Chinese anywhere, and the Status page is fully Latin — log lines, relative times and badges included |
 | 1.28 | **Three everyday features**: ① **idle auto-off** — turns the hotspot off after `IDLE_OFF_MIN` minutes with no clients; cleared by unplugging the charger (the next plug-in tries again), and force mode lifts it too. ② **share QR** — a new card on the Devices tab; guests scan to join, the passphrase is read from the SoftAp config store (`dumpsys` redacts it), and non-ASCII SSIDs are UTF-8 encoded. ③ **pause internet** — unlike "kick", it only cuts WAN and keeps the LAN (separate `AH_PAUSE` chain, works with the allow-list off), one button per client. Also fixed: `ap_ip()` picked the carrier's DHCP address (wrong subnet), and `netmon` mistook the VPN state file's routing-table id for a DNS server. See [15 §7](docs/15-advanced.md) |
@@ -206,4 +207,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-04 (v1.30)*
+*Last updated: 2026-12-04 (v1.31)*

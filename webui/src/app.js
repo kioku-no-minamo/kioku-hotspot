@@ -198,6 +198,7 @@ async function switchTab(id) {
   if (id === 'dev' && (!S.dev || !S.net)) refreshDev();   // 配置页可能只拉了 dev，流量还得补
   if (id === 'cfg' && !S.cfg) loadCfg();
   if (id === 'cfg' && !S.dev) refreshDev(false);   // 备份列表的数据在 dev 里，不用拉流量
+  if (id === 'cfg' && !S.about) refreshAbout();    // 「关于」要版本/作者/仓库
   if (id === 'log') refreshLog();
 }
 
@@ -616,7 +617,8 @@ function cfgView() {
       ? html`<p class="small muted" style="text-align:center;margin:8px 0 0">还没有改动</p>`
       : nothing}
 
-    ${backupCard()}`;
+    ${backupCard()}
+    ${aboutCard()}`;
 }
 
 /* ================================================================ 视图：设备 -- */
@@ -960,15 +962,50 @@ function statusSummary() {
 
 let eggTaps = 0;          // 连点标题的次数（彩蛋）
 
+const DEMO_ABOUT = {
+  name: 'Auto Hotspot Trigger', author: 'kioku-no-minamo',
+  repo: 'https://github.com/kioku-no-minamo/kioku-hotspot', version: '1.30',
+  installed: '1796000000', seconds: 138374, sessions: 29, shell_lines: 3496, bundle_kb: 315,
+};
+
+async function refreshAbout() {
+  if (S.about) return;
+  S.about = inManager ? parseKV(await A.api('about')) : { ...DEMO_ABOUT };
+  paint();
+}
+
 async function openEgg() {
-  if (!S.about) {
-    S.about = inManager
-      ? parseKV(await A.api('about'))
-      : { version: '1.28', installed: '1796000000', seconds: 138374, sessions: 29, shell_lines: 3496, bundle_kb: 315 };
-  }
+  await refreshAbout();
   S.egg = true;
   eggTaps = 0;
   paint();
+}
+
+function repoShort(a) {
+  const r = String(a && a.repo || '').replace(/\.git$/, '');
+  return r ? r.split('/').pop() : '';
+}
+
+async function copyRepo() {
+  try { await navigator.clipboard.writeText(S.about.repo || ''); snack('已复制'); }
+  catch { snack('复制失败'); }
+}
+
+/* 配置页底部的「关于」：项目名、版本、作者、仓库都在这里 */
+function aboutCard() {
+  const a = S.about;
+  if (!a) return nothing;
+  const short = repoShort(a);
+  return html`
+    <div class="card outlined">
+      <div class="card-head"><h2>${ic('info', 20)}${t('关于')}</h2>
+        <span class="sub">${short || ''}</span>
+      </div>
+      ${kvRow(t('版本'), html`<span class="mono">${a.version || '—'}</span>`)}
+      ${kvRow(t('作者'), html`<span class="mono">${a.author || '—'}</span>`)}
+      ${a.repo ? html`<p class="small muted" style="margin:0;word-break:break-all;user-select:text">${a.repo}</p>
+        <md-text-button @click=${copyRepo}>${ic('copy', 18, 'icon')}${t('复制')}</md-text-button>` : nothing}
+    </div>`;
 }
 
 function tapTitle() {

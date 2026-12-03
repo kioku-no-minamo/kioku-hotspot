@@ -298,6 +298,7 @@ const DICT = {
   '外网已暂停': ['Internet paused','インターネット停止中'],
   '空闲自动关闭': ['Idle auto-off','アイドルで自動停止'],
   '外观': ['Appearance','外観'],
+  '作者': ['Author','作者'],
   '自动：跟随系统深浅色。': ['Auto follows the system light/dark setting.','自動はシステムの明暗設定に従います。'],
   /* ---- 彩蛋 ---- */
   '关于': ['About','このアプリについて'], '你点了 7 下': ['You tapped 7 times','7 回タップしました'],
