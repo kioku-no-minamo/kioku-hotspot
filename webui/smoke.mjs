@@ -94,11 +94,18 @@ function cjkNodes() {
 }
 const tabBtns = document.querySelectorAll('.nav-tab');
 const leaks = [];
+const tabBroken = [];
 for (let i = 0; i < tabBtns.length; i++) {
+  const want = tabBtns[i].querySelector('.label')?.textContent.trim();
   tabBtns[i].click();
   await new Promise((r) => setTimeout(r, 250));
-  for (const t of cjkNodes()) leaks.push(`${tabBtns[i].textContent.trim()}: ${JSON.stringify(t)}`);
+  // 渲染如果抛异常，整棵树的更新会中断，顶栏标题就还停在上一页
+  const got = document.querySelector('.top-bar h1')?.textContent.trim();
+  if (!got || got !== want) tabBroken.push(`${want} → ${got}`);
+  for (const t of cjkNodes()) leaks.push(`${want}: ${JSON.stringify(t)}`);
 }
+console.log('页签切换:', tabBroken.length ? `✗ ${tabBroken.join(', ')}` : '✓ 每个页签都能渲染');
+if (tabBroken.length) process.exitCode = 1;
 console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : `✓ ${tabBtns.length} 个页面均无中文残留`);
 if (leaks.length) { leaks.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
 

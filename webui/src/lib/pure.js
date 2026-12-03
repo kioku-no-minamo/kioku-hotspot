@@ -1,5 +1,5 @@
 /* 纯函数：从原版 index.html 原样抽出，仅把 trNode 换成 i18n 的 t() */
-import { t } from './i18n.js';
+import { t, curLang } from './i18n.js';
 
 export function parseKV(text) {
   const o = {};
