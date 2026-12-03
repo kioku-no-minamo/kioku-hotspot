@@ -23,6 +23,7 @@ const TABS = [
   { id: 'ctrl',   icon: 'tune',     label: '控制' },
   { id: 'cfg',    icon: 'dns',      label: '配置' },
   { id: 'dev',    icon: 'memory',   label: '设备' },
+  { id: 'net',    icon: 'chart',    label: '流量' },
   { id: 'log',    icon: 'terminal', label: '日志' },
 ];
 
@@ -32,6 +33,7 @@ const S = {
   theme: 'auto',
   st: null,
   dev: null,
+  net: null,
   cfg: null,
   edits: {},
   logText: '',
@@ -153,12 +155,19 @@ async function refreshLog() {
   paint();
 }
 
+async function refreshNet() {
+  if (!inManager) { S.net = demoNet(); paint(); return; }
+  S.net = parseNet(await A.api('net'));
+  paint();
+}
+
 async function switchTab(id) {
   S.tab = id;
   paint();
   if (id === 'status' && !S.st) refreshStatus();
   if (id === 'ctrl' && !S.st) refreshStatus();
   if (id === 'dev' && !S.dev) refreshDev();
+  if (id === 'net' && !S.net) refreshNet();
   if (id === 'cfg' && !S.cfg) loadCfg();
   if (id === 'log') refreshLog();
 }
@@ -710,6 +719,79 @@ function devView() {
     </div>`;
 }
 
+/* ================================================================ 视图：流量 -- */
+function parseNet(txt) {
+  const out = { cli: [], dom: [], sum: [0, 0] };
+  let sect = '';
+  String(txt || '').split('\n').forEach((line) => {
+    line = line.replace(/\r/g, '').trim();
+    if (!line) return;
+    if (line.charAt(0) === '#') { sect = line.slice(1); return; }
+    const p = line.split('|');
+    const up = +p[2] || 0, down = +p[3] || 0;
+    if (sect === 'cli' && p[0] === 'cli') out.cli.push([p[1], up, down]);
+    else if (sect === 'dom' && p[0] === 'dom') out.dom.push([p[1], up, down]);
+    else if (sect === 'sum' && p[0] === 'sum') out.sum = [up, down];
+  });
+  return out;
+}
+
+async function resetNet() {
+  if (!inManager) return snack('预览模式，不执行');
+  const ok = await confirmDlg('清空流量统计', '只删除今天的流量记录，不动 config.conf 与日志。');
+  if (!ok) return;
+  await act(async () => { await A.apiRaw('netreset'); await refreshNet(); }, '正在清空…');
+}
+
+function netView() {
+  if (!S.net) return loading();
+  const n = S.net;
+  const bar = (up, down) => html`<span class="small muted">${t('下行')} ${fmtSize(down)} · ${t('上行')} ${fmtSize(up)}</span>`;
+  return html`
+    <div class="card hero">
+      <div class="row" style="align-items:flex-start">
+        <div style="flex:1;min-width:0">
+          <div class="cap">${t('今日流量')}</div>
+          <div class="big">${fmtSize(n.sum[0] + n.sum[1])}</div>
+          <div class="cap">${t('含热点所有客户端，按天重置')}</div>
+        </div>
+      </div>
+      <div class="hero-grid">
+        <div class="hero-cell"><div class="k">${t('下行')}</div><div class="v">${fmtSize(n.sum[1])}</div></div>
+        <div class="hero-cell"><div class="k">${t('上行')}</div><div class="v">${fmtSize(n.sum[0])}</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>${t('按客户端')}</h2><span class="sub">${t(`${n.cli.length} 台`)}</span></div>
+      ${n.cli.length
+        ? n.cli.map(([mac, up, down]) => kvRow(html`<span class="mono">${mac}</span>`, bar(up, down)))
+        : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>${t('按域名（近似）')}</h2><span class="sub">Top ${n.dom.length}</span></div>
+      ${n.dom.length
+        ? n.dom.map(([d, up, down]) => kvRow(
+            html`<span class="mono" style="word-break:break-all">${d}</span>`, bar(up, down)))
+        : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
+      <p class="small muted" style="margin:0">${t('按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。')}</p>
+      <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
+        @click=${resetNet}>${t('清空统计')}</md-text-button>
+    </div>`;
+}
+
+function demoNet() {
+  return {
+    cli: [['aa:bb:cc:11:22:33', 12_345_678, 234_567_890]],
+    dom: [
+      ['upos-sz-mirrorcos.bilivideo.com', 3_456_789, 123_456_789],
+      ['其它', 1_000_000, 2_000_000],
+    ],
+    sum: [4_456_789, 125_456_789],
+  };
+}
+
 /* ================================================================ 视图：日志 -- */
 function logView() {
   const lines = String(S.logText || '').split('\n');
@@ -768,6 +850,7 @@ function topBar() {
 function onRefresh() {
   if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus();
   else if (S.tab === 'dev') refreshDev();
+  else if (S.tab === 'net') refreshNet();
   else if (S.tab === 'cfg') loadCfg();
   else refreshLog();
 }
@@ -830,7 +913,7 @@ function snackBar() {
 const a0 = (a) => (typeof a === 'string' ? a : a.label);
 
 /* ================================================================ 渲染 -- */
-const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, log: logView };
+const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, net: netView, log: logView };
 
 function paint() {
   const root = document.getElementById('app');

@@ -262,6 +262,61 @@ portal_line=状态: 未运行
 
 > 白名单**默认是关的**：知道热点密码就能上网，跟以前一样。想「只认自己人」再去 WebUI 里打开开关。
 
+## 6. 流量统计（每客户端 / 按域名近似）
+
+WebUI 的「流量」页，后端是 `tools/netmon.sh`，守护每轮（`POLL_INTERVAL`）调一次 `tick`。
+
+### 两层数据
+
+| 层 | 数据 | 来源 | 精度 |
+| :--- | :--- | :--- | :--- |
+| L0 | 每台客户端的上/下行字节 | `iw dev <if> station dump` 的 `rx/tx bytes`，按天求增量 | 精确 |
+| L1 | 域名排行 + 每域名字节 | `conntrack` 的 `bytes=` × 本地 dnsmasq 记下的「域名 → IP」 | **近似** |
+
+为什么 L1 只能是近似：一个 TLS / HTTP2 连接可以承载多个域名，QUIC / HTTP3 和 ECH 根本不给明文域名，
+CDN 还共享 IP。所以它适合回答「今天谁吃得多」，不适合当计费依据。
+
+### L1 是怎么接上的
+
+1. `nf_conntrack_acct` 打开后，`/proc/net/nf_conntrack` 每条流都带 `packets= / bytes=`（两个方向各一份）；
+2. 起一台**只做记录**的 dnsmasq（`/system/bin/dnsmasq`，端口 5353，监听热点网关地址），
+   把客户端的 DNS 用 `iptables -t nat` 的 DNAT 引到它，日志里就有 `query/reply`；
+3. `tick` 解析日志得到「域名 → IP」，把 conntrack 里按 IP 累加的字节归到域名上。
+
+VPN 共享开着时，代理的上游会自动切到 `auto_hotspot.vpn` 里记录的隧道 DNS，避免 DNS 泄漏到蜂窝。
+
+### 命令
+
+```bash
+sh tools/netmon.sh status        # 开关 / 记录数 / 代理状态
+sh tools/netmon.sh report        # 给 WebUI 的原始输出（#cli / #dom / #sum）
+sh tools/netmon.sh dns on|off    # 手动开关域名统计用的代理
+sh tools/netmon.sh reset         # 清空当天的统计
+```
+
+### 配置
+
+| 键 | 默认 | 说明 |
+| :--- | :--- | :--- |
+| `NETMON` | `1` | 总开关，关掉就完全不采集 |
+| `NETMON_DNS` | `1` | 是否做域名级统计（会多一个常驻 dnsmasq） |
+| `NETMON_KEEP_DAYS` | `30` | 日文件保留天数 |
+
+### 数据位置
+
+```
+/data/local/tmp/ah_net/YYYY-MM-DD.tsv     mac  上行  下行
+/data/local/tmp/ah_net/ip-YYYY-MM-DD.tsv  IP   上行  下行
+/data/local/tmp/ah_net/dns.tsv            IP   域名
+/data/local/tmp/ah_net/dns.log            dnsmasq 查询日志（每天清空一次）
+```
+
+### 注意
+
+- 客户端开了 DoH / DoT 时，域名统计看不到它的查询，那部分流量会落到「其它」；
+- 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以只留 L0；
+- 这台 dnsmasq 是**我们自己的**，netd 那台仍然负责正常的网络解析，两者端口不同（5353 vs 53）。
+
 ## 与守护的集成
 
 | 时机 | 动作 |

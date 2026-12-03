@@ -42,7 +42,7 @@ const tabs = document.querySelectorAll('.nav-tab');
 tabs[1].click();
 await new Promise((r) => setTimeout(r, 300));
 console.log('控制页卡片:', document.querySelectorAll('.card').length, '| 开关:', document.querySelectorAll('md-switch').length, '| 按钮:', document.querySelectorAll('md-filled-button,md-filled-tonal-button,md-outlined-button').length);
-tabs[4].click();
+tabs[tabs.length - 1].click();
 await new Promise((r) => setTimeout(r, 300));
 console.log('切到日志后卡片数:', document.querySelectorAll('.card').length);
 console.log('active tab:', document.querySelector('.nav-tab.active .label')?.textContent);
@@ -94,12 +94,12 @@ function cjkNodes() {
 }
 const tabBtns = document.querySelectorAll('.nav-tab');
 const leaks = [];
-for (let i = 0; i < 5; i++) {
+for (let i = 0; i < tabBtns.length; i++) {
   tabBtns[i].click();
   await new Promise((r) => setTimeout(r, 250));
   for (const t of cjkNodes()) leaks.push(`${tabBtns[i].textContent.trim()}: ${JSON.stringify(t)}`);
 }
-console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : '✓ 5 个页面均无中文残留');
+console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : `✓ ${tabBtns.length} 个页面均无中文残留`);
 if (leaks.length) { leaks.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
 
 // 中文界面必须还是中文（换语言是整棵树重建，静态文案也要跟着回中文）
@@ -107,7 +107,8 @@ document.querySelector('.top-bar md-icon-button').click(); // auto -> zh
 await new Promise((r) => setTimeout(r, 300));
 const zhOk = /[\u4e00-\u9fff]/.test(document.getElementById('app').textContent);
 // 日志行是英文源文，中文界面下必须被 LOG_RULES 翻回来
-document.querySelectorAll('.nav-tab')[4].click();
+const logTab = document.querySelectorAll('.nav-tab');
+logTab[logTab.length - 1].click();
 await new Promise((r) => setTimeout(r, 300));
 const zhLog = document.querySelector('.log-box')?.textContent || '';
 const zhLogOk = /[\u4e00-\u9fff]/.test(zhLog);
@@ -146,7 +147,7 @@ if (!flds().length) {
 }
 
 // ---- 日志页：每行必须是独立 <span>（join 成字符串会变成 [object Object]）----
-tabBtns[4].click();
+tabBtns[tabBtns.length - 1].click();
 await new Promise((r) => setTimeout(r, 300));
 const logText = document.querySelector('.log-box')?.textContent ?? '';
 const logLines = document.querySelectorAll('.log-box pre span').length;

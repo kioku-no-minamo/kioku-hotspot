@@ -1,0 +1,284 @@
+#!/system/bin/sh
+# tools/netmon.sh —— 热点流量统计
+#
+#   L0：每台客户端的上/下行字节（iw station dump 的累计计数，按天求增量）
+#   L1：按域名近似统计 —— conntrack 计费(bytes=) 拿到每条流的水量，
+#       本地 dnsmasq 记下「域名 → IP」，报告时把 IP 的水量归到域名上。
+#
+# 为什么 L1 是"近似"：一个 TLS/HTTP2 连接可能承载多个域名，QUIC 和 ECH
+# 也看不到 SNI，CDN 还是共享 IP。所以只承诺"域名排行 + 量级"，不承诺精确。
+#
+# 数据目录 /data/local/tmp/ah_net/
+#   <day>.tsv        mac<TAB>rx<TAB>tx        当天每个客户端的增量
+#   ip-<day>.tsv     ip<TAB>tx<TAB>rx         当天每个对端 IP 的增量
+#   dns.tsv          ip<TAB>domain            域名 → IP（全量，去重）
+#   state            mac rx tx                上次见到的累计值
+#   ct.state         key tx rx                上次见到的 conntrack 字节
+#   dns.log          dnsmasq 的 stderr（查询/应答日志）
+#   dns.off          已经解析到第几行
+#   dns.pid / dns.up 代理进程与当前上游
+#
+# 用法：
+#   netmon.sh tick            守护每轮调用（幂等，增量累加）
+#   netmon.sh report [天数]   给 WebUI 用（默认 1 天）
+#   netmon.sh dns on|off      手动开关域名统计的代理
+#   netmon.sh status          一眼看状态
+#   netmon.sh reset           清空统计（不删 dns.tsv）
+MODDIR=$(cd "${0%/*}/.." && pwd)
+[ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+
+: "${NETMON:=1}"
+: "${NETMON_DNS:=1}"
+: "${NETMON_KEEP_DAYS:=30}"
+: "${NETMON_DNS_PORT:=5353}"
+
+DIR=/data/local/tmp/ah_net
+DNSLOG="$DIR/dns.log"
+DNSPID="$DIR/dns.pid"
+DNSOFF="$DIR/dns.off"
+DNSUP="$DIR/dns.up"
+VPNSTATE=/data/local/tmp/auto_hotspot.vpn
+LOG=/data/local/tmp/auto_hotspot.log
+
+mkdir -p "$DIR" 2>/dev/null
+log() { echo "[$(date '+%m-%d %H:%M:%S')] [net] $*" >> "$LOG"; }
+
+ap_iface() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
+    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+}
+# 优先用配置里的固定别名（192.168.1.1）—— 接口上还有运营商 DHCP 的地址，
+# 拿错了网段，conntrack 里一条都匹配不上
+ap_addr() {
+  local ifc="$1" want="${PHONE_ALIAS_IP:-192.168.1.1}" a addrs
+  addrs=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+  for a in $addrs; do [ "$a" = "$want" ] && { echo "$a"; return 0; }; done
+  echo "$addrs" | head -1
+}
+subnet_of() {  # 192.168.1.1 → 192.168.1.
+  echo "$1" | awk -F. '{print $1"."$2"."$3"."}'
+}
+
+# ---------------------------------------------------------------- L0：客户端
+tick_clients() {
+  local ifc day
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
+  day=$(date +%Y-%m-%d)
+  iw dev "$ifc" station dump 2>/dev/null | awk \
+      -v ST="$DIR/state" -v DAY="$DIR/$day.tsv" '
+    function out(mac, rx, tx,   drx, dtx) {
+      if (!(mac in last_rx)) { drx = rx; dtx = tx }
+      else if (rx >= last_rx[mac] && tx >= last_tx[mac]) { drx = rx - last_rx[mac]; dtx = tx - last_tx[mac] }
+      else { drx = rx; dtx = tx }                  # 断开重连 → 计数归零
+      day_rx[mac] += drx; day_tx[mac] += dtx
+      cur_rx[mac] = rx; cur_tx[mac] = tx
+    }
+    BEGIN {
+      while ((getline l < ST) > 0) { split(l, a, " "); last_rx[a[1]] = a[2]; last_tx[a[1]] = a[3] }
+      close(ST)
+      while ((getline l < DAY) > 0) { split(l, a, "\t"); day_rx[a[1]] = a[2]; day_tx[a[1]] = a[3] }
+      close(DAY)
+    }
+    /^Station/ { mac = $2; rx = ""; tx = "" }
+    /rx bytes:/ { rx = $3 + 0 }
+    /tx bytes:/ { tx = $3 + 0; if (mac != "" && rx != "") out(mac, rx, tx); mac = "" }
+    END {
+      printf "" > ST
+      for (m in cur_rx) printf "%s %s %s\n", m, cur_rx[m], cur_tx[m] > ST
+      close(ST)
+      printf "" > DAY
+      for (m in day_rx) printf "%s\t%s\t%s\n", m, day_rx[m], day_tx[m] > DAY
+      close(DAY)
+    }'
+}
+
+# ---------------------------------------------------------------- L1：按 IP 计流
+tick_flows() {
+  local ifc addr pre day
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
+  addr=$(ap_addr "$ifc"); [ -z "$addr" ] && return 0
+  pre=$(subnet_of "$addr")
+  day=$(date +%Y-%m-%d)
+  [ -r /proc/net/nf_conntrack ] || return 0
+  awk -v ST="$DIR/ct.state" -v DAY="$DIR/ip-$day.tsv" -v PRE="$pre" '
+    BEGIN {
+      while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3] }
+      close(ST)
+      while ((getline l < DAY) > 0) { split(l, a, "\t"); dtx[a[1]] = a[2]; drx[a[1]] = a[3] }
+      close(DAY)
+    }
+    /bytes=/ {
+      n = 0; delete f
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^src=/)   { n++; f[n, "src"] = substr($i, 5) }
+        if ($i ~ /^sport=/) f[n, "sp"] = substr($i, 7)
+        if ($i ~ /^dst=/)   f[n, "dst"] = substr($i, 5)
+        if ($i ~ /^dport=/) f[n, "dp"] = substr($i, 7)
+        if ($i ~ /^bytes=/) f[n, "b"]  = substr($i, 7) + 0
+      }
+      if (n < 2) next
+      if (index(f[1, "src"], PRE) != 1) next      # 只算热点侧发起的
+      key = $3 ":" f[1, "src"] ":" f[1, "sp"] "-" f[1, "dst"] ":" f[1, "dp"]
+      ob = f[1, "b"]; rb = f[2, "b"]
+      if (key in last_t) {
+        if (ob >= last_t[key] && rb >= last_r[key]) { dt = ob - last_t[key]; dr = rb - last_r[key] }
+        else { dt = ob; dr = rb }
+      } else { dt = ob; dr = rb }
+      cur_t[key] = ob; cur_r[key] = rb
+      peer = f[1, "dst"]
+      dtx[peer] += dt; drx[peer] += dr
+    }
+    END {
+      printf "" > ST
+      for (k in cur_t) printf "%s %s %s\n", k, cur_t[k], cur_r[k] > ST
+      close(ST)
+      printf "" > DAY
+      for (p in dtx) printf "%s\t%s\t%s\n", p, dtx[p], drx[p] > DAY
+      close(DAY)
+    }' /proc/net/nf_conntrack 2>/dev/null
+}
+
+# ---------------------------------------------------------------- L1：DNS 代理
+dns_upstream() {
+  # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
+  if [ -f "$VPNSTATE" ]; then
+    local d; d=$(cut -d'|' -f4 "$VPNSTATE" 2>/dev/null)
+    case "$d" in ''|auto|off) ;; *) echo "$d"; return 0 ;; esac
+  fi
+  echo "127.0.0.1"
+}
+
+dns_stop() {
+  local p
+  if [ -f "$DNSPID" ]; then p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; fi
+  rm -f "$DNSPID"
+  local ifc; ifc=$(ap_iface)
+  if [ -n "$ifc" ]; then
+    iptables -t nat -D PREROUTING -i "$ifc" -p udp --dport 53 \
+      -j DNAT --to "$(ap_addr "$ifc"):$NETMON_DNS_PORT" 2>/dev/null
+    iptables -t nat -D PREROUTING -i "$ifc" -p tcp --dport 53 \
+      -j DNAT --to "$(ap_addr "$ifc"):$NETMON_DNS_PORT" 2>/dev/null
+  fi
+}
+
+dns_start() {
+  local ifc addr up want
+  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
+  addr=$(ap_addr "$ifc"); [ -z "$addr" ] && return 0
+  up=$(dns_upstream)
+  [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
+  # 上游变了（VPN 开关）→ 重启代理
+  if [ -f "$DNSPID" ] && kill -0 "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null; then
+    [ "$want" = "$up" ] && return 0
+    kill "$(cat "$DNSPID")" 2>/dev/null
+  fi
+  [ -x /system/bin/dnsmasq ] || return 0
+  : > "$DNSLOG"
+  echo 0 > "$DNSOFF"
+  # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
+  /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
+      --listen-address="$addr" --bind-interfaces --no-resolv \
+      --server="$up#53" --log-queries --user=root \
+      >> "$DNSLOG" 2>&1 &
+  echo "$!" > "$DNSPID"
+  sleep 1
+  echo "$up" > "$DNSUP"
+  iptables -t nat -C PREROUTING -i "$ifc" -p udp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null \
+    || iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
+  iptables -t nat -C PREROUTING -i "$ifc" -p tcp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null \
+    || iptables -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
+  log "dns proxy started (port $NETMON_DNS_PORT, upstream $up)"
+}
+
+# 解析 dnsmasq 日志里新增的「域名 → IP」
+tick_dns() {
+  local n total size
+  # 日志和映射表都要有上限：代理连续跑几天，dnsmasq 的 stderr 会一直长
+  if [ -f "$DNSLOG" ]; then
+    size=$(wc -c < "$DNSLOG" 2>/dev/null); : "${size:=0}"
+    if [ "$size" -gt 4194304 ]; then
+      dns_stop; dns_start
+      return 0
+    fi
+  fi
+  if [ -f "$DIR/dns.tsv" ]; then
+    n=$(wc -l < "$DIR/dns.tsv" 2>/dev/null); : "${n:=0}"
+    if [ "$n" -gt 20000 ]; then
+      tail -n 10000 "$DIR/dns.tsv" > "$DIR/.dns.tmp" 2>/dev/null && mv -f "$DIR/.dns.tmp" "$DIR/dns.tsv"
+    fi
+  fi
+  [ -f "$DNSLOG" ] || return 0
+  n=$(cat "$DNSOFF" 2>/dev/null); : "${n:=0}"
+  total=$(wc -l < "$DNSLOG" 2>/dev/null); : "${total:=0}"
+  [ "$total" -le "$n" ] && return 0
+  tail -n "+$((n + 1))" "$DNSLOG" 2>/dev/null | awk '
+    $1 == "dnsmasq:" && ($2 == "reply" || $2 == "cached") && $4 == "is" && $5 ~ /^[0-9a-fA-F.:]+$/ {
+      print $5 "\t" $3
+    }' >> "$DIR/dns.tsv"
+  echo "$total" > "$DNSOFF"
+}
+
+# ---------------------------------------------------------------- 报告
+# 输出约定：up=客户端发出去的（上行），down=客户端收到的（下行）
+report() {
+  local days="${1:-1}" day
+  day=$(date +%Y-%m-%d)
+  echo "#cli"
+  [ -f "$DIR/$day.tsv" ] && awk -F'\t' '{printf "cli|%s|%s|%s\n", $1, $2, $3}' "$DIR/$day.tsv"
+  echo "#dom"
+  if [ -f "$DIR/ip-$day.tsv" ] && [ -f "$DIR/dns.tsv" ]; then
+    awk -F'\t' '
+      FNR == NR { ip2dom[$1] = $2; next }
+      { dom = ($1 in ip2dom) ? ip2dom[$1] : "其它"; up[dom] += $2; down[dom] += $3 }
+      END { for (d in up) printf "dom|%s|%s|%s\n", d, up[d], down[d] }
+    ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -30
+  fi
+  echo "#sum"
+  [ -f "$DIR/ip-$day.tsv" ] && awk -F'\t' '
+    { up += $2; down += $3 }
+    END { printf "sum|%d|%d\n", up, down }
+  ' "$DIR/ip-$day.tsv"
+}
+
+prune() {
+  # 只保留最近 N 天
+  [ -d "$DIR" ] || return 0
+  find "$DIR" -name '*.tsv' -mtime +"$NETMON_KEEP_DAYS" -delete 2>/dev/null
+}
+
+dns_status() {
+  if [ -f "$DNSPID" ] && kill -0 "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null; then
+    echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=$(cat "$DNSUP" 2>/dev/null)"
+  else
+    echo "DNS 代理 未运行"
+  fi
+}
+
+case "${1:-tick}" in
+  tick)
+    [ "$NETMON" = "1" ] || exit 0
+    dns_start
+    tick_clients
+    tick_flows
+    tick_dns
+    prune
+    ;;
+  report)  shift; report "${1:-1}" ;;
+  dns)
+    case "${2:-status}" in
+      on)  NETMON_DNS=1 dns_start; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
+      off) dns_stop; echo "dns proxy stopped" ;;
+      *)   dns_status ;;
+    esac ;;
+  status)
+    echo "开关      NETMON=$NETMON DNS=$NETMON_DNS 保留 ${NETMON_KEEP_DAYS} 天"
+    echo "数据目录  $DIR"
+    echo "客户端    $(wc -l < "$DIR/$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 条记录"
+    echo "流        $(wc -l < "$DIR/ip-$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 个对端 IP"
+    echo "域名映射  $(cut -f2 "$DIR/dns.tsv" 2>/dev/null | sort -u | wc -l) 个域名"
+    dns_status ;;
+  reset) rm -f "$DIR"/*.tsv "$DIR"/state "$DIR"/ct.state; echo "已清空" ;;
+  *) echo "用法: netmon.sh tick|report [天]|dns on|off|status|status|reset" >&2; exit 2 ;;
+esac

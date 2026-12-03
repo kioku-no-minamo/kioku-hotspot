@@ -25,11 +25,12 @@ import globe from '@material-design-icons/svg/filled/language.svg?raw';
 import copy from '@material-design-icons/svg/filled/content_copy.svg?raw';
 import list from '@material-design-icons/svg/filled/list.svg?raw';
 import dnslocked from '@material-design-icons/svg/filled/dns.svg?raw';
+import chart from '@material-design-icons/svg/filled/bar_chart.svg?raw';
 
 const GLYPHS = {
   bolt, tune, info, more: moreVert, refresh, check, close,
   chevron: chevronRight, terminal, shield, save, power, memory,
-  play, delete: del, add, up, down, warn, lock, globe, copy, list, dns: dnslocked,
+  play, delete: del, add, up, down, warn, lock, globe, copy, list, dns: dnslocked, chart,
 };
 
 /** 从完整 svg 里取出内部路径 */

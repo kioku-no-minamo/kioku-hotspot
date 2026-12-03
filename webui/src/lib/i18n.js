@@ -287,6 +287,19 @@ const DICT = {
      'config.conf、clients.allow、portfwd.conf をバックアップします（ホットスポットのパスワードと正確な座標を含みます）。'],
   '频段': ['Band','バンド'], '还没有改动': ['No changes yet','まだ変更はありません'],
   '不限制': ['No limit','制限なし'], '温度不限': ['Temperatures: no limit','温度：制限なし'],
+  /* ---- 流量页 ---- */
+  '流量': ['Traffic','通信量'], '今日流量': ['Traffic today','本日の通信量'],
+  '含热点所有客户端，按天重置': ['All hotspot clients combined; resets daily','ホットスポット全体・毎日リセット'],
+  '下行': ['Down','下り'], '上行': ['Up','上り'],
+  '按客户端': ['By client','クライアント別'], '按域名（近似）': ['By domain (approx.)','ドメイン別（概算）'],
+  '按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。':
+    ['Domain figures are approximate: one connection can carry several domains, QUIC / ECH hides the name, and CDNs share IPs.',
+     'ドメイン別は概算です：1 本の接続が複数ドメインを運ぶことがあり、QUIC / ECH では名前が見えず、CDN は IP を共有します。'],
+  '清空统计': ['Reset stats','統計を消去'], '清空流量统计': ['Clear traffic stats','通信統計を消去'],
+  '只删除今天的流量记录，不动 config.conf 与日志。':
+    ['Deletes today\'s traffic records only; config.conf and logs stay untouched.',
+     '本日の通信記録だけを削除します（config.conf とログはそのまま）。'],
+  '正在清空…': ['Clearing…','消去中…'], '其它': ['Other','その他'],
 
 };
 

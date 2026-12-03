@@ -163,6 +163,8 @@ clients_clear() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients
 portfwd_apply() { [ "${PORTFWD_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" apply >/dev/null 2>&1; }
 portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1; }
 stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh" ] && sh "$MODDIR/tools/stats.sh" tick >/dev/null 2>&1; }
+# 流量统计：L0 每客户端 / L1 按域名（近似），见 tools/netmon.sh
+netmon_tick()   { [ "${NETMON:-1}" = "1" ] && [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" tick >/dev/null 2>&1; }
 
 # ---------------- 电池 ----------------
 # 输出: level|voltage_mV|current_mA|status|temp_raw
@@ -835,6 +837,7 @@ while true; do
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
   stats_tick
+  netmon_tick
     i=$((i+1))
     sleep "$POLL_INTERVAL"
     continue
@@ -902,6 +905,7 @@ while true; do
 
   [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
   stats_tick
+  netmon_tick
 
   i=$((i+1))
   if [ $((i % 20)) -eq 0 ]; then

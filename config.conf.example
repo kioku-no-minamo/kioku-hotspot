@@ -39,6 +39,15 @@ CLOSE_CONFIRM=2
 
 POLL_INTERVAL=30
 
+# ============ 流量统计（netmon.sh）============
+# 1 = 统计热点客户端的流量（WebUI「流量」页）
+NETMON=1
+# 1 = 额外做「按域名」的近似统计：起一台只做记录的 dnsmasq 截获客户端 DNS，
+#     再和 conntrack 的字节数按 IP 对齐。关掉就只看每台客户端的总量。
+NETMON_DNS=1
+# 流量记录保留天数
+NETMON_KEEP_DAYS=30
+
 # ============ 热点流量走 VPN（vpnshare.sh）============
 # auto = 检测到 Android 上有 VPN（tun*/wg*/ppp*/tap* 且带默认路由）时，自动把热点
 #        客户端的流量与 DNS 塞进 VPN；没有 VPN 时什么都不做。

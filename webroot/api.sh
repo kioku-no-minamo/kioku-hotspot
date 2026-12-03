@@ -16,6 +16,8 @@
 #   sh api.sh restart         # 重启守护（转 tools/restart.sh）
 #   sh api.sh vpn ...         # VPN 共享（转 tools/vpn.sh）
 #   sh api.sh pcip [MAC]      # 按 MAC 查 IP（转 tools/pcip.sh）
+#   sh api.sh net [天]        # 流量统计（转 tools/netmon.sh report）
+#   sh api.sh netreset        # 清空流量统计
 
 MOD=$(cd "${0%/*}/.." 2>/dev/null && pwd)
 [ -d "$MOD" ] || MOD=/data/adb/modules/auto_hotspot
@@ -245,6 +247,10 @@ do_devact() {
   esac
 }
 
+do_net() {
+  sh "$MOD/tools/netmon.sh" report "${1:-1}" 2>/dev/null
+}
+
 case "$1" in
   status)   do_status ;;
   config)   cat "$CFG" 2>/dev/null ;;
@@ -259,5 +265,8 @@ case "$1" in
   restart)  sh "$MOD/tools/restart.sh" ;;
   vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
+  net)      shift; do_net "${1:-1}" ;;
+  netreset) sh "$MOD/tools/netmon.sh" reset ;;
+  netdns)   shift; sh "$MOD/tools/netmon.sh" dns "${1:-status}" ;;
   *) echo "ERR 未知命令: $1"; exit 2 ;;
 esac
