@@ -2,6 +2,8 @@
 # 自动热点守护：充电+电量+温度+位置 条件满足时开启热点
 MODDIR=${0%/*}
 . "$MODDIR/config.conf"
+# 热点开着但连续 N 分钟没有客户端就自动关闭；0 / 留空 = 不启用
+: "${IDLE_OFF_MIN:=0}"
 
 LOG=/data/local/tmp/auto_hotspot.log
 OWNED=/data/local/tmp/auto_hotspot.owned          # 存在 => 热点由本脚本开启
@@ -12,6 +14,8 @@ DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
 TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器（uid 1000）
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 FORCE_FILE=/data/local/tmp/auto_hotspot.force     # 存在 => 强制模式（忽略所有条件）
+IDLE_FILE=/data/local/tmp/auto_hotspot.idle       # 空闲计时起点
+SUSPEND_FILE=/data/local/tmp/auto_hotspot.suspend # 空闲关闭后的挂起标记（拔充电器解除）
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
@@ -843,6 +847,24 @@ while true; do
     continue
   fi
 
+  # ---------- 空闲自动关闭后的挂起 ----------
+  # 只有"拔掉充电器"才解除：下次插上算新的一次使用，会重新尝试开热点
+  if [ -f "$SUSPEND_FILE" ]; then
+    case "$(cat /sys/class/power_supply/battery/status 2>/dev/null)" in
+      Discharging)
+        rm -f "$SUSPEND_FILE"
+        log "idle suspend cleared (charger removed)"
+        ;;
+      *)
+        if is_hotspot_on && [ -f "$OWNED" ]; then disable_hotspot; fi
+        log_group act "suspend" "· idle-off suspended, waiting for the charger to be removed"
+        stats_tick; netmon_tick
+        sleep "$POLL_INTERVAL"
+        continue
+        ;;
+    esac
+  fi
+
   ok=1
   reason=""
   check_charging || { ok=0; reason="charge"; }
@@ -889,6 +911,22 @@ while true; do
       fi
     else
       log_group act "idle-off" "· conditions not met, hotspot stays off"
+    fi
+  fi
+
+  # ---------- 空闲自动关闭 ----------
+  if [ "$ok" = "1" ] && is_hotspot_on && [ -f "$OWNED" ] && limit_on "$IDLE_OFF_MIN"; then
+    _ifc=$(ap_iface); _cnt=0
+    [ -n "$_ifc" ] && _cnt=$(iw dev "$_ifc" station dump 2>/dev/null | grep -c '^Station')
+    if [ "${_cnt:-0}" -gt 0 ]; then
+      rm -f "$IDLE_FILE"
+    else
+      _now=$(date +%s); _since=$(cat "$IDLE_FILE" 2>/dev/null)
+      [ -z "$_since" ] && { echo "$_now" > "$IDLE_FILE"; _since=$_now; }
+      if [ $((_now - _since)) -ge $((IDLE_OFF_MIN * 60)) ]; then
+        log "no client for ${IDLE_OFF_MIN} min, turning hotspot off (resumes after the charger is removed)"
+        disable_hotspot; touch "$SUSPEND_FILE"; rm -f "$IDLE_FILE"
+      fi
     fi
   fi
 

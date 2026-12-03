@@ -49,7 +49,9 @@ export const SCHEMA = [
   { id: 'beh', title: '行为', items: [
     { k: 'POLL_INTERVAL', label: '轮询间隔', unit: '秒', type: 'int' },
     { k: 'CLOSE_CONFIRM', label: '关闭确认轮数', unit: '轮', type: 'int',
-      hint: '非温度类条件连续失败几轮才关热点（防抖动）。' }
+      hint: '非温度类条件连续失败几轮才关热点（防抖动）。' },
+    { k: 'IDLE_OFF_MIN', label: '空闲自动关闭', unit: '分钟', type: 'int', def: '0',
+      hint: '连续这么久没有客户端就关热点；拔掉充电器后解除。0 = 不启用。' }
   ]},
   { id: 'vpn', title: '热点走 VPN', items: [
     { k: 'VPN_SHARE', label: '自动共享', type: 'enum',

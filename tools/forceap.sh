@@ -82,6 +82,7 @@ stop_ap() {
 case "$1" in
   on)
     : > "$FORCE"
+    rm -f /data/local/tmp/auto_hotspot.suspend   # 手动强制开启 = 解除空闲挂起
     echo "=== 强制模式：开热点（忽略所有条件） ==="
     start_ap
     if is_hotspot_on; then

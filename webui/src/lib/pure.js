@@ -61,7 +61,7 @@ export function vpnSummary(st) {
 }
 
 export function parseDev(text) {
-  const d = { kv: {}, sta: [], allow: [], block: [], pf: [], stats: [], bk: [], pl: [] };
+  const d = { kv: {}, sta: [], allow: [], block: [], pf: [], stats: [], bk: [], pl: [], pause: [] };
   let sect = 'kv';
   String(text || '').split('\n').forEach(function (line) {
     line = line.replace(/\r/g, '').trim();
@@ -78,6 +78,7 @@ export function parseDev(text) {
     else if (sect === 'stats') d.stats.push(v.split('|'));
     else if (sect === 'backup') d.bk.push(v.split('|'));
     else if (sect === 'portal') d.pl.push(v);
+    else if (sect === 'pause') d.pause.push(String(v).toLowerCase());
   });
   return d;
 }

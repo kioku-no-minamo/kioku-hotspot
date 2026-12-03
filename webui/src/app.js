@@ -9,6 +9,7 @@ import { inManager } from './ksu.js';
 import * as A from './api.js';
 import { t, tf, unit, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
 import { SCHEMA } from './lib/schema.js';
+import { qrSvg, wifiPayload } from './lib/qr.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
   fmtClock, fmtAge, fmtDur, fmtSize, haversine, unquote, fmtValue, logCls, esc as rawEsc,
@@ -34,6 +35,8 @@ const S = {
   dev: null,
   net: null,
   domAll: false,        // 域名列表默认只显示 Top10
+  wifi: null,           // 热点 SSID / 密码（分享二维码用）
+  qrOpen: false,
   cfg: null,
   edits: {},
   logText: '',
@@ -590,6 +593,7 @@ function devView() {
     ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>${t('预览模式：数据是示例。')}</div></div>` : nothing}
 
     ${netHero()}
+    ${shareCard()}
 
     <div class="card">
       <div class="card-head"><h2>客户端访问控制</h2>${badge(wl ? 'ok' : '', wl ? '白名单已开' : '白名单未开')}</div>
@@ -640,6 +644,7 @@ function devView() {
               const mac = String(s[0]).toLowerCase();
               const stt = devState(mac, d);
               const ok = stt === 'ok';
+              const paused = (d.pause || []).indexOf(mac) >= 0;
               return html`
                 <md-list-item>
                   <div slot="start" class="status-dot lg ${ok ? 'ok' : 'bad'}">
@@ -648,9 +653,12 @@ function devView() {
                   <div slot="headline" class="mono">${mac}</div>
                   <div slot="supporting-text">
                     ${t(`${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm`)}
+                    ${paused ? html`<div class="small muted">${t('外网已暂停')}</div>` : nothing}
                     ${netOf(mac) ? html`<div class="small muted">${t(`下行 ${fmtSize(netOf(mac)[1])} · 上行 ${fmtSize(netOf(mac)[0])}`)}</div>` : nothing}
                   </div>
                   <div slot="end" class="row" style="gap:2px">
+                    <md-icon-button @click=${() => devAct(paused ? 'unpause' : 'pause', mac)}
+                      aria-label=${t(paused ? '恢复外网' : '暂停外网')}>${ic(paused ? 'play' : 'pause', 18)}</md-icon-button>
                     ${ok ? nothing : html`<md-text-button @click=${() => devAct('allow', mac)}>允许</md-text-button>`}
                     ${stt === 'blocked'
                       ? html`<md-text-button @click=${() => devAct('unkick', mac)}>解封</md-text-button>`
@@ -766,6 +774,37 @@ function netOf(mac) {
   const m = String(mac || '').toLowerCase();
   const row = ((S.net && S.net.cli) || []).find((c) => String(c[0]).toLowerCase() === m);
   return row ? [row[1], row[2]] : null;
+}
+
+async function toggleQr() {
+  if (!S.qrOpen) {
+    if (!S.wifi) {
+      S.wifi = inManager
+        ? parseKV(await A.api('wifi'))
+        : { ssid: 'Demo-WiFi', security: '2', pass: 'demo1234' };
+    }
+  }
+  S.qrOpen = !S.qrOpen;
+  paint();
+}
+
+function shareCard() {
+  const w = S.wifi || {};
+  const payload = w.ssid ? wifiPayload(w.ssid, w.pass, w.security) : '';
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>${ic('qr', 20)}${t('分享热点')}</h2></div>
+      ${!S.qrOpen
+        ? html`<div class="row" style="align-items:center;gap:var(--space-4)">
+            <p class="small muted" style="flex:1;margin:0">${t('让客人扫码连接，不用念密码。')}</p>
+            <md-filled-tonal-button @click=${toggleQr}>${t('显示二维码')}</md-filled-tonal-button>
+          </div>`
+        : html`
+          <div class="qr-box">${payload ? unsafeHTML(qrSvg(payload, 4)) : nothing}</div>
+          ${kvRow('SSID', html`<span class="mono">${w.ssid || '—'}</span>`)}
+          ${kvRow(t('密码'), html`<span class="mono">${w.pass || '—'}</span>`)}
+          <md-text-button @click=${toggleQr}>${t('隐藏二维码')}</md-text-button>`}
+    </div>`;
 }
 
 function netHero() {
@@ -1002,6 +1041,7 @@ function demoDev() {
     '#sta', 'sta=aa:bb:cc:11:22:33|-48|120', 'sta=de:ad:be:ef:00:01|-61|8',
     '#allow', 'allow=aa:bb:cc:11:22:33',
     '#block', 'block=de:ad:be:ef:00:02|' + (now + 240),
+    '#pause', 'pause=de:ad:be:ef:00:01',
     '#portfwd', 'pf=1|tcp|8080|192.168.1.2|80',
     '#stats', 'st=2026-12-01|3600|3|5|120.5|38.2', 'st=2026-11-30|7200|6|4|240.1|39.0',
     '#backup', 'bk=ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),

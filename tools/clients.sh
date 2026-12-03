@@ -18,6 +18,8 @@ ALLOW=$MODDIR/clients.allow
 BLOCK=/data/local/tmp/ah_clients.block      # 每行：MAC 过期时间戳
 ACTIVE=/data/local/tmp/ah_block_active
 CHAIN=AH_CLIENTS
+PAUSE_CHAIN=AH_PAUSE                        # 只断外网、保留局域网
+PAUSE=/data/local/tmp/ah_clients.pause      # 每行一个 MAC
 V6=ip6tables                                # IPv4 链的 IPv6 镜像（见 apply 里的说明）
 NAT_CHAIN=AH_PORTAL
 PORTAL_PORT=${PORTAL_PORT:-8088}
@@ -37,12 +39,37 @@ ap_iface() {
 stations() { iw dev "$(ap_iface)" station dump 2>/dev/null | awk '/^Station/{print $2}'; }
 lc() { echo "$1" | tr 'A-Z' 'a-z'; }
 
+# 优先用配置里的固定别名（192.168.1.1）：接口上还有运营商 DHCP 的地址，
+# 取错了网段，暂停外网 / 受限页面的判断都会跟错
 ap_ip() {
-  local ifc; ifc=$(ap_iface); [ -z "$ifc" ] && return 1
-  ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1
+  local ifc want a addrs
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 1
+  want=${PHONE_ALIAS_IP:-192.168.1.1}
+  addrs=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+  for a in $addrs; do [ "$a" = "$want" ] && { echo "$a"; return 0; }; done
+  echo "$addrs" | head -1
 }
 
 # 计算"已连接但不在允许列表"的设备
+build_paused() { [ -f "$PAUSE" ] && grep -vE '^[[:space:]]*(#|$)' "$PAUSE" | tr 'A-Z' 'a-z'; }
+
+# 暂停外网：匹配源 MAC，目标是"非热点网段"才 DROP（局域网 / 手机服务照常）
+# 这条链不受白名单开关影响，clear() 也不会删它
+apply_pause() {
+  local ifc ip subnet m
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
+  ip=$(ap_ip); [ -z "$ip" ] && return 0
+  subnet=$(echo "$ip" | awk -F. '{print $1"."$2"."$3".0/24"}')
+  iptables -N $PAUSE_CHAIN 2>/dev/null
+  iptables -F $PAUSE_CHAIN 2>/dev/null
+  for m in $(build_paused); do
+    iptables -A $PAUSE_CHAIN -m mac --mac-source "$m" ! -d "$subnet" -j DROP 2>/dev/null
+  done
+  # 直达钩子必须排在 AH_CLIENTS 前面（白名单会 RETURN，先在它之前拦掉外网）
+  while iptables -D FORWARD -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null; do :; done
+  iptables -I FORWARD 1 -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null
+}
+
 build_blocked() {
   local mac m out=""
   for mac in $(stations); do
@@ -95,10 +122,12 @@ apply() {
   allowed=$(build_allowed)
   if ! policy_active; then
     clear
+    apply_pause          # 白名单关着，"暂停外网"照样生效
     return 0
   fi
 
   blocked=$(build_blocked)
+  paused=$(build_paused)
 
   # 白名单 + 开门户：未授权设备保留 DHCP/DNS，但 80 端口被转到受限页面
   if [ "${CLIENT_WHITELIST:-0}" = "1" ] && [ "${CLIENT_PORTAL:-1}" = "1" ] && [ -n "$blocked" ]; then
@@ -106,8 +135,10 @@ apply() {
     [ -n "$ip" ] && portal=1
   fi
 
-  sig="$ifc|$allowed|$blocked|$portal"
+  sig="$ifc|$allowed|$blocked|$portal|$paused"
   [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] && return 0
+
+  apply_pause
 
   # ---- filter 链 ----
   iptables -N $CHAIN 2>/dev/null
@@ -162,6 +193,9 @@ apply() {
     iptables -t nat -X $NAT_CHAIN 2>/dev/null
     [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" stop >/dev/null 2>&1
   fi
+
+  # AH_CLIENTS 刚被插到 FORWARD 第 1 条，把 pause 重新顶到它前面
+  apply_pause
 
   echo "$sig" > "$SIG"
   log "client policy applied: allow [${allowed:-none}] block [${blocked:-none}] (IPv4${has_v6:+IPv6})"
@@ -246,6 +280,18 @@ case "$1" in
       awk -v m="$(lc "$2")" '{ l=$0; gsub(/[ \t\r]/,"",l); if (tolower(l)!=m) print }' "$ALLOW" > "$ALLOW.t" && mv -f "$ALLOW.t" "$ALLOW"
     fi
     echo "已移出白名单: $(lc "$2")"; apply ;;
+  pause)
+    [ -z "$2" ] && { echo "用法: clients.sh pause <MAC>" >&2; exit 2; }
+    touch "$PAUSE"; echo "$(lc "$2")" >> "$PAUSE"
+    sort -u "$PAUSE" -o "$PAUSE" 2>/dev/null || { sort -u "$PAUSE" > "$PAUSE.t"; mv -f "$PAUSE.t" "$PAUSE"; }
+    echo "已暂停外网: $(lc "$2")"; apply ;;
+  unpause)
+    [ -z "$2" ] && { echo "用法: clients.sh unpause <MAC>" >&2; exit 2; }
+    if [ -f "$PAUSE" ]; then
+      awk -v m="$(lc "$2")" '{ l=$0; gsub(/[ \t\r]/,"",l); if (tolower(l)!=m) print }' "$PAUSE" > "$PAUSE.t" \
+        && mv -f "$PAUSE.t" "$PAUSE"
+    fi
+    echo "已恢复外网: $(lc "$2")"; apply ;;
   kick)
     [ -z "$2" ] && { echo "用法: clients.sh kick <MAC> [秒]" >&2; exit 2; }
     echo "$(lc "$2") $(( $(date +%s) + ${3:-300} ))" >> "$BLOCK"

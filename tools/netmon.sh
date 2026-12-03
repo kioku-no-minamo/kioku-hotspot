@@ -143,8 +143,13 @@ tick_flows() {
 dns_upstream() {
   # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
   if [ -f "$VPNSTATE" ]; then
-    local d; d=$(cut -d'|' -f4 "$VPNSTATE" 2>/dev/null)
-    case "$d" in ''|auto|off) ;; *) echo "$d"; return 0 ;; esac
+    # 格式：ts|tun|tbl|tblid|dns|ifc|cfg|nets —— DNS 在第 5 个字段，
+    # 第 4 个是路由表号（1068 之类），拿错会把 dnsmasq 指到不存在的服务器
+    local d; d=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null)
+    case "$d" in
+      ''|auto|off) ;;
+      *) echo "$d" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' && { echo "$d"; return 0; } ;;
+    esac
   fi
   echo "127.0.0.1"
 }

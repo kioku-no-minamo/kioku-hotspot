@@ -345,3 +345,57 @@ sh tools/netmon.sh reset         # 清空当天的统计
 | 被拦设备看不到提示页 | `sh tools/portal.sh status` 是否运行；`iptables -t nat -S AH_PORTAL` 是否有 DNAT；试的是不是 `https://`（只拦 80） |
 | 提示页能开但点不了链接 | 正常：页面里没有外部链接；它只是说明页，不是真正的登录门户 |
 | 拆白名单后还有残规则 | `iptables -S AH_CLIENTS`、`iptables -t nat -S AH_PORTAL`，都应为空；有就 `ah clients apply` 或 `ah restart` |
+
+---
+
+## 7. 空闲自动关闭 / 分享二维码 / 暂停外网（1.28）
+
+### 7.1 空闲自动关闭
+
+热点开着但连续 `IDLE_OFF_MIN` 分钟没有任何客户端，自动关掉。
+
+```
+IDLE_OFF_MIN=30      # 分钟；0 或留空 = 不启用
+```
+
+关掉之后进入**挂起**状态（`/data/local/tmp/auto_hotspot.suspend`），
+热点的条件判定整轮跳过。解除只有两种情况：
+
+- **拔掉充电器**（回到 `Discharging`）—— 下次插上算新的一次使用，会重新尝试；
+- `ah on`（强制模式）—— 手动接管，顺手清掉挂起标记。
+
+为什么不是"过 N 分钟自己再开"：没有热点就没有客户端，自动重开只会变成
+"开了关、关了开"的循环。绑定在"一次插电"上最符合直觉。
+
+### 7.2 分享二维码
+
+设备页的「分享热点」卡片，默认收起，点「显示二维码」才展开（展开时才去读配置）。
+
+- 二维码内容是标准 `WIFI:T:WPA;S:<ssid>;P:<pass>;;`，iOS / Android 相机都能直接连；
+- SSID 从 `dumpsys wifi` 读，**密码只能从 SoftAp 配置文件读** ——
+  `dumpsys` 里它是 `<non-empty>` 打码的：`/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml`；
+- 特殊字符（`\ ; , : "`）按规范反斜杠转义；
+- 纯前端生成（`qrcode-generator`），不联网、不依赖外部服务；
+- SSID 里的中文/emoji 走 UTF-8 —— 这个库默认按 Latin-1 取字节，会变乱码，
+  `src/lib/qr.js` 里把 `stringToBytes` 换成了 `TextEncoder`。
+
+### 7.3 暂停某台设备的互联网
+
+和「踢人」不同：踢人断开连接，暂停只是**断外网、保留局域网**。
+
+```bash
+sh tools/clients.sh pause  aa:bb:cc:dd:ee:ff
+sh tools/clients.sh unpause aa:bb:cc:dd:ee:ff
+```
+
+实现：独立链 `AH_PAUSE` 挂在 `FORWARD` 第 1 条（排在 `AH_CLIENTS` 之前），
+规则是「源 MAC 匹配 且 目标不在热点网段 → DROP」。所以：
+
+- 局域网访问（NAS、打印机、手机上的 8088 提示页）照常；
+- DNS 到网关是 INPUT，不受影响；
+- 白名单关着也生效（`apply()` 在 `!policy_active` 分支里也会建这条链）；
+- 名单存在 `/data/local/tmp/ah_clients.pause`，每行一个 MAC。
+
+> 顺手修了个老 bug：`ap_ip()` 原来取接口上的**第一个** inet 地址，而这台机器
+> 上它是运营商 DHCP 的 `10.162.225.126`，不是热点网段的 `192.168.1.1`。
+> 暂停规则和受限提示页的网段判断都会跟着错，现在优先用 `PHONE_ALIAS_IP`。

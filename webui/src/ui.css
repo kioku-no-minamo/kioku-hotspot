@@ -95,6 +95,10 @@ body {
   display: flex; justify-content: center; padding: 0 var(--space-4);
   pointer-events: none;
 }
+/* 分享二维码：SVG 自带白底，任何主题下都能扫 */
+.qr-box { display: flex; justify-content: center; padding: var(--space-2) 0; }
+.qr-box svg { width: 62%; max-width: 220px; height: auto; border-radius: var(--radius-md); }
+
 .dlg-body { font-size: var(--fs-body); line-height: var(--lh-body); }
 .val-strong { font-weight: 500; }
 .list-flat { background: transparent; padding: 0; }

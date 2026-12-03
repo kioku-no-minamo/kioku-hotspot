@@ -15,6 +15,7 @@
   "dependencies": {
     "@material-design-icons/svg": "^0.14.15",
     "@material/web": "^2.5.0",
-    "lit": "^3.3.3"
+    "lit": "^3.3.3",
+    "qrcode-generator": "^2.0.4"
   }
 }

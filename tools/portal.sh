@@ -23,7 +23,11 @@ ap_ip() {
     | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
     | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' ')
   [ -z "$ifc" ] && return 1
-  ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -1
+  local want a addrs
+  want=${PHONE_ALIAS_IP:-192.168.1.1}
+  addrs=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+  for a in $addrs; do [ "$a" = "$want" ] && { echo "$a"; return 0; }; done
+  echo "$addrs" | head -1
 }
 
 build_resp() {

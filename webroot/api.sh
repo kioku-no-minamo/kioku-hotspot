@@ -199,6 +199,11 @@ do_dev() {
       "$MOD/portfwd.conf" 2>/dev/null
   fi
 
+  echo "#pause"
+  if [ -f "$T/ah_clients.pause" ]; then
+    awk '!/^[[:space:]]*(#|$)/ { print "pause=" tolower($0) }' "$T/ah_clients.pause" 2>/dev/null
+  fi
+
   echo "#stats"
   for f in $(ls -1 "$T"/ah_stats/*.tsv 2>/dev/null | sort | tail -n 7); do
     set -- $(cat "$f" 2>/dev/null)
@@ -233,6 +238,8 @@ do_devact() {
     deny)      sh "$MOD/tools/clients.sh" deny "$1" ;;
     kick)      sh "$MOD/tools/clients.sh" kick "$1" "${2:-300}" ;;
     unkick)    sh "$MOD/tools/clients.sh" unkick "$1" ;;
+    pause)     sh "$MOD/tools/clients.sh" pause "$1" ;;
+    unpause)   sh "$MOD/tools/clients.sh" unpause "$1" ;;
     apply)     sh "$MOD/tools/clients.sh" apply ;;
     pfadd)     sh "$MOD/tools/portfwd.sh" add "$1" "$2" "$3" "$4" ;;
     pfdel)     sh "$MOD/tools/portfwd.sh" del "$1" ;;
@@ -245,6 +252,23 @@ do_devact() {
     statsreset) sh "$MOD/tools/stats.sh" reset ;;
     *) echo "ERR 未知动作: $a" ; exit 2 ;;
   esac
+}
+
+do_wifi() {
+  local tmp ssid sec pass
+  tmp=$T/ah_wifi_dump.txt
+  # dumpsys wifi 的输出有几 MB，塞进变量会撞 "Argument list too long"
+  dumpsys wifi > "$tmp" 2>/dev/null
+  ssid=$(sed -n 's/.*ssid = "\(.*\)" *$/\1/p' "$tmp" 2>/dev/null | head -1)
+  sec=$(sed -n 's/.*SecurityType = \([0-9]*\).*/\1/p' "$tmp" 2>/dev/null | head -1)
+  rm -f "$tmp"
+  # dumpsys 把密码打码成 <non-empty>，真正的明文在 SoftAp 的配置文件里
+  pass=""
+  [ -f /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml ] \
+    && pass=$(grep -oE '<string name="Passphrase">[^<]*' /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml 2>/dev/null | sed 's/.*>//' | head -1)
+  kv ssid "$ssid"
+  kv security "${sec:-0}"
+  kv pass "$pass"
 }
 
 do_net() {
@@ -266,6 +290,7 @@ case "$1" in
   vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
+  wifi)     do_wifi ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;
   netdns)   shift; sh "$MOD/tools/netmon.sh" dns "${1:-status}" ;;
   *) echo "ERR 未知命令: $1"; exit 2 ;;

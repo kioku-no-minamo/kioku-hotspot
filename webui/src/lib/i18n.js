@@ -289,6 +289,16 @@ const DICT = {
   '耗电统计': ['Power stats','消費電力'],
   '收起': ['Collapse','折りたたむ'], '展开全部': ['Show all','すべて表示'],
   '实时跟随': ['Live','ライブ更新'],
+  '分享热点': ['Share hotspot','ホットスポットを共有'],
+  '让客人扫码连接，不用念密码。': ['Guests just scan the code — no need to read the password out.',
+    'ゲストはスキャンするだけ（パスワードを伝える必要なし）。'],
+  '显示二维码': ['Show QR','QR を表示'], '隐藏二维码': ['Hide QR','QR を隠す'],
+  '暂停外网': ['Pause internet','インターネット停止'], '恢复外网': ['Resume internet','インターネット再開'],
+  '外网已暂停': ['Internet paused','インターネット停止中'],
+  '空闲自动关闭': ['Idle auto-off','アイドルで自動停止'],
+  '连续这么久没有客户端就关热点；拔掉充电器后解除。0 = 不启用。':
+    ['Turns the hotspot off after this long with no clients; cleared when the charger is removed. 0 = off.',
+     'この時間クライアントがいないとホットスポットを停止。充電器を抜くと解除。0＝無効。'],
   '这些键不在界面里，保存时不会被改动。':
     ['These keys are not exposed in the UI and are left untouched when saving.',
      'これらのキーは画面に出しておらず、保存時も変更しません。'],
@@ -404,7 +414,7 @@ const LOG_RULES = [
 /* 计量单位：单独一张表，精确匹配。
    不能放进 DICT —— DICT 是子串替换，单字键（秒/米/个）会把别的词也改掉。 */
 const UNITS = {
-  '%': ['%', '%'], '℃': ['℃', '℃'], '秒': ['s', '秒'], '个': ['', '個'],
+  '%': ['%', '%'], '℃': ['℃', '℃'], '秒': ['s', '秒'], '分钟': ['min', '分'], '个': ['', '個'],
   '米': ['m', 'm'], '轮': ['rounds', '回'], 'MHz': ['MHz', 'MHz'], 'dBm': ['dBm', 'dBm'],
 };
 /** 单位翻译；en 下没有对应单位时返回空串（调用方据此省掉括号） */
