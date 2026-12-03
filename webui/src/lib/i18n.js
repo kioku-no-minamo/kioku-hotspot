@@ -287,6 +287,7 @@ const DICT = {
   '频段': ['Band','バンド'], '还没有改动': ['No changes yet','まだ変更はありません'],
   '不限制': ['No limit','制限なし'], '温度不限': ['Temperatures: no limit','温度：制限なし'],
   '耗电统计': ['Power stats','消費電力'],
+  '收起': ['Collapse','折りたたむ'], '展开全部': ['Show all','すべて表示'],
   '这些键不在界面里，保存时不会被改动。':
     ['These keys are not exposed in the UI and are left untouched when saving.',
      'これらのキーは画面に出しておらず、保存時も変更しません。'],
@@ -348,6 +349,7 @@ const RULES = [
   [/^缓存坐标 · (.+)$/, 'Cached fix · {1}', 'キャッシュ座標 · {1}'],
   [/^最近 (\d+) 行$/, 'Last {1} lines', '直近 {1} 行'],
   [/^下行 (.+) · 上行 (.+)$/, 'Down {1} · Up {2}', '下り {1} · 上り {2}'],
+  [/^展开全部（(\d+)）$/, 'Show all ({1})', 'すべて表示（{1}）'],
   [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
   [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
   [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],

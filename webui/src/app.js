@@ -33,6 +33,7 @@ const S = {
   st: null,
   dev: null,
   net: null,
+  domAll: false,        // 域名列表默认只显示 Top10
   cfg: null,
   edits: {},
   logText: '',
@@ -770,19 +771,31 @@ function netHero() {
     </div>`;
 }
 
+const DOM_TOP = 10;      // 默认只展开这么多条，其余点开再看
+
 function netDomains() {
   if (!S.net) return nothing;
   const n = S.net;
+  const shown = S.domAll ? n.dom : n.dom.slice(0, DOM_TOP);
+  const more = n.dom.length > DOM_TOP;
   return html`
     <div class="card">
-      <div class="card-head"><h2>${t('按域名（近似）')}</h2><span class="sub">Top ${n.dom.length}</span></div>
+      <div class="card-head">
+        <h2>${t('按域名（近似）')}</h2>
+        <span class="sub">${shown.length} / ${n.dom.length}</span>
+      </div>
       ${n.dom.length
-        ? n.dom.map(([d, up, down]) => html`
+        ? shown.map(([d, up, down]) => html`
             <div class="kv net-row">
               <span class="k mono">${d}</span>
               <span class="v">${t(`下行 ${fmtSize(down)} · 上行 ${fmtSize(up)}`)}</span>
             </div>`)
         : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
+      ${more
+        ? html`<md-text-button @click=${() => { S.domAll = !S.domAll; paint(); }}>
+            ${S.domAll ? t('收起') : t(`展开全部（${n.dom.length}）`)}
+          </md-text-button>`
+        : nothing}
       <p class="small muted" style="margin:0">${t('按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。')}</p>
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
         @click=${resetNet}>${t('清空统计')}</md-text-button>
@@ -790,14 +803,22 @@ function netDomains() {
 }
 
 function demoNet() {
-  return {
-    cli: [['aa:bb:cc:11:22:33', 12_345_678, 234_567_890]],
-    dom: [
-      ['upos-sz-mirrorcos.bilivideo.com', 3_456_789, 123_456_789],
-      ['其它', 1_000_000, 2_000_000],
-    ],
-    sum: [4_456_789, 125_456_789],
-  };
+  // 故意多给几条，预览里能试到「展开全部」的折叠
+  const doms = [
+    ['upos-sz-mirrorcos.bilivideo.com', 3456789, 123456789],
+    ['data.bilicdn2.com', 123456, 4567890],
+    ['dlsvr04.huashuo.cdnudns.com', 1082, 11539],
+    ['www.tm.prd.ags.akadns.net', 3034, 7609],
+    ['a.w.bilicdn1.com', 2345, 6789],
+    ['ins-pe24hspk.ias.tencent-cloud.net', 1234, 4321],
+    ['d74ac4fd39464f81a86c0ae502bb9770.vip1.huaweicloudwaf.com', 987, 3456],
+    ['appcu.jianguoyun.com', 23456, 23333],
+    ['dw-online.ksosoft.com', 613, 22000],
+    ['shuc-pc-hunt.ksord.com', 880, 4776],
+    ['p2p-hkg1.discovery.steamserver.net', 512, 2048],
+    ['其它', 1000000, 2000000],
+  ];
+  return { cli: [['aa:bb:cc:11:22:33', 12_345_678, 234_567_890]], dom: doms, sum: [4_456_789, 125_456_789] };
 }
 
 /* ================================================================ 视图：日志 -- */

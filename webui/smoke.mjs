@@ -185,3 +185,15 @@ const downB = bytesOf(heroCells[0]), upB = bytesOf(heroCells[1]);
 const sumOk = downB > 0 && downB > upB;
 console.log('流量总量:', sumOk ? `✓ Down ${heroCells[0]} / Up ${heroCells[1]}` : `✗ ${JSON.stringify(heroCells)}（Down/Up 可能颠倒）`);
 if (!sumOk) process.exitCode = 1;
+
+// ---- 域名列表默认折叠成 Top10 ----
+const domRows = () => document.querySelectorAll('.net-row').length;
+const foldBtn = () => [...document.querySelectorAll('md-text-button')]
+  .find((b) => /Show all|Collapse|展开全部|收起/.test(b.textContent));
+const collapsed = domRows();
+const hadBtn = !!foldBtn();
+if (hadBtn) { foldBtn().click(); await new Promise((r) => setTimeout(r, 250)); }
+const expanded = domRows();
+const foldOk = !hadBtn || (collapsed === 10 && expanded > 10);
+console.log('域名折叠:', foldOk ? `✓ 默认 ${collapsed} 行，展开后 ${expanded} 行` : `✗ 默认 ${collapsed} 行 / 展开 ${expanded} 行`);
+if (!foldOk) process.exitCode = 1;
