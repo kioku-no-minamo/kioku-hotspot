@@ -2,10 +2,16 @@
 # ah —— Auto Hotspot 统一入口
 MOD=/data/adb/modules/auto_hotspot
 T=/data/local/tmp
-r() { su -c "$1" 2>/dev/null; }
+# 注意：helper 不能叫 r —— AOSP 的 /system/etc/mkshrc 里有
+#   alias r='\builtin fc -e -'
+# 而 mksh 的别名是在**解析期**展开的，所以原来的 `r "cmd"` 会被改写成
+# `fc -e - "cmd"`（fc 需要 history，脚本里没有 → 报
+# "fc: history functions not available" 并返回空）。bash 无此问题，
+# 所以这个坑只在 `sh tools/ah.sh` 时出现。
+root_run() { su -c "$1" 2>/dev/null; }
 
 AP_IF() {
-  r 'ip link | grep -E "^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):" | grep "state UP" | head -1 | cut -d: -f2 | tr -d " "'
+  root_run 'ip link | grep -E "^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):" | grep "state UP" | head -1 | cut -d: -f2 | tr -d " "'
 }
 
 usage() {
@@ -67,52 +73,52 @@ HELP
 
 cmd_status() {
   local force pid alive batt lvl temp hs
-  force=$(r "test -f $T/auto_hotspot.force && echo 开启 || echo 关闭")
-  pid=$(r "cat $T/auto_hotspot.pid 2>/dev/null")
-  [ -n "$pid" ] && [ "$(r "[ -d /proc/$pid ] && echo 1")" = "1" ] && alive="运行中 (PID $pid)" || alive="未运行"
-  batt=$(r "cat /sys/class/power_supply/battery/status 2>/dev/null")
-  lvl=$(r "cat /sys/class/power_supply/battery/capacity 2>/dev/null")
+  force=$(root_run "test -f $T/auto_hotspot.force && echo 开启 || echo 关闭")
+  pid=$(root_run "cat $T/auto_hotspot.pid 2>/dev/null")
+  [ -n "$pid" ] && [ "$(root_run "[ -d /proc/$pid ] && echo 1")" = "1" ] && alive="运行中 (PID $pid)" || alive="未运行"
+  batt=$(root_run "cat /sys/class/power_supply/battery/status 2>/dev/null")
+  lvl=$(root_run "cat /sys/class/power_supply/battery/capacity 2>/dev/null")
   local skin
-  skin=$(r "grep -aoE 'skin[^0-9]{1,6}[0-9.]+' $T/auto_hotspot.log 2>/dev/null | grep -oE '[0-9.]+$' | tail -1")
+  skin=$(root_run "grep -aoE 'skin[^0-9]{1,6}[0-9.]+' $T/auto_hotspot.log 2>/dev/null | grep -oE '[0-9.]+$' | tail -1")
   local ifc ips
   ifc=$(AP_IF)
   if [ -n "$ifc" ]; then
     hs="开启 ($ifc)"
-    ips=$(r "ip -4 addr show dev $ifc 2>/dev/null | awk '/inet /{print \"  \" \$2}'")
+    ips=$(root_run "ip -4 addr show dev $ifc 2>/dev/null | awk '/inet /{print \"  \" \$2}'")
   else
     hs="关闭"
     ips=""
   fi
   local ncli=0
-  [ -n "$ifc" ] && ncli=$(r "iw dev $ifc station dump 2>/dev/null | grep -c '^Station'")
+  [ -n "$ifc" ] && ncli=$(root_run "iw dev $ifc station dump 2>/dev/null | grep -c '^Station'")
 
   local owned
-  [ "$(r "test -f $T/auto_hotspot.owned && echo 1")" = "1" ] && owned="有（脚本开启）" || owned="无"
+  [ "$(root_run "test -f $T/auto_hotspot.owned && echo 1")" = "1" ] && owned="有（脚本开启）" || owned="无"
 
   local apm apg
-  apm=$(r "settings get global airplane_mode_on")
+  apm=$(root_run "settings get global airplane_mode_on")
   [ "$apm" = "1" ] && apm="开启" || apm="关闭"
-  apg=$(r "grep -q '^AIRPLANE_GUARD=0' $MOD/config.conf 2>/dev/null && echo 关闭 || echo 开启")
+  apg=$(root_run "grep -q '^AIRPLANE_GUARD=0' $MOD/config.conf 2>/dev/null && echo 关闭 || echo 开启")
   echo "模式    强制: $force    所有权标记: $owned"
   echo "飞行模式  $apm    守护: $apg"
-  if [ "$(r "test -f $T/auto_hotspot.airplane && echo 1")" = "1" ]; then
-    echo "快照      $(r "tr '\n' ' ' < $T/auto_hotspot.airplane")"
+  if [ "$(root_run "test -f $T/auto_hotspot.airplane && echo 1")" = "1" ]; then
+    echo "快照      $(root_run "tr '\n' ' ' < $T/auto_hotspot.airplane")"
   fi
   echo "守护    $alive"
   echo "电池    ${batt:-?} ${lvl:-?}%    机身 ${skin:-?}℃"
   echo "热点    $hs    客户端: ${ncli} 台"
   [ -n "$ips" ] && echo "$ips"
   local vpng
-  vpng=$(r "sh $MOD/tools/vpn.sh status 2>/dev/null | sed -n '1s/^状态 *//p'")
+  vpng=$(root_run "sh $MOD/tools/vpn.sh status 2>/dev/null | sed -n '1s/^状态 *//p'")
   echo "VPN     ${vpng:-?}   （ah vpn detect 看详情）"
   echo "定位    $(cmd_loc_short)"
   echo "──────── 最近日志 ────────"
-  r "tail -n 5 $T/auto_hotspot.log"
+  root_run "tail -n 5 $T/auto_hotspot.log"
 }
 
 cmd_loc_short() {
   local raw
-  raw=$(r "su 1000 -c /data/local/tmp/getloc.sh")
+  raw=$(root_run "su 1000 -c /data/local/tmp/getloc.sh")
   case "$raw" in
     NONE|ERR:*|"") echo "不可用" ; return ;;
   esac
@@ -124,7 +130,7 @@ cmd_loc_short() {
 
 cmd_loc() {
   local raw
-  raw=$(r "su 1000 -c /data/local/tmp/getloc.sh")
+  raw=$(root_run "su 1000 -c /data/local/tmp/getloc.sh")
   case "$raw" in
     NONE|ERR:*|"")
       echo "定位不可用: ${raw:-空}" >&2
@@ -156,25 +162,25 @@ cmd_clients() {
   ifc=$(AP_IF)
   if [ -z "$ifc" ]; then echo "热点未开启"; return 1; fi
   echo "接口: $ifc"
-  r "iw dev $ifc station dump 2>/dev/null" | awk '
+  root_run "iw dev $ifc station dump 2>/dev/null" | awk '
     /^Station/ { if (mac != "") printf "  %-18s 信号 %s dBm\n", mac, sig; mac=$2; sig="?"; next }
     /signal:/  { sig=$2 }
     END { if (mac != "") printf "  %-18s 信号 %s dBm\n", mac, sig }'
   echo
   echo "邻居（IP ↔ MAC）:"
-  r "ip neigh show dev $ifc 2>/dev/null" | awk '$1 !~ /:/ {printf "  %-16s %s\n", $1, $3}'
+  root_run "ip neigh show dev $ifc 2>/dev/null" | awk '$1 !~ /:/ {printf "  %-16s %s\n", $1, $3}'
 }
 
 cmd_ap() {
-  r 'dumpsys wifi 2>/dev/null | awk "/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>10{exit}"'
+  root_run 'dumpsys wifi 2>/dev/null | awk "/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>10{exit}"'
 }
 
 cmd_log() {
   case "$1" in
     -f|follow) su -c "tail -f $T/auto_hotspot.log" ;;
-    err) r "grep -E '✗|ERROR|FAIL' $T/auto_hotspot.log | tail -n 30" ;;
-    ""|*[!0-9]*) r "tail -n 20 $T/auto_hotspot.log" ;;
-    *) r "tail -n $1 $T/auto_hotspot.log" ;;
+    err) root_run "grep -E '✗|ERROR|FAIL' $T/auto_hotspot.log | tail -n 30" ;;
+    ""|*[!0-9]*) root_run "tail -n 20 $T/auto_hotspot.log" ;;
+    *) root_run "tail -n $1 $T/auto_hotspot.log" ;;
   esac
 }
 

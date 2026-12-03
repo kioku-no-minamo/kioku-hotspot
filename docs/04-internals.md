@@ -324,3 +324,39 @@ $G -nP '(log|log_group|vs_log)\s+"[^"]*[\x{4e00}-\x{9fff}]' \
 # 2) 解析端能不能取到结论（四行都应有内容，除最后一行与强制模式有关）
 su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh status' | grep last_
 ```
+
+### 7.20 别把 helper 叫 `r`：mksh 的解析期别名
+
+`tools/ah.sh` 里原本用 `r() { su -c "$1" 2>/dev/null; }` 做 root 调用的简写，
+在 bash 下一直没问题；但用 `sh tools/ah.sh status` 跑就会满屏：
+
+```
+ah.sh[207]: fc: history functions not available
+```
+
+而且**每个值都是空的**（守护"未运行"、电池"?"、热点"关闭"）——看起来像功能坏了，
+其实一条命令都没执行。
+
+原因在 AOSP 的 `/system/etc/mkshrc`：
+
+```sh
+alias r='\builtin fc -e -'
+```
+
+这是老 ksh 留下的 `r`（重复上一条历史命令）。mksh 的别名在**解析期**展开，
+优先级高于后面的函数定义，于是
+
+```sh
+r "test -f $T/auto_hotspot.force && echo 开启"
+```
+
+被改写成 `\builtin fc -e - "test -f …"`。而 `fc` 需要 history，非交互脚本里没有，
+所以只留下报错和一个空串。
+
+同一个 `mkshrc` 里还有 `local` → `typeset`、`type` → `whence -v`、`integer`、`hash`、
+`history`、`login`、`nohup`、`autoload`、`functions`、`nameref`。写脚本时这些名字都别用。
+
+- 修法：helper 改名为 `root_run`，调用点全部跟着改（`tools/ah.sh`）
+- 自查：`sh -c 'alias'` 看一眼当前 shell 的别名表；函数名尽量取有意义的长名字
+- 为什么以前没发现：`ah` 这个入口是 `su -c "bash …/tools/ah.sh"`（见 Termux 的
+  `$PREFIX/bin/ah`），走的是 bash，bash 没有这条别名
