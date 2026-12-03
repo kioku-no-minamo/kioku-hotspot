@@ -267,6 +267,7 @@ const DICT = {
     ['Backs up config.conf, clients.allow and portfwd.conf — including the hotspot password and exact coordinates.',
      'config.conf、clients.allow、portfwd.conf をバックアップします（ホットスポットのパスワードと正確な座標を含みます）。'],
   '频段': ['Band','バンド'], '还没有改动': ['No changes yet','まだ変更はありません'],
+  '不限制': ['No limit','制限なし'], '温度不限': ['Temperatures: no limit','温度：制限なし'],
 
 };
 
@@ -353,6 +354,12 @@ const LOG_RULES = [
   [/^· hotspot state: opened by this script$/,
    '· 热点状态：本脚本开启', '· モジュールがホットスポットを起動'],
   [/^· hotspot state: off$/, '· 热点状态：已关闭', '· ホットスポット停止中'],
+  [/^✓ geofence disabled \(GEO_RADIUS_M=(.*)\), location not required$/,
+   '✓ 围栏已关闭（GEO_RADIUS_M={1}），不需要定位', '✓ ジオフェンス無効（GEO_RADIUS_M={1}）、測位不要'],
+  [/^✓ on charger \((.+)\), battery (.+)% \(no level limit\) \((.+)\)$/,
+   '✓ 已接电({1})，电量 {2}%（不设下限，{3}）', '✓ 充電中（{1}）{2}%（下限なし、{3}）'],
+  [/^✗ charging but battery level unknown \(no level limit\)$/,
+   '✗ 充电中但读不到电量（不设下限）', '✗ 充電中だが残量が読めない（下限なし）'],
 ];
 
 let LANG = 'auto';

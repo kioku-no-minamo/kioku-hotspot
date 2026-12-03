@@ -1,7 +1,10 @@
 # ===== 示例配置：发布到公开仓库时请只提交本文件 =====
 
+# ============ 阈值项：填 0 或留空 = 这一项不做限制 ============
+# 充电这一项没有开关：没插电就是没插电，任何取值都不会让它过。
 MIN_BATTERY_LEVEL=50
 
+# 温度四项都可以单独关掉（填 0 或留空），互不影响
 MAX_BATTERY_TEMP_C=45
 MAX_SKIN_TEMP_C=55
 MAX_DIE_TEMP_C=90
@@ -12,6 +15,8 @@ DIE_HARD_C=95
 # 占位坐标（0,0 在几内亚湾），请替换为你自己的圆心
 GEO_CENTER_LAT=0.0
 GEO_CENTER_LON=0.0
+# 半径填 0 或留空 = 不做位置限制：围栏整个跳过，连定位都不会去取，
+# 室内 / 飞行模式附近没有 GPS 也照样能开热点。此时上面的圆心无所谓。
 GEO_RADIUS_M=200
 LOC_TTL=900
 # 定位拿不到时，允许沿用最后已知坐标的时长（秒）。
@@ -21,6 +26,7 @@ LOC_FALLBACK_TTL=1800
 
 HOTSPOT_SSID="CHANGE_ME"
 HOTSPOT_SECURITY="wpa2"
+# 密码留空 = 无密码；此时 HOTSPOT_SECURITY 需要是 open。
 HOTSPOT_PASSWORD="CHANGE_ME"
 HOTSPOT_BAND="5"
 

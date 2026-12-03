@@ -26,6 +26,13 @@ log_group() {
   log "$msg"
 }
 
+# 阈值项「关掉」的约定：留空 或 0（或负数）= 这一项不参与判定。
+# 电量下限、四个温度上限、围栏半径都走这个判断。
+limit_on() {
+  [ -n "${1:-}" ] || return 1
+  awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) }'
+}
+
 log_rotate() {
   local n
   n=$(wc -l < "$LOG" 2>/dev/null || echo 0)
@@ -215,9 +222,18 @@ check_charging() {
     return 0
   fi
 
+  if [ -n "$level" ] && ! limit_on "$MIN_BATTERY_LEVEL"; then
+    # 下限留空 / 0：只要插着电就过，不看电量
+    log_group charge "ok-nolimit" "✓ on charger (${status}), battery ${level}% (no level limit) (${power}W)"
+    return 0
+  fi
   if [ -n "$level" ] && awk -v l="$level" -v t="$MIN_BATTERY_LEVEL" 'BEGIN{exit !(l>t)}'; then
     log_group charge "ok" "✓ on charger (${status}), battery ${level}% > ${MIN_BATTERY_LEVEL}% (${power}W)"
     return 0
+  fi
+  if ! limit_on "$MIN_BATTERY_LEVEL"; then
+    log_group charge "nolimit" "✗ charging but battery level unknown (no level limit)"
+    return 1
   fi
   log_group charge "low" "✗ battery too low: charging but ${level}% <= ${MIN_BATTERY_LEVEL}%"
   return 1
@@ -322,21 +338,21 @@ check_temp() {
   skin=$(read_skin)
   die=$(soc_max_temp)
 
-  if awk -v t="$btemp" -v m="$MAX_BATTERY_TEMP_C" 'BEGIN{exit !(t>m)}'; then
+  if limit_on "$MAX_BATTERY_TEMP_C" && awk -v t="$btemp" -v m="$MAX_BATTERY_TEMP_C" 'BEGIN{exit !(t>m)}'; then
     log_group temp "bat" "✗ battery temp ${btemp}℃ > ${MAX_BATTERY_TEMP_C}℃"
     return 1
   fi
-  if [ -n "$skin" ] && awk -v t="$skin" -v m="$MAX_SKIN_TEMP_C" 'BEGIN{exit !(t>m)}'; then
+  if [ -n "$skin" ] && limit_on "$MAX_SKIN_TEMP_C" && awk -v t="$skin" -v m="$MAX_SKIN_TEMP_C" 'BEGIN{exit !(t>m)}'; then
     log_group temp "skin" "✗ skin temp ${skin}℃ > ${MAX_SKIN_TEMP_C}℃"
     return 1
   fi
-  if awk -v t="$die" -v m="$DIE_HARD_C" 'BEGIN{exit !(t>m)}'; then
+  if limit_on "$DIE_HARD_C" && awk -v t="$die" -v m="$DIE_HARD_C" 'BEGIN{exit !(t>m)}'; then
     die_avg=$(die_update_avg "$die")
     log_group temp "die-hard" "✗ die temp spike ${die}℃ > hard limit ${DIE_HARD_C}℃"
     return 1
   fi
   die_avg=$(die_update_avg "$die")
-  if awk -v t="$die_avg" -v m="$MAX_DIE_TEMP_C" 'BEGIN{exit !(t>m)}'; then
+  if limit_on "$MAX_DIE_TEMP_C" && awk -v t="$die_avg" -v m="$MAX_DIE_TEMP_C" 'BEGIN{exit !(t>m)}'; then
     log_group temp "die" "✗ die temp avg ${die_avg}℃ (peak ${die}℃) > ${MAX_DIE_TEMP_C}℃"
     return 1
   fi
@@ -352,6 +368,11 @@ check_temp() {
 # 完全取不到定位时（如飞行模式关了 Wi-Fi），允许沿用 LOC_FALLBACK_TTL 内的最后坐标。
 check_geo() {
   local out lat lon ts age src lat2 lon2 fage
+  # 半径留空 / 0：这一项不做限制，连定位都不必取（室内无 GPS 也能开热点）
+  if ! limit_on "$GEO_RADIUS_M"; then
+    log_group geo "off" "✓ geofence disabled (GEO_RADIUS_M=${GEO_RADIUS_M:-empty}), location not required"
+    return 0
+  fi
 
   src="live"
   # 我们自己维持热点期间，AP 开着时 STA 关闭，fused/network 基本拿不到新定位。
@@ -774,7 +795,13 @@ trap 'exit 0' INT TERM
 
 log_rotate
 log "================ daemon started ================"
-log "geofence ${GEO_CENTER_LAT},${GEO_CENTER_LON} r=${GEO_RADIUS_M}m | battery>${MIN_BATTERY_LEVEL}% | batt${MAX_BATTERY_TEMP_C}℃ skin${MAX_SKIN_TEMP_C}℃ die${MAX_DIE_TEMP_C}℃ | interval ${POLL_INTERVAL}s"
+# 启动横幅里把「关掉」的项显式写成 off，方便一眼看出判定范围
+_geo_desc="off"
+limit_on "$GEO_RADIUS_M" && _geo_desc="${GEO_CENTER_LAT},${GEO_CENTER_LON} r=${GEO_RADIUS_M}m"
+_bat_desc="off"
+limit_on "$MIN_BATTERY_LEVEL" && _bat_desc=">${MIN_BATTERY_LEVEL}%"
+_t_desc() { limit_on "$1" && echo "$1" || echo off; }
+log "geofence ${_geo_desc} | battery ${_bat_desc} | batt$(_t_desc "$MAX_BATTERY_TEMP_C")℃ skin$(_t_desc "$MAX_SKIN_TEMP_C")℃ die$(_t_desc "$MAX_DIE_TEMP_C")℃ | interval ${POLL_INTERVAL}s"
 
 is_hotspot_on && apply_alias
 

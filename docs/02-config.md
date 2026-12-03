@@ -8,21 +8,21 @@
 
 | 键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `MIN_BATTERY_LEVEL` | `50` | 处于充电状态且电量 **大于** 此值（%）即视为满足 |
-| `MAX_BATTERY_TEMP_C` | `45` | 电池温度上限（℃） |
-| `MAX_SKIN_TEMP_C` | `55` | 机身温度上限（℃，取 thermalservice **HAL 实时** 的 `skin`；系统第一档热限是 60℃） |
-| `MAX_DIE_TEMP_C` | `90` | 芯片 die 温度上限（℃），对**滑动平均**判定 |
+| `MIN_BATTERY_LEVEL` | `50` | 处于充电状态且电量 **大于** 此值（%）即视为满足；`0` / 留空 = 不看电量 |
+| `MAX_BATTERY_TEMP_C` | `45` | 电池温度上限（℃）；`0` / 留空 = 不查 |
+| `MAX_SKIN_TEMP_C` | `55` | 机身温度上限（℃，取 thermalservice **HAL 实时** 的 `skin`；系统第一档热限是 60℃）；`0` / 留空 = 不查 |
+| `MAX_DIE_TEMP_C` | `90` | 芯片 die 温度上限（℃），对**滑动平均**判定；`0` / 留空 = 不查 |
 | `DIE_WIN` | `300` | 芯片温度滑动窗口（秒），只统计窗口内样本 |
 | `DIE_AVG_N` | `10` | 滑动窗口最多保留的样本数（30s×10 ≈ 5 分钟） |
-| `DIE_HARD_C` | `95` | 芯片**瞬时**硬上限，超过立即关闭，不等平均 |
+| `DIE_HARD_C` | `95` | 芯片**瞬时**硬上限，超过立即关闭，不等平均；`0` / 留空 = 不查 |
 | `GEO_CENTER_LAT` | — | 地理围栏圆心纬度 |
 | `GEO_CENTER_LON` | — | 地理围栏圆心经度 |
-| `GEO_RADIUS_M` | `200` | 地理围栏半径（米） |
+| `GEO_RADIUS_M` | `200` | 地理围栏半径（米）；`0` / 留空 = 不做位置限制（连定位都不取） |
 | `LOC_TTL` | `900` | 热点开启后沿用最近一次定位的秒数（防坐标漂移抖动） |
 | `LOC_FALLBACK_TTL` | `1800` | 定位完全取不到时，允许沿用最后已知坐标的秒数（防止热点永久起不来） |
 | `HOTSPOT_SSID` | — | 热点名称（**仅回退路径使用**，正常走系统保存的配置） |
 | `HOTSPOT_SECURITY` | `wpa2` | `open` / `wpa2` / `wpa3` / `wpa3_transition` / `owe` / `owe_transition` |
-| `HOTSPOT_PASSWORD` | — | 热点密码（**仅回退路径使用**） |
+| `HOTSPOT_PASSWORD` | — | 热点密码（**仅回退路径使用**）；留空 = 无密码，此时 `HOTSPOT_SECURITY` 应为 `open` |
 | `HOTSPOT_BAND` | `5` | 仅回退路径使用；正常路径的频段由系统保存配置决定 |
 | `PHONE_ALIAS_IP` | `192.168.1.1` | 热点开启后加到 AP 接口的固定地址（留空则不改；改地址会自动移除旧别名） |
 | `PHONE_ALIAS_PREFIX` | `24` | 上面的前缀长度 |
@@ -36,6 +36,30 @@
 | `AIRPLANE_RESTORE` | `1` | 离开飞行模式后按快照恢复 Wi-Fi / 蓝牙 / 移动数据的开关状态 |
 | `AIRPLANE_RESTORE_HOTSPOT` | `1` | 离开飞行模式后自动恢复"进入前手动打开"的热点 |
 
+### 3.1 填 `0` 或留空 = 关掉这一项
+
+阈值类配置项都遵守同一条约定，**互不影响**：
+
+| 项 | 取 `0` / 留空 的效果 |
+| :--- | :--- |
+| `MIN_BATTERY_LEVEL` | 不看电量，只要插着电就满足（充电这一项本身无法关闭） |
+| `MAX_BATTERY_TEMP_C` / `MAX_SKIN_TEMP_C` / `MAX_DIE_TEMP_C` / `DIE_HARD_C` | 对应的温度源不参与判定，不会因为"读不到温度"而误关 |
+| `GEO_RADIUS_M` | 整个围栏跳过：不取定位、不看坐标，室内或飞行模式附近没有 GPS 也照常开热点；此时圆心填什么都无所谓 |
+
+判定函数里统一走 `limit_on()`（`daemon.sh`）：
+
+```sh
+limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) }'; }
+```
+
+也就是说"空 / 0 / 负数 / 非数字"一律当关闭，正数才启用。
+
+关掉之后日志里能看出来：启动横幅会写 `geofence off | battery off | batt45℃ skin55℃ die90℃`，
+围栏被跳过时会打一行 `✓ geofence disabled (GEO_RADIUS_M=0), location not required`。
+
+> 只关温度 = 完全不设热保护：设备会一直发热直到系统自己降频或强制关机。
+> 只留 `DIE_HARD_C`（瞬时硬上限）通常是最稳妥的折中。
+
 修改后需重启守护（见 [日常操作](03-operations.md)），配置在守护启动时一次性读取。
 
 ---
@@ -46,7 +70,7 @@
 
 ```
 (status ∈ {2 Charging, 5 Full}) 或 (status ∈ {3,4} 且 AC/USB/无线供电 = true)
-  且  电量 > MIN_BATTERY_LEVEL
+  且  (MIN_BATTERY_LEVEL 已关闭 或 电量 > MIN_BATTERY_LEVEL)
 ```
 
 充电功率仅用于日志展示，不参与判定。电流符号在不同设备/充电阶段可能为正或负，计算时统一取绝对值。
@@ -68,6 +92,8 @@
 `GetLoc.dex` 返回 `lat,lon,accuracy`，用 Haversine 公式计算与围栏圆心的球面距离，≤ `GEO_RADIUS_M` 视为通过。
 
 不可用（`NONE` / `ERR:...` / 空）一律视为不满足 → 关闭热点。
+
+`GEO_RADIUS_M` 为 `0` / 留空时整段跳过（`check_geo()` 一进来就返回），**不会调用定位组件**。
 
 **定位 TTL（防抖动）**：热点开启时 STA 会断开，`fused/network` 定位依赖 Wi-Fi 扫描，坐标可能瞬间漂出围栏 → 关热点 → Wi-Fi 回来 → 再开，形成 30 秒级抖动。因此当**热点处于开启状态（或本脚本持有热点）**时，`LOC_TTL`（默认 900s）内的最近一次定位直接沿用，不再调用定位 dex。
 

@@ -350,13 +350,18 @@ function statusView() {
       ${force ? html`<div class="note">${ic('info', 20)}<div>${t('强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。')}</div></div>` : nothing}
       ${condRow(verdictOf(st.last_charge), '充电 + 电量',
         st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
-        isFinite(lvl) ? `${lvl}% > ${minB}%` : '—')}
+        isFinite(lvl) ? (minB > 0 ? `${lvl}% > ${minB}%` : `${lvl}%`) : '—')}
       ${condRow(verdictOf(st.last_temp), '温度三源',
-        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '') : t(`阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')}℃ / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')}℃ / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}℃`),
+        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '')
+          : (num(cfgVal('MAX_BATTERY_TEMP_C', '45'), 45) > 0
+             || num(cfgVal('MAX_SKIN_TEMP_C', '55'), 55) > 0
+             || num(cfgVal('MAX_DIE_TEMP_C', '90'), 90) > 0
+              ? t(`阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')}℃ / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')}℃ / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}℃`)
+              : t('温度不限')),
         (st.batt_temp || '?') + '℃')}
       ${condRow(verdictOf(st.last_geo), '地理围栏',
         st.last_geo ? st.last_geo.replace(/^\[[^\]]*\]\s*/, '') : (fix ? t(`缓存坐标 · ${fmtAge(num(st.now, Date.now() / 1000) - fix.ts)}`) : t('暂无可用定位')),
-        dist === null ? '—' : `${Math.round(dist)} / ${radius} m`)}
+        radius > 0 ? (dist === null ? '—' : `${Math.round(dist)} / ${radius} m`) : t('不限制'))}
     </div>
 
     <div class="card">

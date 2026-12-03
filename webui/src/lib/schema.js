@@ -1,23 +1,25 @@
 export const SCHEMA = [
   { id: 'trig', title: '触发条件', items: [
     { k: 'MIN_BATTERY_LEVEL', label: '最低电量', unit: '%', type: 'int',
-      hint: '充电中且电量大于此值才开热点。' }
+      hint: '充电中且电量大于此值才开热点。填 0 或留空 = 不看电量，插着电就开。' }
   ]},
   { id: 'temp', title: '温度上限', items: [
-    { k: 'MAX_BATTERY_TEMP_C', label: '电池温度', unit: '℃', type: 'num' },
+    { k: 'MAX_BATTERY_TEMP_C', label: '电池温度', unit: '℃', type: 'num',
+      hint: '填 0 或留空 = 不查电池温度。' },
     { k: 'MAX_SKIN_TEMP_C', label: '机身温度', unit: '℃', type: 'num',
-      hint: '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。' },
+      hint: '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。填 0 或留空 = 不查。' },
     { k: 'MAX_DIE_TEMP_C', label: '芯片温度（平均）', unit: '℃', type: 'num',
-      hint: '对滑动平均判定，空闲就有 75~79℃，别设太低。' },
+      hint: '对滑动平均判定，空闲就有 75~79℃，别设太低。填 0 或留空 = 不查。' },
     { k: 'DIE_HARD_C', label: '芯片瞬时硬上限', unit: '℃', type: 'num',
-      hint: '瞬时值一超过立刻关热点，不等平均。' },
+      hint: '瞬时值一超过立刻关热点，不等平均。填 0 或留空 = 不查。' },
     { k: 'DIE_WIN', label: '滑动窗口', unit: '秒', type: 'int' },
     { k: 'DIE_AVG_N', label: '窗口样本数', unit: '个', type: 'int' }
   ]},
   { id: 'geo', title: '地理围栏', items: [
     { k: 'GEO_CENTER_LAT', label: '圆心纬度', type: 'num' },
     { k: 'GEO_CENTER_LON', label: '圆心经度', type: 'num' },
-    { k: 'GEO_RADIUS_M', label: '围栏半径', unit: '米', type: 'int' },
+    { k: 'GEO_RADIUS_M', label: '围栏半径', unit: '米', type: 'int',
+      hint: '填 0 或留空 = 不做位置限制，连定位都不会去取。' },
     { k: 'LOC_TTL', label: '热点开着时沿用定位', unit: '秒', type: 'int',
       hint: '防止 STA 断开导致坐标漂移抖动。' },
     { k: 'LOC_FRESH_MAX', label: '定位“新鲜”上限', unit: '秒', type: 'int' },
@@ -30,7 +32,8 @@ export const SCHEMA = [
       hint: '仅在 TetheringManager 开启失败、回退 cmd wifi 时使用。' },
     { k: 'HOTSPOT_SECURITY', label: '安全类型', type: 'enum',
       options: ['open', 'wpa2', 'wpa3', 'wpa3_transition', 'owe', 'owe_transition'] },
-    { k: 'HOTSPOT_PASSWORD', label: '密码', type: 'secret' },
+    { k: 'HOTSPOT_PASSWORD', label: '密码', type: 'secret',
+      hint: '留空 = 无密码；此时安全类型要选「开放网络」（open）。' },
     { k: 'HOTSPOT_BAND', label: '频段', type: 'enum',
       options: ['2', '5', '6'], labels: ['2.4G', '5G', '6G'] },
     { k: 'HOTSPOT_CHANNEL_FREQ', label: '强制信道频率', unit: 'MHz', type: 'int',
