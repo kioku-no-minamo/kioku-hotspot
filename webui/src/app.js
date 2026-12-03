@@ -1003,8 +1003,8 @@ function topBar() {
     <header class="top-bar">
       <div class="titles">
         <h1 @click=${tapTitle}>${tf(cur.label)}</h1>
-        ${S.tab === 'status' || S.tab === 'ctrl'
-          ? html`<p class="sub">${tf(statusSummary())}</p>` : nothing}
+        <p class="sub">${tf(statusSummary())}</p>
+
       </div>
       <md-icon-button @click=${cycleLang} aria-label="Language">${ic('globe')}</md-icon-button>
       <md-icon-button @click=${cycleTheme} aria-label=${t('外观')}

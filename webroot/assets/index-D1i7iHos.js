@@ -854,7 +854,8 @@
     <header class="top-bar">
       <div class="titles">
         <h1 @click=${No}>${z(Ea.find(e=>e.id===q.tab).label)}</h1>
-        ${q.tab===`status`||q.tab===`ctrl`?_`<p class="sub">${z(Ao())}</p>`:y}
+        <p class="sub">${z(Ao())}</p>
+
       </div>
       <md-icon-button @click=${Ba} aria-label="Language">${G(`globe`)}</md-icon-button>
       <md-icon-button @click=${Va} aria-label=${R(`外观`)}

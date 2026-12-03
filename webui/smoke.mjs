@@ -102,6 +102,8 @@ for (let i = 0; i < tabBtns.length; i++) {
   // 渲染如果抛异常，整棵树的更新会中断，顶栏标题就还停在上一页
   const got = document.querySelector('.top-bar h1')?.textContent.trim();
   if (!got || got !== want) tabBroken.push(`${want} → ${got}`);
+  // 副标题每页都要在，否则标题块高度会变、切页时 h1 上下跳
+  if (!document.querySelector('.top-bar .sub')?.textContent.trim()) tabBroken.push(`${want}: 缺副标题`);
   for (const t of cjkNodes()) leaks.push(`${want}: ${JSON.stringify(t)}`);
 }
 console.log('页签切换:', tabBroken.length ? `✗ ${tabBroken.join(', ')}` : '✓ 每个页签都能渲染');
