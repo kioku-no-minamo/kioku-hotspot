@@ -585,7 +585,7 @@
       </div>
       ${W.clientsOpen&&W.clientsData?Fa(W.clientsData):v}
       ${W.apText?g`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${W.apText}</pre>`:v}
-    </div>`}async function La(e){if(!e)return Q(`还没有坐标`);let t=`https://www.google.com/maps?q=${e.lat},${e.lon}`;try{await navigator.clipboard.writeText(t),Q(`已复制地图链接`)}catch{Q(t)}}function Ra(e){W.cfg?(W.edits.GEO_CENTER_LAT=e.lat.toFixed(6),W.edits.GEO_CENTER_LON=e.lon.toFixed(6),Q(`已填入围栏圆心，去配置页保存`),va(`cfg`)):Q(`先加载配置页`)}function za(){if(!W.cfg)return aa();let e=e=>{let t=oa(e.k,e.def===void 0?``:e.def),n=!Ea(e);return e.type===`enum`?g`
+    </div>`}async function La(e){if(!e)return Q(`还没有坐标`);let t=`https://www.google.com/maps?q=${e.lat},${e.lon}`;try{await navigator.clipboard.writeText(t),Q(`已复制地图链接`)}catch{Q(t)}}function Ra(e){W.cfg?(W.edits.GEO_CENTER_LAT=e.lat.toFixed(6),W.edits.GEO_CENTER_LON=e.lon.toFixed(6),Q(`已填入围栏圆心，去配置页保存`),va(`cfg`)):Q(`先加载配置页`)}function za(){if(!W.cfg)return aa();let e=e=>{let t=oa(e.k,e.def===void 0?``:e.def),n=!Ea(e);if(e.type===`enum`)return g`
         <div style="margin-bottom:18px">
           <div class="small muted" style="margin-bottom:8px">${B(e.label)}</div>
           <div class="row row-wrap" style="gap:8px">
@@ -595,7 +595,7 @@
                 @click=${()=>{W.edits[e.k]=n,$()}}></md-filter-chip>`)}
           </div>
           ${e.hint?g`<div class="small muted" style="margin-top:6px">${B(e.hint)}</div>`:v}
-        </div>`:e.type===`bool`?g`
+        </div>`;if(e.type===`bool`)return g`
         <div class="row" style="margin-bottom:18px">
           <div style="flex:1;min-width:0">
             <div class="small val-strong">${B(e.label)}</div>
@@ -603,10 +603,10 @@
           </div>
           <md-switch ?selected=${String(t)===`1`}
             @change=${t=>{W.edits[e.k]=t.target.selected?`1`:`0`,$()}}></md-switch>
-        </div>`:g`
+        </div>`;let r=Ai(e.unit);return g`
       <div style="margin-bottom:18px">
         <md-filled-text-field
-          label=${B(e.label)+(Ai(e.unit)?`（${Ai(e.unit)}）`:``)}
+          label=${B(e.label)+(r?/[)）]\s*$/.test(B(e.label))?` ${r}`:` (${r})`:``)}
           type=${e.type===`secret`?`password`:(e.type,`text`)}
           .value=${String(t)}
           ?error=${n}
@@ -759,7 +759,7 @@
           <div class="cap">${z(`含热点所有客户端，按天重置`)}</div>
         </div>
       </div>
-      <div class="hero-grid">
+      <div class="hero-grid two">
         <div class="hero-cell"><div class="k">${z(`下行`)}</div><div class="v">${V(e.sum[1])}</div></div>
         <div class="hero-cell"><div class="k">${z(`上行`)}</div><div class="v">${V(e.sum[0])}</div></div>
       </div>

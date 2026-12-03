@@ -531,10 +531,14 @@ function cfgView() {
             @change=${(e) => { S.edits[it.k] = e.target.selected ? '1' : '0'; paint(); }}></md-switch>
         </div>`;
     }
+    // 单位：英文用半角括号并留空格；标签本身已带括号（如 "SoC temp (avg)"）就只补单位，
+    // 免得出现 "SoC temp (avg)（℃）" 这种双层括号
+    const u = unit(it.unit);
+    const lab = tf(it.label) + (u ? (/[)）]\s*$/.test(tf(it.label)) ? ` ${u}` : ` (${u})`) : '');
     return html`
       <div style="margin-bottom:18px">
         <md-filled-text-field
-          label=${tf(it.label) + (unit(it.unit) ? `（${unit(it.unit)}）` : '')}
+          label=${lab}
           type=${it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'text')}
           .value=${String(v)}
           ?error=${bad}
@@ -776,7 +780,7 @@ function netHero() {
           <div class="cap">${t('含热点所有客户端，按天重置')}</div>
         </div>
       </div>
-      <div class="hero-grid">
+      <div class="hero-grid two">
         <div class="hero-cell"><div class="k">${t('下行')}</div><div class="v">${fmtSize(n.sum[1])}</div></div>
         <div class="hero-cell"><div class="k">${t('上行')}</div><div class="v">${fmtSize(n.sum[0])}</div></div>
       </div>

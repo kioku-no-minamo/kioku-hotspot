@@ -115,6 +115,8 @@ body {
 
 /* ---------- 大数值 ---------- */
 .hero-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+/* 只有两格时（设备页的上下行）不要留空列 */
+.hero-grid.two { grid-template-columns: repeat(2, 1fr); }
 .hero-cell { border-radius: var(--radius-md); padding: 12px; min-width: 0;
              background: color-mix(in srgb, currentColor 8%, transparent); }
 .hero-cell .k { display: flex; align-items: center; gap: 4px;
