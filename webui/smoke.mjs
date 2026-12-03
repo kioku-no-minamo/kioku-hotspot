@@ -132,6 +132,9 @@ const flds = () => document.querySelectorAll('md-filled-text-field, md-outlined-
 const barBtns = () => [...document.querySelectorAll('.savebar md-text-button, .savebar md-outlined-button, .savebar md-filled-button')];
 if (!flds().length) {
   console.log('配置页: ✗ 没有渲染出字段'); process.exitCode = 1;
+} else if (!customElements.get('md-outlined-text-field') && !customElements.get('md-filled-text-field')) {
+  // 没注册的自定义元素只会渲染成空壳：属性都在，界面一片空白
+  console.log('配置页: ✗ 文本框组件没注册（main.js 少 import）'); process.exitCode = 1;
 } else {
   const before = flds()[0].value;
   flds()[0].value = '999';
