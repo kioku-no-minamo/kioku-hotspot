@@ -7,7 +7,7 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { icon, mountIcons } from './icons.js';
 import { inManager } from './ksu.js';
 import * as A from './api.js';
-import { t, tf, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
+import { t, tf, unit, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
 import { SCHEMA } from './lib/schema.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
@@ -526,7 +526,7 @@ function cfgView() {
     return html`
       <div style="margin-bottom:18px">
         <md-filled-text-field
-          label=${tf(it.label) + (it.unit ? `（${it.unit}）` : '')}
+          label=${tf(it.label) + (unit(it.unit) ? `（${unit(it.unit)}）` : '')}
           type=${it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'text')}
           .value=${String(v)}
           ?error=${bad}

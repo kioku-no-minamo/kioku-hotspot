@@ -251,6 +251,25 @@ const DICT = {
   '充电 + 电量 + 温度 + 围栏 全满足才开': ['Opens only when charging + level + temps + fence all pass','充電 + 残量 + 温度 + フェンスがすべて満たされたときのみ起動'],
   '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。': ['Ignores charging / temperature / location and keeps the hotspot on until you exit manually.','充電 / 温度 / 位置の条件を無視し、手動で解除するまでホットスポットを維持します。'],
   '立即定位最多要等 30~40 秒。': ['A fresh fix can take 30–40 s.','新しい測位には最大 30〜40 秒かかります。'],
+  '充电中且电量大于此值才开热点。填 0 或留空 = 不看电量，插着电就开。':
+    ['Opens only when charging and the level is above this. 0 or blank = ignore the level, being plugged in is enough.',
+     '充電中で残量がこの値を超えたときだけ起動。0 または空欄＝残量を見ません（充電中なら起動）。'],
+  '填 0 或留空 = 不查电池温度。': ['0 or blank = skip the battery temperature check.','0 または空欄＝バッテリー温度は判定しません。'],
+  '取 thermalservice HAL 的 skin，系统第一档热限是 60℃。填 0 或留空 = 不查。':
+    ['Uses the HAL skin sensor; the first OEM thermal step is 60℃. 0 or blank = skip this check.',
+     'HAL の skin を使用。OEM の最初の熱制限は 60℃。0 または空欄＝判定しません。'],
+  '对滑动平均判定，空闲就有 75~79℃，别设太低。填 0 或留空 = 不查。':
+    ['Checked against a moving average; idle is already 75~79℃, so do not set it too low. 0 or blank = skip.',
+     '移動平均で判定。アイドル時でも 75〜79℃ になるので低くしすぎないこと。0 または空欄＝判定しません。'],
+  '瞬时值一超过立刻关热点，不等平均。填 0 或留空 = 不查。':
+    ['Closes the hotspot the moment the instant value exceeds this, without waiting for the average. 0 or blank = skip.',
+     '瞬時値が超えたら平均を待たずに即停止。0 または空欄＝判定しません。'],
+  '填 0 或留空 = 不做位置限制，连定位都不会去取。':
+    ['0 or blank = no location limit at all; the location fixer is not even called.',
+     '0 または空欄＝位置の制限なし（測位自体を行いません）。'],
+  '留空 = 无密码；此时安全类型要选「开放网络」（open）。':
+    ['Leave empty for no password; set the security type to open in that case.',
+     '空欄＝パスワードなし（その場合はセキュリティ種別を open に）。'],
   /* 被 <span class="mono"> 切断的句子：按片段登记（前后两个文本节点各一条） */
   '只改你动过的键，注释与顺序原样保留。保存前会做 ':
     ['Only the keys you touched are edited; comments and order stay as they are. Before saving, a ', '変更したキーだけを書き換えます。コメントと並び順はそのまま。保存前に '],
@@ -361,6 +380,20 @@ const LOG_RULES = [
   [/^✗ charging but battery level unknown \(no level limit\)$/,
    '✗ 充电中但读不到电量（不设下限）', '✗ 充電中だが残量が読めない（下限なし）'],
 ];
+
+/* 计量单位：单独一张表，精确匹配。
+   不能放进 DICT —— DICT 是子串替换，单字键（秒/米/个）会把别的词也改掉。 */
+const UNITS = {
+  '%': ['%', '%'], '℃': ['℃', '℃'], '秒': ['s', '秒'], '个': ['', '個'],
+  '米': ['m', 'm'], '轮': ['rounds', '回'], 'MHz': ['MHz', 'MHz'], 'dBm': ['dBm', 'dBm'],
+};
+/** 单位翻译；en 下没有对应单位时返回空串（调用方据此省掉括号） */
+export function unit(u) {
+  const lg = curLang();
+  if (!u || lg === 'zh') return u || '';
+  const e = UNITS[u];
+  return e ? e[lg === 'ja' ? 1 : 0] : u;
+}
 
 let LANG = 'auto';
 export function setLang(l) { LANG = l; }

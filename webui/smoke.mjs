@@ -72,14 +72,24 @@ if (!barGuard) process.exitCode = 1;
 // ---- 本地化回归 -----------------------------------------------------------
 // 英文模式下 5 个页面都不该出现中文（示例数据已统一成线上那种英文日志）
 const CJK = /[\u4e00-\u9fff]/;
+const ATTRS = ['label', 'placeholder', 'aria-label', 'supporting-text', 'title'];
 function cjkNodes() {
   const out = [];
+  const root = document.getElementById('app');
   (function walk(n) {
     for (let c = n.firstChild; c; c = c.nextSibling) {
       if (c.nodeType === 3) { if (CJK.test(c.nodeValue)) out.push(c.nodeValue); }
       else if (c.nodeType === 1 && !c.classList.contains('log-box')) walk(c);
     }
-  })(document.getElementById('app'));
+  })(root);
+  // 属性也要查：输入框的 label / supporting-text 是走 tf() 翻的，
+  // 漏词表时文本节点里看不出来，只在属性里留着中文
+  for (const el of root.querySelectorAll('*')) {
+    for (const a of ATTRS) {
+      const v = el.getAttribute(a);
+      if (v && CJK.test(v)) out.push(`${a}="${v}"`);
+    }
+  }
   return out;
 }
 const tabBtns = document.querySelectorAll('.nav-tab');
