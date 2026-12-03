@@ -76,7 +76,9 @@ function boot() {
   setLang(S.lang);
   applyTheme();
   paint();
-  refreshStatus();
+  // 状态页要用 config.conf 里的围栏中心 / 半径 / 各阈值；不先读配置就会
+  // 全部退化成默认值（距离按 (0,0) 算，能差出上万公里）
+  Promise.all([refreshStatus(), loadCfg()]);
 }
 
 function applyTheme() {
@@ -85,12 +87,23 @@ function applyTheme() {
   else el.setAttribute('data-theme', S.theme);
 }
 
+function hardRepaint() {
+  // 换语言必须整棵树重建：模板里的静态文案/属性在渲染后被 localizeDom 改写过，
+  // 而 Lit 只更新有绑定的部分，静态节点不会自己变回去（切到中文后还留着英文）。
+  // 换一个容器再 render，lit 的 part 缓存跟着换新，等于强制全量重绘。
+  const old = document.getElementById('app');
+  const fresh = document.createElement('div');
+  fresh.id = 'app';
+  old.replaceWith(fresh);
+  paint();
+}
+
 function cycleLang() {
   const order = ['auto', 'zh', 'en', 'ja'];
   S.lang = order[(order.indexOf(S.lang) + 1) % order.length];
   setLang(S.lang);
   store.set('lang', S.lang);
-  paint();
+  hardRepaint();
 }
 
 function cycleTheme() {
@@ -321,7 +334,7 @@ function statusView() {
 
     <div class="card">
       <div class="card-head"><h2>条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
-      ${force ? html`<div class="note">${ic('info', 20)}<div>强制模式中：下面是最进入强制模式前的判定，仅供参考。</div></div>` : nothing}
+      ${force ? html`<div class="note">${ic('info', 20)}<div>${t('强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。')}</div></div>` : nothing}
       ${condRow(verdictOf(st.last_charge), '充电 + 电量',
         st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
         isFinite(lvl) ? `${lvl}% > ${minB}%` : '—')}
@@ -695,7 +708,7 @@ function logView() {
         <md-switch ?selected=${S.logFollow}
           @change=${(e) => { S.logFollow = e.target.selected; paint(); if (S.logFollow) refreshLog(); }}></md-switch>
       </div>
-      <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${l}</span>`).join('\n')}</pre></div>
+      <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)}</pre></div>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}刷新</md-filled-tonal-button>
         <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
@@ -841,7 +854,7 @@ function demoConf() {
 }
 function demoLog() {
   return [
-    '[18:01:40] ✓ conditions met, hotspot kept (opened by this script)',
+    '[18:01:40] · conditions met, hotspot kept (opened by this script)',
     '[18:01:41] · hotspot state: off',
     '[18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
     '[18:02:52] ✗ skin temp 56.4℃ > 55℃',

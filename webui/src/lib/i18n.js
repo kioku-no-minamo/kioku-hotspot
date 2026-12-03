@@ -80,7 +80,7 @@ const DICT = {
   '强制模式中：下面的 ✓/✗ 是进入强制模式前的最后一次判定，仅供参考。': ['Force mode: the ✓/✗ below are from before force mode was enabled.','強制モード中：下の ✓/✗ は強制モード前の最後の判定です。'],
   '当前不是 KernelSU 管理器的 WebUI 环境（预览模式）。下面的数据是示例，所有操作都不会执行。': ['Not running inside the KernelSU manager (preview). Data below is sample and nothing is executed.','KernelSU マネージャー内ではありません（プレビュー）。表示はサンプルで実行されません。'],
   '守护超过 1200 行会自动滚动到最近 300 行。': ['The log rolls to the last 300 lines past 1200.','1200 行を超えると直近 300 行に切り詰めます。'],
-  '来源': ['Source','取得元'], '行': ['lines','行'],
+  '来源': ['Source','取得元'],
   '暂无已关联设备': ['No associated devices','接続中の端末なし'], '邻居表（IP ↔ MAC）': ['Neighbours (IP ↔ MAC)','近隣テーブル（IP ↔ MAC）'],
   '热点未开启': ['Hotspot is off','ホットスポット停止中'], '正在读取状态…': ['Reading status…','状態を読み込み中…'],
   '正在读取配置…': ['Reading config…','設定を読み込み中…'], '读取中…': ['Loading…','読み込み中…'],
@@ -245,6 +245,9 @@ const DICT = {
   '预览模式：数据是示例。': ['Preview mode: sample data.','プレビューモード：表示はサンプルです'],
   '预览模式，不执行': ['Preview mode, nothing executed','プレビューモード（実行しません）'],
   '守护只负责保持热点': ['The daemon only keeps the hotspot alive','デーモンはホットスポットの維持のみ'],
+  '强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。':
+    ['Force mode: the verdicts below are from the run just before force mode started — for reference only.',
+     '強制モード中：以下は強制モードに入る直前の判定です（参考情報）。'],
   '充电 + 电量 + 温度 + 围栏 全满足才开': ['Opens only when charging + level + temps + fence all pass','充電 + 残量 + 温度 + フェンスがすべて満たされたときのみ起動'],
   '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。': ['Ignores charging / temperature / location and keeps the hotspot on until you exit manually.','充電 / 温度 / 位置の条件を無視し、手動で解除するまでホットスポットを維持します。'],
   '立即定位最多要等 30~40 秒。': ['A fresh fix can take 30–40 s.','新しい測位には最大 30〜40 秒かかります。'],
@@ -307,6 +310,7 @@ const RULES = [
   [/^格式不对：需要数字$/, 'Invalid: number expected', '形式不正：数値が必要'],
   [/^格式不对：取值非法$/, 'Invalid value', '形式不正：不正な値'],
   [/^缓存坐标 · (.+)$/, 'Cached fix · {1}', 'キャッシュ座標 · {1}'],
+  [/^最近 (\d+) 行$/, 'Last {1} lines', '直近 {1} 行'],
   [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
   [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
   [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],
@@ -362,9 +366,14 @@ export function curLang() {
   return 'en';
 }
 function trLog(s, col) {
+  // 日志行基本都带 "[12-03 22:00:00] " 前缀，规则只描述后面的正文，
+  // 所以先把前缀剥掉、翻完再接回去（状态页那几行是已经去掉前缀的）。
+  const pm = String(s).match(/^(\[[^\]]*\]\s*)([\s\S]*)$/);
+  const pre = pm ? pm[1] : '';
+  const body = pm ? pm[2] : s;
   for (let i = 0; i < LOG_RULES.length; i++) {
-    const m = s.match(LOG_RULES[i][0]);
-    if (m) return LOG_RULES[i][col].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+    const m = body.match(LOG_RULES[i][0]);
+    if (m) return pre + LOG_RULES[i][col].replace(/\{(\d)\}/g, (_, k) => m[+k]);
   }
   return s;
 }
@@ -416,17 +425,8 @@ export function localizeDom(root) {
   if (!root) return;
   const lg = curLang();
 
-  // 1) 日志框：en 原样；zh/ja 用 LOG_RULES 反向翻译（英文日志 → 中/日）
-  const boxes = root.querySelectorAll ? root.querySelectorAll('.log-box pre') : [];
-  for (const pre of boxes) {
-    const raw = pre.dataset.raw !== undefined ? pre.dataset.raw : (pre.dataset.raw = pre.textContent);
-    let out = raw;
-    if (lg !== 'en') {
-      const col = lg === 'ja' ? 2 : 1;
-      out = raw.split('\n').map((l) => trLog(l, col)).join('\n');
-    }
-    if (pre.textContent !== out) pre.textContent = out;
-  }
+  // 日志框不在这里翻：每行都是独立的 <span>（lit 的 part），整块替换 textContent
+  // 会把这些节点从 DOM 里摘掉，下次渲染就崩。日志在 logView 里逐行走 t()。
 
   // 2) 普通文本节点
   walkText(root, (tn) => {

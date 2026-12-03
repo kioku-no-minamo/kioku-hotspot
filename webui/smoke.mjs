@@ -85,14 +85,20 @@ for (let i = 0; i < 5; i++) {
 console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : '✓ 5 个页面均无中文残留');
 if (leaks.length) { leaks.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
 
-// 中文界面必须还是中文
+// 中文界面必须还是中文（换语言是整棵树重建，静态文案也要跟着回中文）
 document.querySelector('.top-bar md-icon-button').click(); // auto -> zh
-await new Promise((r) => setTimeout(r, 250));
+await new Promise((r) => setTimeout(r, 300));
 const zhOk = /[\u4e00-\u9fff]/.test(document.getElementById('app').textContent);
+// 日志行是英文源文，中文界面下必须被 LOG_RULES 翻回来
+document.querySelectorAll('.nav-tab')[4].click();
+await new Promise((r) => setTimeout(r, 300));
+const zhLog = document.querySelector('.log-box')?.textContent || '';
+const zhLogOk = /[\u4e00-\u9fff]/.test(zhLog);
 document.querySelector('.top-bar md-icon-button').click(); // zh -> en
-await new Promise((r) => setTimeout(r, 250));
+await new Promise((r) => setTimeout(r, 300));
 console.log('中文界面:', zhOk ? '✓ 为中文' : '✗ 没有中文');
-if (!zhOk) process.exitCode = 1;
+console.log('中文日志:', zhLogOk ? '✓ 日志行已译成中文' : '✗ 日志行还是英文');
+if (!zhOk || !zhLogOk) process.exitCode = 1;
 
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
 tabBtns[2].click();
@@ -121,3 +127,21 @@ if (!flds().length) {
   console.log('配置页校验:', saveBlocked && discardStill ? '✓ 非法值只拦保存，放弃仍可用' : `✗ 保存禁用=${saveBlocked} 放弃可用=${discardStill}`);
   if (!(saveBlocked && discardStill)) process.exitCode = 1;
 }
+
+// ---- 日志页：每行必须是独立 <span>（join 成字符串会变成 [object Object]）----
+tabBtns[4].click();
+await new Promise((r) => setTimeout(r, 300));
+const logText = document.querySelector('.log-box')?.textContent ?? '';
+const logLines = document.querySelectorAll('.log-box pre span').length;
+const logBad = logText.includes('[object Object]') || logLines < 2;
+console.log('日志页:', logBad ? `✗ 异常（${logLines} 行）` : `✓ ${logLines} 行正常`);
+if (logBad) process.exitCode = 1;
+
+// ---- 状态页：围栏距离要用 config.conf 的中心算，不能用 (0,0) ----
+tabBtns[0].click();
+await new Promise((r) => setTimeout(r, 350));
+const geo = document.getElementById('app').textContent.match(/(\d+)\s*\/\s*(\d+)\s*m/);
+const dist = geo ? Number(geo[1]) : -1;
+const geoOk = dist >= 0 && dist < 5000;
+console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读到配置，按 (0,0) 算了）`);
+if (!geoOk) process.exitCode = 1;
