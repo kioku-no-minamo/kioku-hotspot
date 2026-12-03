@@ -742,7 +742,7 @@
               <md-text-button @click=${()=>Na(t)}>恢复</md-text-button>
             </div>`})}`:v}
     </div>`}function Ha(e){let t={cli:[],dom:[],sum:[0,0]},n=``;return String(e||``).split(`
-`).forEach(e=>{if(e=e.replace(/\r/g,``).trim(),!e)return;if(e.charAt(0)===`#`){n=e.slice(1);return}let r=e.split(`|`),i=+r[2]||0,a=+r[3]||0;n===`cli`&&r[0]===`cli`?t.cli.push([r[1],i,a]):n===`dom`&&r[0]===`dom`?t.dom.push([r[1],i,a]):n===`sum`&&r[0]===`sum`&&(t.sum=[i,a])}),t}async function Ua(){if(!R)return Q(`预览模式，不执行`);await Pa(`清空流量统计`,`只删除今天的流量记录，不动 config.conf 与日志。`)&&await Y(async()=>{await xi(`netreset`),await va()},`正在清空…`)}function Wa(){if(!W.net)return aa();let e=W.net,t=(e,t)=>g`<span class="small muted">${B(`下行`)} ${Ji(t)} · ${B(`上行`)} ${Ji(e)}</span>`;return g`
+`).forEach(e=>{if(e=e.replace(/\r/g,``).trim(),!e)return;if(e.charAt(0)===`#`){n=e.slice(1);return}let r=e.split(`|`);if(n===`sum`&&r[0]===`sum`){t.sum=[+r[1]||0,+r[2]||0];return}let i=+r[2]||0,a=+r[3]||0;n===`cli`&&r[0]===`cli`?t.cli.push([r[1],i,a]):n===`dom`&&r[0]===`dom`&&t.dom.push([r[1],i,a])}),t}async function Ua(){if(!R)return Q(`预览模式，不执行`);await Pa(`清空流量统计`,`只删除今天的流量记录，不动 config.conf 与日志。`)&&await Y(async()=>{await xi(`netreset`),await va()},`正在清空…`)}function Wa(){if(!W.net)return aa();let e=W.net,t=(e,t)=>g`<span class="small muted">${B(`下行`)} ${Ji(t)} · ${B(`上行`)} ${Ji(e)}</span>`;return g`
     <div class="card hero">
       <div class="row" style="align-items:flex-start">
         <div style="flex:1;min-width:0">
@@ -764,7 +764,11 @@
 
     <div class="card">
       <div class="card-head"><h2>${B(`按域名（近似）`)}</h2><span class="sub">Top ${e.dom.length}</span></div>
-      ${e.dom.length?e.dom.map(([e,n,r])=>G(g`<span class="mono" style="word-break:break-all">${e}</span>`,t(n,r))):g`<p class="small muted" style="margin:0">${B(`还没有数据。`)}</p>`}
+      ${e.dom.length?e.dom.map(([e,n,r])=>g`
+            <div class="kv net-row">
+              <span class="k mono">${e}</span>
+              <span class="v">${t(n,r)}</span>
+            </div>`):g`<p class="small muted" style="margin:0">${B(`还没有数据。`)}</p>`}
       <p class="small muted" style="margin:0">${B(`按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。`)}</p>
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
         @click=${Ua}>${B(`清空统计`)}</md-text-button>

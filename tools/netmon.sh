@@ -236,10 +236,12 @@ report() {
     ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -30
   fi
   echo "#sum"
-  [ -f "$DIR/ip-$day.tsv" ] && awk -F'\t' '
+  # 总量用 L0（station 计数）而不是 conntrack：两个口径本来就不完全一致，
+  # 用同一个来源才不会出现"总量 8.4 MB，客户端却是 5.8 MB"的困惑
+  [ -f "$DIR/$day.tsv" ] && awk -F'\t' '
     { up += $2; down += $3 }
     END { printf "sum|%d|%d\n", up, down }
-  ' "$DIR/ip-$day.tsv"
+  ' "$DIR/$day.tsv"
 }
 
 prune() {

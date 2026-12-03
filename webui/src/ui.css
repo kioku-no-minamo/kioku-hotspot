@@ -71,6 +71,13 @@ body {
 .sect-title { margin: 20px 4px 8px; font-size: 12px; font-weight: 500; letter-spacing: .5px;
               color: var(--md-sys-color-primary); }
 
+/* 流量页的域名行：名字单独一行并允许任意断点换行，
+   否则超长域名会把右侧统计列挤成 0 宽（文字竖排、屏幕上留下一大块空白） */
+.net-row { flex-direction: column; align-items: stretch; gap: 4px; }
+.net-row .k { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 16px;
+              word-break: break-all; overflow-wrap: anywhere; }
+.net-row .v { text-align: left; }
+
 /* ---------- 大数值 ---------- */
 .hero-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .hero-cell { border-radius: var(--radius-md); padding: 10px 12px; min-width: 0;

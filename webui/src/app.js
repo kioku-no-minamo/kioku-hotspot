@@ -728,10 +728,10 @@ function parseNet(txt) {
     if (!line) return;
     if (line.charAt(0) === '#') { sect = line.slice(1); return; }
     const p = line.split('|');
+    if (sect === 'sum' && p[0] === 'sum') { out.sum = [+p[1] || 0, +p[2] || 0]; return; }
     const up = +p[2] || 0, down = +p[3] || 0;
     if (sect === 'cli' && p[0] === 'cli') out.cli.push([p[1], up, down]);
     else if (sect === 'dom' && p[0] === 'dom') out.dom.push([p[1], up, down]);
-    else if (sect === 'sum' && p[0] === 'sum') out.sum = [up, down];
   });
   return out;
 }
@@ -772,8 +772,11 @@ function netView() {
     <div class="card">
       <div class="card-head"><h2>${t('按域名（近似）')}</h2><span class="sub">Top ${n.dom.length}</span></div>
       ${n.dom.length
-        ? n.dom.map(([d, up, down]) => kvRow(
-            html`<span class="mono" style="word-break:break-all">${d}</span>`, bar(up, down)))
+        ? n.dom.map(([d, up, down]) => html`
+            <div class="kv net-row">
+              <span class="k mono">${d}</span>
+              <span class="v">${bar(up, down)}</span>
+            </div>`)
         : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
       <p class="small muted" style="margin:0">${t('按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。')}</p>
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"

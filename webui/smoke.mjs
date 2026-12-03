@@ -163,3 +163,18 @@ const dist = geo ? Number(geo[1]) : -1;
 const geoOk = dist >= 0 && dist < 5000;
 console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读到配置，按 (0,0) 算了）`);
 if (!geoOk) process.exitCode = 1;
+
+// ---- 流量页：总量口径（sum 行只有三个字段，曾经把 down 读成 up）----
+tabBtns[4].click();
+await new Promise((r) => setTimeout(r, 350));
+const heroCells = [...document.querySelectorAll('.hero-cell')].map((c) => c.textContent.replace(/\s+/g, ' ').trim());
+const bytesOf = (txt) => {
+  const m = String(txt).match(/([\d.]+)\s*(B|KB|MB|GB)/);
+  if (!m) return 0;
+  const u = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824 };
+  return parseFloat(m[1]) * u[m[2]];
+};
+const downB = bytesOf(heroCells[0]), upB = bytesOf(heroCells[1]);
+const sumOk = downB > 0 && downB > upB;
+console.log('流量总量:', sumOk ? `✓ Down ${heroCells[0]} / Up ${heroCells[1]}` : `✗ ${JSON.stringify(heroCells)}（Down/Up 可能颠倒）`);
+if (!sumOk) process.exitCode = 1;
