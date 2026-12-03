@@ -3,8 +3,6 @@
 import { readFileSync, readdirSync, unlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const MOD_ROOT = process.env.MOD_ROOT || '/data/adb/modules';
-const MOD_ID = process.env.MOD_ID || 'chrome_doh';
 const root = process.argv[2] || `../webroot`;
 
 const indexPath = join(root, 'index.html');
