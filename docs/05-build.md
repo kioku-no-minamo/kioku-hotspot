@@ -75,3 +75,88 @@ KS_PASS='你的口令' ./build.sh
 `keystore.jks` 一旦泄露，任何人都能拿你的身份签 APK、伪造"官方更新包"。仓库里同样不应出现 `storepass xxx` 这类明文——这正是本项目早期版本犯过的错，现已改为环境变量。
 
 ---
+## 10. 重新编译 WebUI
+
+1.22 起 WebUI 不再是单文件 HTML，而是 **Vite + Lit + `@material/web`** 的构建产物。
+
+### 10.1 目录约定
+
+| 路径 | 角色 |
+| :--- | :--- |
+| `webui/src/` | **源码**，改界面只动这里 |
+| `webui/index.html` | 源码侧入口模板 |
+| `webroot/` | **产物**，模块实际加载的目录，随仓库入库 |
+| `webui/tools/clean-assets.mjs` | 构建后清理「上一版残留的哈希文件」 |
+
+`vite.config.js` 里 `outDir: '../webroot'` + `emptyOutDir: false`：产物直接写进 `webroot/`，
+同时**不会清空目录**——因为 `webroot/api.sh`（后端）就躺在旁边，清空会把它一起删掉。
+所以清理由 `clean-assets.mjs` 负责：它只删 `assets/` 下「名字带 8 位以上哈希、且没有被
+新 `index.html` 引用」的 `js/css/map`，其它文件一概不碰。
+
+### 10.2 构建
+
+```bash
+cd webui
+npm install          # 首次；已在 node_modules 里的话可跳过
+npm run build:mod    # = vite build && node tools/clean-assets.mjs
+```
+
+- Node 需要 ≥ 20（实测 v26.13.1 / npm 12.2.3）
+- 成功时尾部会打印 `✓ built in …`，随后是 `无残留` 或 `删除残留: …`
+- 产物共三个文件，全部入库：
+
+```
+webroot/index.html
+webroot/assets/index-<hash>.js
+webroot/assets/style-<hash>.css
+```
+
+哈希由内容决定，**同样的源码重复构建哈希不变**，所以 `git status` 干净即说明产物与源码一致。
+改了源码就会得到新哈希，此时必须把新旧文件一起提交（`clean-assets.mjs` 已删掉旧的那对），
+否则模块包里会多带一份永远不会被加载的死代码。
+
+### 10.3 构建期警告
+
+```
+/internal/colors.css doesn't exist at build time, it will remain unchanged to be resolved at runtime
+/internal/insets.css  doesn't exist at build time, …
+```
+
+这是**预期**的：这两条 `<link>` 由 KernelSU 管理器在运行时注入（Monet 动态取色 / 安全区），
+构建机上当然没有。`webui/src/tokens.css` 里有兜底值，直接用浏览器开 `webroot/index.html` 也不会崩。
+
+### 10.4 冒烟测试
+
+没有真机也能验证渲染是否正常（happy-dom 无头跑一遍真实产物）：
+
+```bash
+cd webui
+node smoke.mjs
+```
+
+正常输出应包含 `根节点: app-root`、`底部导航项: 5`、`卡片数: 4`、`状态大字: …`，
+以及切页后的 `控制页卡片: 5 | 开关: 1 | 按钮: 7`。
+
+> 过程中刷屏的 `REJECT: Failed to execute 'dispatchEvent' … parameter 1 is not of type 'Event'`
+> 是 happy-dom 对 `@material/web` 自定义事件派发的兼容性噪音，**不是**本项目的 bug，忽略即可。
+
+### 10.5 验证构建产物与源码一致
+
+```bash
+cd webui && npm run build:mod && cd .. && git status --short
+# 没有任何输出 = 入库的 webroot/ 正是当前源码的产物
+```
+
+### 10.6 改完之后怎么生效
+
+- 走模块包安装：重新打包刷入（`customize.sh` 会把 `webroot/` 一起带过去）
+- 不想重刷：把目录同步到设备再重启管理器
+
+```bash
+su -c 'cp -r webroot/. /data/adb/modules/auto_hotspot/webroot/'
+# 然后从管理器重新打开 WebUI（页面本身会重新拉资源，无需重启守护）
+```
+
+守护进程不用重启——WebUI 只读状态、把动作转给已有脚本，改界面不影响判定逻辑。
+
+---

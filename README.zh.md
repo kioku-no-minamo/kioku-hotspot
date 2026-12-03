@@ -111,10 +111,11 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   ├── AutoHotspot.apk  约 21 KB，点图标 → root 打开 WebUI；同时持有原生通知
 │   ├── build.sh         aapt2 + d8 + apksigner 一键构建
 │   └── src/ res/        Java 与资源
-├── webroot/             WebUI（在管理器里打开，Material 3）
-│   ├── index.html       界面：单文件，无外部依赖
+├── webroot/             WebUI 的成品（管理器 / 桌面图标实际加载的就是这里）
+│   ├── index.html       外壳页，负责加载下面的 bundle
+│   ├── assets/          index-<hash>.js + style-<hash>.css —— webui/ 的构建产物
 │   └── api.sh           后端：只读状态 + 把动作转给已有脚本（新功能不重写逻辑）
-├── docs/                文档（本目录下 01~09）
+├── docs/                文档（本目录下 01~15）
 ├── portal/
 │   └── index.html       受限提示页（未授权设备看到的那一页）
 ├── tools/
@@ -138,10 +139,21 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 └── tether/classes.dex   热点启停组件（TetheringManager）
 ```
 
+下面这些源码在仓库里维护，但**不会**装进 `/data/adb/modules/auto_hotspot/`：
+
+| 路径 | 内容 |
+| :--- | :--- |
+| `webui/` | WebUI 源码（Vite + Lit + `@material/web`）；`npm run build:mod` 重新生成 `webroot/` |
+| `src/` | `getloc/` 与 `tether/` 的 Java 源码 |
+| `legacy/` | 1.22 之前的单文件版 WebUI，仅留档 |
+
+`webroot/` 是**构建产物**：改界面请去 `webui/src/`，别直接改 `webroot/assets/*.js`。详见 [05 重新编译组件](docs/05-build.md) §10。
+
 ## 版本记录
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.22 | **WebUI 用 Lit 重写**（新）：单文件 `webroot/index.html` 换成 Vite + Lit + `@material/web` 应用；源码在 `webui/`，`npm run build:mod` 把带哈希的 bundle 写回 `webroot/`（见 [05 §10](docs/05-build.md)），`webui/smoke.mjs` 可用 happy-dom 无头跑真实产物做回归。**修复**：升级模块时保留 `config.conf`、`clients.allow` 与 `portfwd.conf`，不再被静默重置；VPN 共享对客户端 SYN 打 MSS clamp，绕开隧道 MTU 黑洞 |
 | 1.21 | **飞行模式守护**（新）：打开飞行模式即接管——即使处于强制模式也立刻关热点，并关掉 Wi-Fi / 蓝牙 / 移动数据；进入前先快照状态（热点归属 / 强制模式 / 三个射频开关），退出飞行模式后按快照恢复，守护重启也不丢。**修复**：`portal.sh stop()` 幂等化——客户端策略未开启时它每 30 秒往日志写一条 `captive notice page stopped`（占全文件 71 %，把真事件全埋掉）；WebUI 的拼接文案（当前状态、温度阈值、缓存坐标、客户端信号 / 空闲）重新接回 i18n，英/日界面不再夹中文；最后 13 条中文日志清零，并修好 `webroot/api.sh` 仍在匹配 `e35f8ab` 之前中文结论行的问题——状态页的 ✓/✗ 从 1.20 起其实一直是空的（显示 `?`） |
 | 1.20 | 日志文本统一为英文（`✓`/`✗`/`⚠`/`·` 符号保留）；`ah status` 修复取不到失败行机身温度的问题；文档三语化（英文 / 简体中文 / 日本語），`README.md` 改为英文默认 |
 | 1.15 | **修**：客户端管控只封了 IPv4，被拒设备仍可经热点下发的公网 IPv6 上网 —— `clients.sh` 现在把 `AH_CLIENTS` 链镜像到 `ip6tables`；`clients.sh status` 增加 v4/v6 的 DROP 计数，并修正「`clients.allow` 不存在时误报允许」；WebUI 端口转发表单改成两列网格（原来一行硬塞 5 个元素，窄屏会挤成三行，且分段按钮比输入框矮 16px） |
@@ -184,4 +196,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-11-30（v1.21）*
+*最后更新：2026-12-03（v1.22）*

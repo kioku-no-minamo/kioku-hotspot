@@ -297,7 +297,7 @@ wlan2 Out 192.168.43.1 > 10.197.228.207: ICMP echo reply
 | :--- | :--- | :--- |
 | 1 | `daemon.sh` / `vpnshare.sh` / `tools/*.sh` 里的 `log` / `log_group` / `vs_log` | 产出日志行 |
 | 2 | `webroot/api.sh` 的 `last_verdicts()` | 用 awk 正则从日志里取每组的"最后一次结论" |
-| 3 | `webroot/index.html` 的 `LOG_RULES` | 英文日志 → 中文 / 日文，供中文、日文界面反向翻译 |
+| 3 | `webui/src/lib/i18n.js` 的 `LOG_RULES`（构建进 `webroot/assets/*.js`） | 英文日志 → 中文 / 日文，供中文、日文界面反向翻译 |
 
 为什么第 3 处是**反向**的：界面文案本身是中文源文，`DICT` / `RULES` 负责「中文 → en/ja」；
 而日志是英文源文，所以日志那一半只能反过来查表（`LOG_RULES` 负责「英文 → zh/ja」）。

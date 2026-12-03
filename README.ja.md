@@ -111,10 +111,11 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   ├── AutoHotspot.apk  約 21 KB、アイコンをタップ → root で WebUI を開く。ネイティブ通知も保有
 │   ├── build.sh         aapt2 + d8 + apksigner による一括ビルド
 │   └── src/ res/        Java ソースとリソース
-├── webroot/             WebUI（マネージャーから開く、Material 3）
-│   ├── index.html       画面：単一ファイル、外部依存なし
+├── webroot/             WebUI の成果物（マネージャー／ランチャーアイコンが実際に読み込むもの）
+│   ├── index.html       シェルページ。下のバンドルを読み込む
+│   ├── assets/          index-<hash>.js + style-<hash>.css — webui/ のビルド成果物
 │   └── api.sh           バックエンド：参照専用の状態取得＋既存スクリプトへの処理委譲（ロジックの再実装なし）
-├── docs/                ドキュメント（このディレクトリに 01〜09）
+├── docs/                ドキュメント（このディレクトリに 01〜15）
 ├── portal/
 │   └── index.html       案内ページ（未許可端末が目にする画面）
 ├── tools/
@@ -138,10 +139,21 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 └── tether/classes.dex   ホットスポット開閉コンポーネント（TetheringManager）
 ```
 
+以下のソースはリポジトリで管理していますが、`/data/adb/modules/auto_hotspot/` には**インストールされません**：
+
+| パス | 内容 |
+| :--- | :--- |
+| `webui/` | WebUI のソース（Vite + Lit + `@material/web`）。`npm run build:mod` で `webroot/` を再生成 |
+| `src/` | `getloc/` と `tether/` の Java ソース |
+| `legacy/` | 1.22 以前の単一ファイル版 WebUI（参照用） |
+
+`webroot/` は**ビルド成果物**です。UI を変えるときは `webui/src/` を編集し、`webroot/assets/*.js` を直接編集しないでください。詳細は [05 コンポーネントの再ビルド](docs/05-build.md) §10。
+
 ## 変更履歴
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.22 | **WebUI を Lit で書き直し**（新規）：単一ファイルの `webroot/index.html` を Vite + Lit + `@material/web` のアプリに置き換え。ソースは `webui/` にあり、`npm run build:mod` でハッシュ付きバンドルを `webroot/` に書き戻します（[05 §10](docs/05-build.md) 参照）。`webui/smoke.mjs` は実際の成果物を happy-dom でヘッドレス実行して回帰確認できます。**修正**：モジュール更新時に `config.conf`、`clients.allow`、`portfwd.conf` を保持するように（黙って初期化されていました）；VPN 共有でクライアントの SYN に MSS clamp を適用し、トンネルの MTU ブラックホールを回避 |
 | 1.21 | **機内モードガード**（新規）：機内モードをオンにすると即座に引き継ぎ、強制モード中でもホットスポットを閉じて Wi-Fi / Bluetooth / モバイルデータもオフにします。直前の状態（ホットスポットの所有元 / 強制モード / 各無線）をスナップショットし、解除時に復元（daemon 再起動後も保持）。**修正**：`portal.sh stop()` を冪等化——クライアント制御が無効なとき 30 秒ごとに `captive notice page stopped` を書き（ログ全体の 71 %）、本物のイベントを埋めていました；WebUI の連結文言（現在の状態・温度上限・キャッシュ座標・クライアントの信号 / アイドル）を i18n に再接続し、英語／日本語に中国語が混ざらなくなりました；残った 13 件の中国語ログを英語化し、`webroot/api.sh` が `e35f8ab` 以前の中国語結論行を照合していた問題も修正——ステータス画面の ✓/✗ は 1.20 以降ずっと空（`?` 表示）でした |
 | 1.20 | ログ文言を英語に統一（`✓`/`✗`/`⚠`/`·` の記号は維持）。`ah status` が失敗行の筐体温度も拾えるよう修正。ドキュメントを英語／簡体字中国語／日本語の三言語化し、`README.md` を英語デフォルトに |
 | 1.15 | **修正**：クライアント制御が IPv4 しか遮断しておらず、拒否した端末がホットスポット配布のパブリック IPv6 経由でインターネットに出られていた。`clients.sh` は `AH_CLIENTS` チェーンを `ip6tables` にも複製するよう変更。`clients.sh status` は v4/v6 の DROP カウンタを表示し、`clients.allow` が無いときに「許可」と誤表示する問題も修正。WebUI のポート転送フォームを 2 カラムのグリッドに変更（1 行に要素を 5 つ詰め込んでおり、狭い画面では 3 行に折り返し、セグメントボタンが入力欄より 16 px 低かった） |
@@ -184,4 +196,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-11-30（v1.21）*
+*最終更新：2026-12-03（v1.22）*
