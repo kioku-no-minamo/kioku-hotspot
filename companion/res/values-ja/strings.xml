@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">自動ホットスポット</string>
+    <string name="shortcut_short">自動ホットスポット</string>
+    <string name="shortcut_long">自動ホットスポット WebUI</string>
+</resources>

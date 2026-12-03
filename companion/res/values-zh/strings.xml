@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">自动热点</string>
+    <string name="shortcut_short">自动热点</string>
+    <string name="shortcut_long">自动热点 WebUI</string>
+</resources>

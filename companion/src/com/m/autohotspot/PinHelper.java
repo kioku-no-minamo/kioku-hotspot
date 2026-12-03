@@ -44,8 +44,8 @@ final class PinHelper {
             if (!sm.isRequestPinShortcutSupported()) return false;
 
             ShortcutInfo info = new ShortcutInfo.Builder(c, ID)
-                    .setShortLabel("自动热点")
-                    .setLongLabel("自动热点 WebUI")
+                    .setShortLabel(c.getString(R.string.shortcut_short))
+                    .setLongLabel(c.getString(R.string.shortcut_long))
                     .setIcon(Icon.createWithResource(c, c.getApplicationInfo().icon))
                     .setIntent(new Intent(c, OpenUiActivity.class).setAction(Intent.ACTION_VIEW))
                     .build();
