@@ -90,6 +90,7 @@ function trackKeyboardInset() {
 
 function boot() {
   mountIcons();
+  watchSystemTheme();
   trackKeyboardInset();
   S.lang = store.get('lang', 'auto');
   S.theme = store.get('theme', 'auto');
@@ -101,10 +102,25 @@ function boot() {
   Promise.all([refreshStatus(), loadCfg()]);
 }
 
+const themeMQ = (typeof window !== 'undefined' && window.matchMedia)
+  ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+/** auto = 跟系统走；手动选了就固定 */
 function applyTheme() {
   const el = document.documentElement;
-  if (S.theme === 'auto') el.removeAttribute('data-theme');
-  else el.setAttribute('data-theme', S.theme);
+  if (S.theme === 'light') { el.setAttribute('data-theme', 'light'); return; }
+  if (S.theme === 'dark') { el.setAttribute('data-theme', 'dark'); return; }
+  // auto：系统是深色就强制深色（管理器注入的 Monet 通常是浅色，会盖掉媒体查询）；
+  // 系统是浅色就不设 data-theme，保留管理器给的动态取色
+  if (themeMQ && themeMQ.matches) el.setAttribute('data-theme', 'dark');
+  else el.removeAttribute('data-theme');
+}
+
+function setTheme(v) {
+  S.theme = v;
+  store.set('theme', v);
+  applyTheme();
+  paint();
 }
 
 function hardRepaint() {
@@ -128,10 +144,17 @@ function cycleLang() {
 
 function cycleTheme() {
   const order = ['auto', 'light', 'dark'];
-  S.theme = order[(order.indexOf(S.theme) + 1) % order.length];
-  applyTheme();
-  store.set('theme', S.theme);
-  paint();
+  const next = order[(order.indexOf(S.theme) + 1) % order.length];
+  setTheme(next);
+  snack(t(next === 'auto' ? '自动' : next === 'light' ? '浅色' : '深色'));
+}
+
+// 系统在浅/深之间切换时，auto 模式要立刻跟上
+function watchSystemTheme() {
+  if (!themeMQ) return;
+  const onSys = () => { if (S.theme === 'auto') { applyTheme(); paint(); } };
+  if (themeMQ.addEventListener) themeMQ.addEventListener('change', onSys);
+  else if (themeMQ.addListener) themeMQ.addListener(onSys);
 }
 
 /* ------------------------------------------------------------------ 数据 -- */
@@ -453,6 +476,18 @@ function ctrlView() {
         <md-filled-tonal-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('cfg')}>${ic('dns', 18, 'icon')}修改配置</md-text-button>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>${t('外观')}</h2>
+        <span class="sub">${t(S.theme === 'auto' ? '自动' : S.theme === 'light' ? '浅色' : '深色')}</span>
+      </div>
+      <div class="row row-wrap" style="gap:8px">
+        ${[['auto', '自动'], ['light', '浅色'], ['dark', '深色']].map(([v2, l]) => html`
+          <md-filter-chip label=${t(l)} ?selected=${S.theme === v2}
+            @click=${() => setTheme(v2)}></md-filter-chip>`)}
+      </div>
+      <p class="small muted" style="margin:0">${t('自动：跟随系统深浅色。')}</p>
     </div>
 
     <div class="card">
@@ -972,7 +1007,8 @@ function topBar() {
           ? html`<p class="sub">${tf(statusSummary())}</p>` : nothing}
       </div>
       <md-icon-button @click=${cycleLang} aria-label="Language">${ic('globe')}</md-icon-button>
-      <md-icon-button @click=${cycleTheme} aria-label="Theme">${ic('power')}</md-icon-button>
+      <md-icon-button @click=${cycleTheme} aria-label=${t('外观')}
+        >${ic(S.theme === 'auto' ? 'auto' : S.theme === 'light' ? 'light' : 'dark')}</md-icon-button>
       <md-icon-button @click=${onRefresh} aria-label="Refresh">${ic('refresh')}</md-icon-button>
     </header>`;
 }

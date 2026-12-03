@@ -78,6 +78,7 @@ export const LATIN = {
   '运行日志': 'Acta cursus', '只看错误': 'Tantum errores',
 
   /* 彩蛋 */
+  '外观': 'Species', '自动': 'Automaticum', '浅色': 'Clarus', '深色': 'Obscurus',
   '关于': 'De hoc', '你点了 7 下': 'Septies pressisti',
   '版本': 'Versio', '更新于': 'Renovatum', '累计开启': 'Tempus totum',
   '体量': 'Magnitudo',

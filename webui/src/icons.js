@@ -31,12 +31,16 @@ import battery   from '@material-design-icons/svg/filled/battery_full.svg?raw';
 import devicesIco from '@material-design-icons/svg/filled/devices.svg?raw';
 import pauseIco from '@material-design-icons/svg/filled/pause.svg?raw';
 import qrIco from '@material-design-icons/svg/filled/qr_code_2.svg?raw';
+import lightIco from '@material-design-icons/svg/filled/light_mode.svg?raw';
+import darkIco from '@material-design-icons/svg/filled/dark_mode.svg?raw';
+import autoIco from '@material-design-icons/svg/filled/brightness_auto.svg?raw';
 
 const GLYPHS = {
   bolt, tune, info, more: moreVert, refresh, check, close,
   chevron: chevronRight, terminal, shield, save, power, memory,
   play, delete: del, add, up, down, warn, lock, globe, copy, list, dns: dnslocked, chart,
   tethering, battery, devices: devicesIco, pause: pauseIco, qr: qrIco,
+  light: lightIco, dark: darkIco, auto: autoIco,
 };
 
 /** 从完整 svg 里取出内部路径 */
