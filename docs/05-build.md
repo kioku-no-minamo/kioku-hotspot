@@ -87,6 +87,7 @@ KS_PASS='你的口令' ./build.sh
 `keystore.jks` 一旦泄露，任何人都能拿你的身份签 APK、伪造"官方更新包"。仓库里同样不应出现 `storepass xxx` 这类明文——这正是本项目早期版本犯过的错，现已改为环境变量。
 
 ---
+
 ## 10. 重新编译 WebUI
 
 1.22 起 WebUI 不再是单文件 HTML，而是 **Vite + Lit + `@material/web`** 的构建产物。
@@ -172,6 +173,7 @@ su -c 'cp -r webroot/. /data/adb/modules/auto_hotspot/webroot/'
 守护进程不用重启——WebUI 只读状态、把动作转给已有脚本，改界面不影响判定逻辑。
 
 ---
+
 ## 11. 打包成刷入用的 zip
 
 ```bash
