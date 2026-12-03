@@ -293,7 +293,7 @@ function confirmDlg(title, body) {
     const dlg = document.createElement('md-dialog');
     dlg.innerHTML = `
       <div slot="headline">${rawEsc(t(title))}</div>
-      <div slot="content" style="font-size:14px;line-height:20px">${rawEsc(tf(body))}</div>
+      <div slot="content" class="dlg-body">${rawEsc(tf(body))}</div>
       <div slot="actions">
         <md-text-button value="cancel">${rawEsc(t('取消'))}</md-text-button>
         <md-text-button value="ok">${rawEsc(t('确定'))}</md-text-button>
@@ -323,13 +323,11 @@ function statusView() {
     const ico = verdict === 'ok' ? 'check' : verdict === 'bad' ? 'close' : 'info';
     return html`
       <div class="row" style="align-items:flex-start">
-        <span class="badge ${cls}" style="width:30px;height:30px;padding:0;justify-content:center;border-radius:50%">
-          ${ic(ico, 16)}
-        </span>
+        <span class="status-dot ${cls}">${ic(ico, 16)}</span>
         <div style="flex:1;min-width:0">
-          <div class="kv" style="padding:0;display:block">
-            <div style="font-size:14px;font-weight:500">${title}</div>
-            <div class="small muted" style="margin-top:2px">${sub}</div>
+          <div class="kv kv-stack">
+            <div class="t">${title}</div>
+            <div class="s small muted">${sub}</div>
           </div>
         </div>
         <div class="small muted mono" style="flex:0 0 auto">${tail}</div>
@@ -349,14 +347,14 @@ function statusView() {
         ${badge(alive ? 'ok' : 'bad', alive ? '守护运行中' : '守护未运行')}
       </div>
       <div class="hero-grid">
-        <div class="hero-cell"><div class="k">电量</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
-        <div class="hero-cell"><div class="k">热点</div><div class="v">${apUp ? (st.ap || '开启') : '关闭'}</div></div>
-        <div class="hero-cell"><div class="k">客户端</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
+        <div class="hero-cell"><div class="k">${ic('battery', 14)}电量</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
+        <div class="hero-cell"><div class="k">${ic('tethering', 14)}热点</div><div class="v">${apUp ? (st.ap || '开启') : '关闭'}</div></div>
+        <div class="hero-cell"><div class="k">${ic('devices', 14)}客户端</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
+      <div class="card-head"><h2>${ic('shield', 20)}条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
       ${force ? html`<div class="note">${ic('info', 20)}<div>${t('强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。')}</div></div>` : nothing}
       ${condRow(verdictOf(st.last_charge), '充电 + 电量',
         st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
@@ -375,7 +373,7 @@ function statusView() {
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>网络与热点</h2>${badge(apUp ? 'ok' : '', apUp ? 'UP' : 'DOWN')}</div>
+      <div class="card-head"><h2>${ic('tethering', 20)}网络与热点</h2>${badge(apUp ? 'ok' : '', apUp ? 'UP' : 'DOWN')}</div>
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
       ${kvRow('手机地址', (String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—')}
       ${kvRow('固定入口', cfgVal('PHONE_ALIAS_IP') ? `${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}` : '未设置')}
@@ -526,7 +524,7 @@ function cfgView() {
       return html`
         <div class="row" style="margin-bottom:18px">
           <div style="flex:1;min-width:0">
-            <div class="small" style="font-weight:500">${tf(it.label)}</div>
+            <div class="small val-strong">${tf(it.label)}</div>
             ${it.hint ? html`<div class="small muted" style="margin-top:2px">${tf(it.hint)}</div>` : nothing}
           </div>
           <md-switch ?selected=${String(v) === '1'}
@@ -633,14 +631,14 @@ function devView() {
     <div class="card">
       <div class="card-head"><h2>在线设备</h2><span class="sub">${t(`${d.sta.length} 台`)}</span></div>
       ${d.sta.length
-        ? html`<md-list style="background:transparent;padding:0">
+        ? html`<md-list class="list-flat">
             ${d.sta.map((s) => {
               const mac = String(s[0]).toLowerCase();
               const stt = devState(mac, d);
               const ok = stt === 'ok';
               return html`
                 <md-list-item>
-                  <div slot="start" class="badge ${ok ? 'ok' : 'bad'}" style="width:32px;height:32px;padding:0;justify-content:center;border-radius:50%">
+                  <div slot="start" class="status-dot lg ${ok ? 'ok' : 'bad'}">
                     ${ic(ok ? 'check' : 'close', 16)}
                   </div>
                   <div slot="headline" class="mono">${mac}</div>
@@ -939,7 +937,7 @@ function saveBar() {
 function snackBar() {
   if (!snackState) return nothing;
   return html`
-    <div class="snackbar-mod" style="position:fixed;left:0;right:0;bottom:calc(var(--bottom-nav-height) + var(--bottom-inset) + 78px + var(--kb-inset, 0px));z-index:200;display:flex;justify-content:center;padding:0 16px;pointer-events:none">
+    <div class="snackbar-mod snackbar-host">
       <div style="pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:600px;
                   min-height:48px;padding:10px 8px 10px 16px;border-radius:var(--radius-xs);
                   background:var(--md-sys-color-inverse-surface);color:var(--md-sys-color-inverse-on-surface);

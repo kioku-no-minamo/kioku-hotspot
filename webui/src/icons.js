@@ -26,11 +26,15 @@ import copy from '@material-design-icons/svg/filled/content_copy.svg?raw';
 import list from '@material-design-icons/svg/filled/list.svg?raw';
 import dnslocked from '@material-design-icons/svg/filled/dns.svg?raw';
 import chart from '@material-design-icons/svg/filled/bar_chart.svg?raw';
+import tethering from '@material-design-icons/svg/filled/wifi_tethering.svg?raw';
+import battery   from '@material-design-icons/svg/filled/battery_full.svg?raw';
+import devicesIco from '@material-design-icons/svg/filled/devices.svg?raw';
 
 const GLYPHS = {
   bolt, tune, info, more: moreVert, refresh, check, close,
   chevron: chevronRight, terminal, shield, save, power, memory,
   play, delete: del, add, up, down, warn, lock, globe, copy, list, dns: dnslocked, chart,
+  tethering, battery, devices: devicesIco,
 };
 
 /** 从完整 svg 里取出内部路径 */

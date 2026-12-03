@@ -87,6 +87,22 @@
   --right-inset:  var(--safe-area-inset-right,  var(--window-inset-right,  env(safe-area-inset-right, 0px)));
   --bottom-nav-height: 64px;
 
+  /* ---------- 间距 / 字号 / 动效（UI-BEAUTIFY-PLAN §3.1） ---------- */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px;
+  --space-4: 16px; --space-5: 20px; --space-6: 24px;
+
+  --fs-display: 32px;   --lh-display: 40px;
+  --fs-headline: 22px;  --lh-headline: 28px;
+  --fs-title-lg: 18px;  --lh-title-lg: 24px;
+  --fs-title: 16px;     --lh-title: 24px;
+  --fs-body: 14px;      --lh-body: 20px;
+  --fs-label: 13px;     --lh-label: 18px;
+  --fs-caption: 12px;   --lh-caption: 16px;
+  --fs-micro: 11px;     --lh-micro: 14px;
+
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --hairline: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+
   color-scheme: light dark;
 }
 
