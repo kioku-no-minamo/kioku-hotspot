@@ -850,8 +850,11 @@ function logView() {
         <md-filter-chip label="只看错误" ?selected=${S.logErr}
           @click=${() => { S.logErr = true; refreshLog(); }}></md-filter-chip>
         <span class="spacer"></span>
-        <md-switch ?selected=${S.logFollow}
-          @change=${(e) => { S.logFollow = e.target.selected; paint(); if (S.logFollow) refreshLog(); }}></md-switch>
+        <span class="row" style="gap:8px;align-items:center">
+          <span class="small muted">${t('实时跟随')}</span>
+          <md-switch ?selected=${S.logFollow}
+            @change=${(e) => { S.logFollow = e.target.selected; paint(); if (S.logFollow) refreshLog(); }}></md-switch>
+        </span>
       </div>
       <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)}</pre></div>
       <div class="row" style="flex-wrap:wrap">

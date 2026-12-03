@@ -288,6 +288,7 @@ const DICT = {
   '不限制': ['No limit','制限なし'], '温度不限': ['Temperatures: no limit','温度：制限なし'],
   '耗电统计': ['Power stats','消費電力'],
   '收起': ['Collapse','折りたたむ'], '展开全部': ['Show all','すべて表示'],
+  '实时跟随': ['Live','ライブ更新'],
   '这些键不在界面里，保存时不会被改动。':
     ['These keys are not exposed in the UI and are left untouched when saving.',
      'これらのキーは画面に出しておらず、保存時も変更しません。'],
