@@ -30,7 +30,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 01 | [工作原理与目录结构](01-architecture.md) | 判定流程、模块文件树、运行时生成的文件 |
 | 02 | [配置与判定逻辑](02-config.md) | 全部配置项、充电/温度/位置算法、热点所有权机制 |
 | 03 | [日常操作](03-operations.md) | 重启守护、看状态、自测定位、占位命令、卸载 |
-| 04 | [技术要点与踩坑](04-internals.md) | 18 条实现细节：脱敏、uid 1000、BOOTCLASSPATH、路由表、热区单位、日志去重… |
+| 04 | [技术要点与踩坑](04-internals.md) | 20 条实现细节：脱敏、uid 1000、BOOTCLASSPATH、路由表、热区单位、日志去重… |
 | 05 | [重新编译组件](05-build.md) | `GetLoc` / `StartTether` 源码与 `javac` + `d8` 步骤、companion APK、WebUI（`npm run build:mod` + 冒烟测试）、打包 zip（`tools/package.sh`） |
 | 06 | [常见问题 / 隐私 / 兼容性](06-faq.md) | 故障速查表、隐私提醒、版本兼容说明 |
 | 07 | [排障手册（实战案例）](07-troubleshooting.md) | 15 个真实故障：现象 → 判断 → 处理 |
