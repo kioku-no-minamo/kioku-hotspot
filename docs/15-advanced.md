@@ -264,7 +264,7 @@ portal_line=状态: 未运行
 
 ## 6. 流量统计（每客户端 / 按域名近似）
 
-WebUI 的「流量」页，后端是 `tools/netmon.sh`，守护每轮（`POLL_INTERVAL`）调一次 `tick`。
+WebUI「设备」页顶部的流量卡片（原来是独立页签，6 个 tab 太挤，已并进设备页），后端是 `tools/netmon.sh`，守护每轮（`POLL_INTERVAL`）调一次 `tick`。
 
 ### 两层数据
 

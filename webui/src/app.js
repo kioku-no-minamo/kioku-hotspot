@@ -23,7 +23,6 @@ const TABS = [
   { id: 'ctrl',   icon: 'tune',     label: '控制' },
   { id: 'cfg',    icon: 'dns',      label: '配置' },
   { id: 'dev',    icon: 'memory',   label: '设备' },
-  { id: 'net',    icon: 'chart',    label: '流量' },
   { id: 'log',    icon: 'terminal', label: '日志' },
 ];
 
@@ -138,8 +137,11 @@ async function refreshStatus() {
 }
 
 async function refreshDev() {
-  if (!inManager) { S.dev = parseDev(demoDev()); paint(); return; }
-  S.dev = parseDev(await A.api('dev'));
+  if (!inManager) { S.dev = parseDev(demoDev()); S.net = demoNet(); paint(); return; }
+  // 页面里同时有客户端列表和流量卡片，一起拉
+  const [dev, net] = await Promise.all([A.api('dev'), A.api('net')]);
+  S.dev = parseDev(dev);
+  S.net = parseNet(net);
   paint();
 }
 
@@ -155,19 +157,12 @@ async function refreshLog() {
   paint();
 }
 
-async function refreshNet() {
-  if (!inManager) { S.net = demoNet(); paint(); return; }
-  S.net = parseNet(await A.api('net'));
-  paint();
-}
-
 async function switchTab(id) {
   S.tab = id;
   paint();
   if (id === 'status' && !S.st) refreshStatus();
   if (id === 'ctrl' && !S.st) refreshStatus();
   if (id === 'dev' && !S.dev) refreshDev();
-  if (id === 'net' && !S.net) refreshNet();
   if (id === 'cfg' && !S.cfg) loadCfg();
   if (id === 'log') refreshLog();
 }
@@ -584,6 +579,8 @@ function devView() {
   return html`
     ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>${t('预览模式：数据是示例。')}</div></div>` : nothing}
 
+    ${netHero()}
+
     <div class="card">
       <div class="card-head"><h2>客户端访问控制</h2>${badge(wl ? 'ok' : '', wl ? '白名单已开' : '白名单未开')}</div>
       <div class="row">
@@ -617,7 +614,10 @@ function devView() {
                     ${ic(ok ? 'check' : 'close', 16)}
                   </div>
                   <div slot="headline" class="mono">${mac}</div>
-                  <div slot="supporting-text">${t(`${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm`)}</div>
+                  <div slot="supporting-text">
+                    ${t(`${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm`)}
+                    ${netOf(mac) ? html`<div class="small muted">${t(`下行 ${fmtSize(netOf(mac)[1])} · 上行 ${fmtSize(netOf(mac)[0])}`)}</div>` : nothing}
+                  </div>
                   <div slot="end" class="row" style="gap:2px">
                     ${ok ? nothing : html`<md-text-button @click=${() => devAct('allow', mac)}>允许</md-text-button>`}
                     ${stt === 'blocked'
@@ -651,7 +651,7 @@ function devView() {
             return html`<div class="row">
               <div style="flex:1;min-width:0">
                 <div class="mono">${String(b[0]).toLowerCase()}</div>
-                <div class="small muted">自动解封剩余 ${fmtDur(left)}</div>
+                <div class="small muted">${t(`自动解封剩余 ${fmtDur(left)}`)}</div>
               </div>
               <md-text-button @click=${() => devAct('unkick', String(b[0]).toLowerCase())}>解封</md-text-button>
             </div>`;
@@ -688,8 +688,10 @@ function devView() {
       <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
     </div>
 
+    ${netDomains()}
+
     <div class="card">
-      <div class="card-head"><h2>使用统计</h2><span class="sub">${t(`最近 ${d.stats.length} 天`)}</span></div>
+      <div class="card-head"><h2>${t('耗电统计')}</h2><span class="sub">${t(`最近 ${d.stats.length} 天`)}</span></div>
       ${d.stats.length
         ? d.stats.slice().sort((a, b) => (a[0] < b[0] ? 1 : -1)).map((r) => html`
             ${kvRow(html`<span class="mono">${r[0]}</span>`,
@@ -743,10 +745,15 @@ async function resetNet() {
   await act(async () => { await A.apiRaw('netreset'); await refreshNet(); }, '正在清空…');
 }
 
-function netView() {
-  if (!S.net) return loading();
+function netOf(mac) {
+  const m = String(mac || '').toLowerCase();
+  const row = ((S.net && S.net.cli) || []).find((c) => String(c[0]).toLowerCase() === m);
+  return row ? [row[1], row[2]] : null;
+}
+
+function netHero() {
+  if (!S.net) return nothing;
   const n = S.net;
-  const bar = (up, down) => html`<span class="small muted">${t('下行')} ${fmtSize(down)} · ${t('上行')} ${fmtSize(up)}</span>`;
   return html`
     <div class="card hero">
       <div class="row" style="align-items:flex-start">
@@ -760,22 +767,20 @@ function netView() {
         <div class="hero-cell"><div class="k">${t('下行')}</div><div class="v">${fmtSize(n.sum[1])}</div></div>
         <div class="hero-cell"><div class="k">${t('上行')}</div><div class="v">${fmtSize(n.sum[0])}</div></div>
       </div>
-    </div>
+    </div>`;
+}
 
-    <div class="card">
-      <div class="card-head"><h2>${t('按客户端')}</h2><span class="sub">${t(`${n.cli.length} 台`)}</span></div>
-      ${n.cli.length
-        ? n.cli.map(([mac, up, down]) => kvRow(html`<span class="mono">${mac}</span>`, bar(up, down)))
-        : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
-    </div>
-
+function netDomains() {
+  if (!S.net) return nothing;
+  const n = S.net;
+  return html`
     <div class="card">
       <div class="card-head"><h2>${t('按域名（近似）')}</h2><span class="sub">Top ${n.dom.length}</span></div>
       ${n.dom.length
         ? n.dom.map(([d, up, down]) => html`
             <div class="kv net-row">
               <span class="k mono">${d}</span>
-              <span class="v">${bar(up, down)}</span>
+              <span class="v">${t(`下行 ${fmtSize(down)} · 上行 ${fmtSize(up)}`)}</span>
             </div>`)
         : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
       <p class="small muted" style="margin:0">${t('按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。')}</p>
@@ -853,7 +858,6 @@ function topBar() {
 function onRefresh() {
   if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus();
   else if (S.tab === 'dev') refreshDev();
-  else if (S.tab === 'net') refreshNet();
   else if (S.tab === 'cfg') loadCfg();
   else refreshLog();
 }
@@ -916,7 +920,7 @@ function snackBar() {
 const a0 = (a) => (typeof a === 'string' ? a : a.label);
 
 /* ================================================================ 渲染 -- */
-const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, net: netView, log: logView };
+const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, log: logView };
 
 function paint() {
   const root = document.getElementById('app');
@@ -950,18 +954,21 @@ function demoStatus() {
 }
 function demoDev() {
   const now = Math.floor(Date.now() / 1000);
+  // 前缀必须和 api.sh 的真实输出一致（sta= / allow= / block= / pf= / st= / bk=），
+  // 否则 parseDev 会把整行当成无效行丢掉，预览里设备列表永远是空的
   return [
     'whitelist=1', 'portal=1', 'portal_port=8088', 'max_clients=0',
     'ifc=ap0', 'ap_ip=192.168.1.1',
-    '#sta', 'aa:bb:cc:11:22:33|-48|120', 'de:ad:be:ef:00:01|-61|8',
-    '#allow', 'aa:bb:cc:11:22:33',
-    '#block', 'de:ad:be:ef:00:02|' + (now + 240),
-    '#portfwd', '1|tcp|8080|192.168.1.2|80',
-    '#stats', '2026-12-01|3600|3|5|120.5|38.2', '2026-11-30|7200|6|4|240.1|39.0',
-    '#backup', 'ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
-    '#portal',
+    '#sta', 'sta=aa:bb:cc:11:22:33|-48|120', 'sta=de:ad:be:ef:00:01|-61|8',
+    '#allow', 'allow=aa:bb:cc:11:22:33',
+    '#block', 'block=de:ad:be:ef:00:02|' + (now + 240),
+    '#portfwd', 'pf=1|tcp|8080|192.168.1.2|80',
+    '#stats', 'st=2026-12-01|3600|3|5|120.5|38.2', 'st=2026-11-30|7200|6|4|240.1|39.0',
+    '#backup', 'bk=ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
+    '#portal', 'portal_line=状态: 未运行',
   ].join('\n');
 }
+
 function demoConf() {
   return [
     '# Auto Hotspot 配置', '',

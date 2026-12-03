@@ -73,7 +73,6 @@ const DICT = {
   '只改你动过的键，注释、顺序、其余内容原样保留。保存前会做': ['Only the keys you edit are rewritten; comments and order are kept. Before saving it runs','変更したキーだけ書き換えます。コメントと順序は保持。保存前に'],
   '语法校验，并自动备份为': ['syntax check and makes a backup named','の構文チェックを行い、次としてバックアップします'],
   'config.conf.bak.日期时间': ['config.conf.bak.<datetime>','config.conf.bak.<日時>'],
-  '这些键不在界面里，但保存时不会被改动。': ['These keys are not in the UI and are left untouched.','これらは UI に無く、保存時も変更されません。'],
   '改 config.conf 后必须重启守护才生效；重启会清空状态键与温度历史。': ['Restart the daemon after editing config.conf; it clears state and temperature history.','config.conf の変更はデーモン再起動で反映。状態と温度履歴は消えます。'],
   '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。等价于': ['Ignores charging/temperature/location and keeps the hotspot on until you exit. Same as','充電/温度/位置を無視して手動解除まで維持。同等：'],
   '退出强制模式会同时关闭热点，之后由守护按条件重新判定。': ['Exiting force mode also turns the hotspot off; the daemon then applies the rules again.','強制モード解除でホットスポットも停止し、以降は条件判定に戻ります。'],
@@ -287,6 +286,10 @@ const DICT = {
      'config.conf、clients.allow、portfwd.conf をバックアップします（ホットスポットのパスワードと正確な座標を含みます）。'],
   '频段': ['Band','バンド'], '还没有改动': ['No changes yet','まだ変更はありません'],
   '不限制': ['No limit','制限なし'], '温度不限': ['Temperatures: no limit','温度：制限なし'],
+  '耗电统计': ['Power stats','消費電力'],
+  '这些键不在界面里，保存时不会被改动。':
+    ['These keys are not exposed in the UI and are left untouched when saving.',
+     'これらのキーは画面に出しておらず、保存時も変更しません。'],
   /* ---- 流量页 ---- */
   '流量': ['Traffic','通信量'], '今日流量': ['Traffic today','本日の通信量'],
   '含热点所有客户端，按天重置': ['All hotspot clients combined; resets daily','ホットスポット全体・毎日リセット'],
@@ -344,6 +347,7 @@ const RULES = [
   [/^格式不对：取值非法$/, 'Invalid value', '形式不正：不正な値'],
   [/^缓存坐标 · (.+)$/, 'Cached fix · {1}', 'キャッシュ座標 · {1}'],
   [/^最近 (\d+) 行$/, 'Last {1} lines', '直近 {1} 行'],
+  [/^下行 (.+) · 上行 (.+)$/, 'Down {1} · Up {2}', '下り {1} · 上り {2}'],
   [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
   [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
   [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],

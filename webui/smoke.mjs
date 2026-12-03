@@ -171,8 +171,8 @@ const geoOk = dist >= 0 && dist < 5000;
 console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读到配置，按 (0,0) 算了）`);
 if (!geoOk) process.exitCode = 1;
 
-// ---- 流量页：总量口径（sum 行只有三个字段，曾经把 down 读成 up）----
-tabBtns[4].click();
+// ---- 流量卡（已并入「设备」页）：总量口径 ----
+tabBtns[3].click();
 await new Promise((r) => setTimeout(r, 350));
 const heroCells = [...document.querySelectorAll('.hero-cell')].map((c) => c.textContent.replace(/\s+/g, ' ').trim());
 const bytesOf = (txt) => {
