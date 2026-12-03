@@ -208,6 +208,25 @@ case "$1" in
     fi ;;
   restore)  shift; su -c "sh $MOD/tools/backup.sh restore $*" ;;
   ap)       cmd_ap ;;
+  coffee)
+    # 彩蛋：不做任何事，只负责续命
+    _l=$(getprop persist.sys.locale 2>/dev/null | cut -d- -f1)
+    case "$_l" in
+      zh) _m="热点靠咖啡续命。" ;;
+      ja) _m="ホットスポットはコーヒーで動いています。" ;;
+      *)  _m="The hotspot runs on coffee." ;;
+    esac
+    cat <<'EOF'
+       ( (
+        ) )
+     ........
+     |      |]
+     \      /
+      `----'
+EOF
+    echo
+    echo "  $_m"
+    ;;
   help|-h|--help|"") usage ;;
   *) echo "未知命令: $1" >&2; echo; usage; exit 2 ;;
 esac

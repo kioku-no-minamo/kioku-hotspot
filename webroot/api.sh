@@ -254,6 +254,26 @@ do_devact() {
   esac
 }
 
+do_about() {
+  # 彩蛋用：装机时间 / 累计开启 / 体量
+  local np="$MOD/module.prop" ver inst sec ses sloc kb
+  ver=$(sed -n 's/^version=//p' "$np" 2>/dev/null | head -1)
+  inst=$(stat -c %Y "$np" 2>/dev/null)
+  sec=0; ses=0
+  if ls "$T"/ah_stats/*.tsv >/dev/null 2>&1; then
+    set -- $(awk '{ s += $1; c += $2 } END { printf "%d %d", s, c }' "$T"/ah_stats/*.tsv 2>/dev/null)
+    sec=${1:-0}; ses=${2:-0}
+  fi
+  sloc=$(cat "$MOD"/*.sh "$MOD"/tools/*.sh 2>/dev/null | wc -l | tr -d ' ')
+  kb=$(cat "$MOD"/webroot/assets/*.js 2>/dev/null | wc -c | awk '{printf "%d", $1/1024}')
+  kv version "$ver"
+  kv installed "$inst"
+  kv seconds "$sec"
+  kv sessions "$ses"
+  kv shell_lines "$sloc"
+  kv bundle_kb "$kb"
+}
+
 do_wifi() {
   local tmp ssid sec pass
   tmp=$T/ah_wifi_dump.txt
@@ -291,6 +311,7 @@ case "$1" in
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
   wifi)     do_wifi ;;
+  about)    do_about ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;
   netdns)   shift; sh "$MOD/tools/netmon.sh" dns "${1:-status}" ;;
   *) echo "ERR 未知命令: $1"; exit 2 ;;

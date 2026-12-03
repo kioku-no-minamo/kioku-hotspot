@@ -200,3 +200,13 @@ const expanded = domRows();
 const foldOk = !hadBtn || (collapsed === 10 && expanded > 10);
 console.log('域名折叠:', foldOk ? `✓ 默认 ${collapsed} 行，展开后 ${expanded} 行` : `✗ 默认 ${collapsed} 行 / 展开 ${expanded} 行`);
 if (!foldOk) process.exitCode = 1;
+
+// ---- 彩蛋：连点标题 7 下 ----
+const titleEl = document.querySelector('.top-bar h1');
+for (let i = 0; i < 7; i++) { titleEl.click(); await new Promise((r) => setTimeout(r, 60)); }
+await new Promise((r) => setTimeout(r, 400));
+const eggCard = [...document.querySelectorAll('.card')].find((c) => /About/.test(c.textContent));
+const eggLeaks = eggCard ? cjkNodes() : [];
+const eggOk = !!eggCard && eggLeaks.length === 0;
+console.log('彩蛋:', eggOk ? '✓ 连点 7 下出现「关于」，且无中文残留' : (eggCard ? `✗ 文案残留 ${JSON.stringify(eggLeaks)}` : '✗ 没出来'));
+if (!eggOk) process.exitCode = 1;

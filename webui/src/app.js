@@ -37,6 +37,8 @@ const S = {
   domAll: false,        // 域名列表默认只显示 Top10
   wifi: null,           // 热点 SSID / 密码（分享二维码用）
   qrOpen: false,
+  about: null,          // 彩蛋：模块自述
+  egg: false,
   cfg: null,
   edits: {},
   logText: '',
@@ -919,12 +921,51 @@ function statusSummary() {
          (alive ? ` · PID ${st.pid}` : ' · 守护未运行');
 }
 
+let eggTaps = 0;          // 连点标题的次数（彩蛋）
+
+async function openEgg() {
+  if (!S.about) {
+    S.about = inManager
+      ? parseKV(await A.api('about'))
+      : { version: '1.28', installed: '1796000000', seconds: 138374, sessions: 29, shell_lines: 3496, bundle_kb: 315 };
+  }
+  S.egg = true;
+  eggTaps = 0;
+  paint();
+}
+
+function tapTitle() {
+  eggTaps += 1;
+  if (eggTaps >= 7) { openEgg(); return; }
+  if (eggTaps >= 3) snack(t(`还差 ${7 - eggTaps} 次`));
+}
+
+function eggCard() {
+  if (!S.egg) return nothing;
+  const a = S.about || {};
+  let day = '—';
+  if (a.installed) {
+    const d = new Date(+a.installed * 1000);
+    day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>${ic('info', 20)}${t('关于')}</h2><span class="sub">${t('你点了 7 下')}</span></div>
+      ${kvRow(t('版本'), html`<span class="mono">${a.version || '—'}</span>`)}
+      ${kvRow(t('更新于'), day)}
+      ${kvRow(t('累计开启'), t(`${fmtDur(a.seconds || 0)} · ${a.sessions || 0} 次`))}
+      ${kvRow(t('体量'), t(`shell ${a.shell_lines || 0} 行 · 前端 ${a.bundle_kb || 0} KB`))}
+      <p class="small muted" style="margin:0">${t('最初只是不想让手机在口袋里烤腿。')}</p>
+      <md-text-button @click=${() => { S.egg = false; paint(); }}>${t('收起')}</md-text-button>
+    </div>`;
+}
+
 function topBar() {
   const cur = TABS.find((x) => x.id === S.tab);
   return html`
     <header class="top-bar">
       <div class="titles">
-        <h1>${tf(cur.label)}</h1>
+        <h1 @click=${tapTitle}>${tf(cur.label)}</h1>
         ${S.tab === 'status' || S.tab === 'ctrl'
           ? html`<p class="sub">${tf(statusSummary())}</p>` : nothing}
       </div>
@@ -1008,7 +1049,7 @@ function paint() {
   render(html`
     <div class="app-root ${barOpen ? 'has-savebar' : ''}">
       ${topBar()}
-      <div class="page-scroller">${VIEWS[S.tab]()}</div>
+      <div class="page-scroller">${VIEWS[S.tab]()}${eggCard()}</div>
       ${bottomNav()}
       ${saveBar()}
       ${snackBar()}

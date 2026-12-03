@@ -296,6 +296,13 @@ const DICT = {
   '暂停外网': ['Pause internet','インターネット停止'], '恢复外网': ['Resume internet','インターネット再開'],
   '外网已暂停': ['Internet paused','インターネット停止中'],
   '空闲自动关闭': ['Idle auto-off','アイドルで自動停止'],
+  /* ---- 彩蛋 ---- */
+  '关于': ['About','このアプリについて'], '你点了 7 下': ['You tapped 7 times','7 回タップしました'],
+  '版本': ['Version','バージョン'], '更新于': ['Updated','更新日'],
+  '累计开启': ['Total on time','累計稼働'], '体量': ['Footprint','サイズ'],
+  '最初只是不想让手机在口袋里烤腿。':
+    ['It started as a way to stop the phone from roasting in my pocket.',
+     '最初は、ポケットの中でスマホが焼けるのを防ぎたかっただけ。'],
   '连续这么久没有客户端就关热点；拔掉充电器后解除。0 = 不启用。':
     ['Turns the hotspot off after this long with no clients; cleared when the charger is removed. 0 = off.',
      'この時間クライアントがいないとホットスポットを停止。充電器を抜くと解除。0＝無効。'],
@@ -361,6 +368,9 @@ const RULES = [
   [/^最近 (\d+) 行$/, 'Last {1} lines', '直近 {1} 行'],
   [/^下行 (.+) · 上行 (.+)$/, 'Down {1} · Up {2}', '下り {1} · 上り {2}'],
   [/^展开全部（(\d+)）$/, 'Show all ({1})', 'すべて表示（{1}）'],
+  [/^还差 (\d+) 次$/, '{1} more', 'あと {1} 回'],
+  [/^(.+) · (\d+) 次$/, '{1} · {2} runs', '{1} · {2} 回'],
+  [/^shell (\d+) 行 · 前端 (\d+) KB$/, 'shell {1} lines · UI {2} KB', 'shell {1} 行 · UI {2} KB'],
   [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
   [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
   [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],
