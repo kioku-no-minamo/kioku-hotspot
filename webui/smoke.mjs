@@ -210,3 +210,15 @@ const eggLeaks = eggCard ? cjkNodes() : [];
 const eggOk = !!eggCard && eggLeaks.length === 0;
 console.log('彩蛋:', eggOk ? '✓ 连点 7 下出现「关于」，且无中文残留' : (eggCard ? `✗ 文案残留 ${JSON.stringify(eggLeaks)}` : '✗ 没出来'));
 if (!eggOk) process.exitCode = 1;
+
+// ---- 拉丁语覆盖层（玩梗，但也不能夹中文）----
+const langBtn = () => document.querySelectorAll('.top-bar md-icon-button')[0];
+let laOk = false;
+for (let i = 0; i < 6; i++) {
+  langBtn().click();
+  await new Promise((r) => setTimeout(r, 200));
+  if ([...document.querySelectorAll('.nav-tab')].some((b) => b.textContent.trim() === 'Moderatio')) { laOk = true; break; }
+}
+const laLeaks = laOk ? cjkNodes() : ['<没切到拉丁语>'];
+console.log('拉丁语:', laOk && laLeaks.length === 0 ? '✓ 页签为拉丁语且无中文残留' : `✗ ${JSON.stringify(laLeaks).slice(0, 80)}`);
+if (!laOk || laLeaks.length) process.exitCode = 1;

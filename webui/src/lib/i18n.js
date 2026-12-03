@@ -1,4 +1,5 @@
 /* 多语言词表：从原版原样抽出 */
+import { LATIN, LATIN_RULES } from './latin.js';
 
 const DICT = {
   '状态': ['Status','状態'], '控制': ['Control','操作'], '配置': ['Config','設定'], '日志': ['Logs','ログ'],
@@ -458,10 +459,45 @@ function trLog(s, col) {
   return s;
 }
 /** 单条文案翻译 */
+/* 拉丁语：先查覆盖层，查不到就回落到英文，保证不会漏中文 */
+function trLatin(s) {
+  if (Object.prototype.hasOwnProperty.call(LATIN, s)) return LATIN[s];
+  for (let i = 0; i < LATIN_RULES.length; i++) {
+    const m = s.match(LATIN_RULES[i][0]);
+    if (m) return LATIN_RULES[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][0];
+  for (let i = 0; i < RULES.length; i++) {
+    const m = s.match(RULES[i][0]);
+    if (m) return RULES[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  return s;
+}
+
+/** 拉丁语整句：整句命中才用拉丁语，否则整段走英文管道。
+    不做子串替换 —— 否则 '电量' 会把 '充电 + 电量 + …' 这种长句切碎，
+    长句反而匹配不上 DICT，留下中文残渣。 */
+function tfLatin(s) {
+  if (Object.prototype.hasOwnProperty.call(LATIN, s)) return LATIN[s];
+  for (let i = 0; i < LATIN_RULES.length; i++) {
+    const m = String(s).match(LATIN_RULES[i][0]);
+    if (m) return LATIN_RULES[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  let out = String(s);
+  Object.keys(DICT).sort((a, b) => b.length - a.length).forEach((k) => {
+    if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][0]);
+  });
+  for (let i = 0; i < RULES.length; i++) {
+    out = out.replace(RULES[i][0], RULES[i][1].replace(/\{(\d)\}/g, '$$$1'));
+  }
+  return out;
+}
+
 export function t(s) {
   const lg = curLang();
   if (!s) return s;
   if (lg === 'zh') return trLog(s, 1);
+  if (lg === 'la') return trLatin(s);
   if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][lg === 'ja' ? 1 : 0];
   for (let i = 0; i < RULES.length; i++) {
     const m = s.match(RULES[i][0]);
@@ -474,6 +510,7 @@ export function t(s) {
 export function tf(s) {
   const lg = curLang();
   if (lg === 'zh' || !s) return s;
+  if (lg === 'la') return tfLatin(s);
   let out = String(s);
   Object.keys(DICT).sort((a, b) => b.length - a.length).forEach(k => {
     if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][lg === 'ja' ? 1 : 0]);

@@ -28,7 +28,7 @@ A KernelSU-based Android module that turns the hotspot on automatically only whe
 | Web UI | Module WebUI (Material 3): status, control, config, logs, plus a "Devices" tab (client control, live clients with per-client traffic, port forwarding, power stats) and backups on the "Config" tab (client control / port forwarding / stats / backup); everything reuses the same scripts, there is no second copy of the decision logic |
 | Launcher icon | Installing the module adds a ~21 KB companion app; its icon in the app drawer opens the WebUI directly (it does not prompt to add a home-screen shortcut — drag it out of the drawer yourself, or run `tools/pin.sh`); grant root once in the manager |
 | Persistent notification | Native ongoing notification (posted by the companion app): status, **client count**, **up/down throughput**, battery, VPN, plus "Open WebUI" / "Force toggle"; it replaces the system hotspot notification |
-| Localisation | 简体中文 / 日本語 / English: app label, toasts, persistent notification, module card description and WebUI all follow the system language (the WebUI also has a manual switch) |
+| Localisation | 简体中文 / 日本語 / English (plus a joking Latin overlay, `la`): app label, toasts, persistent notification, module card description and WebUI all follow the system language (the WebUI also has a manual switch) |
 
 ## Quick start
 
@@ -155,6 +155,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.29 | **For fun: a Latin UI** — the language button gained a `la` stop (tabs read Status / Moderatio / Configuratio / Machinae / Acta). It is an overlay only (`src/lib/latin.js`, 114 terms and 12 rules); anything not covered falls back to English as a whole sentence, so it is "Latin beta" but never mixes in Chinese. The smoke test now asserts that switching to Latin leaves no Chinese anywhere |
 | 1.28 | **Three everyday features**: ① **idle auto-off** — turns the hotspot off after `IDLE_OFF_MIN` minutes with no clients; cleared by unplugging the charger (the next plug-in tries again), and force mode lifts it too. ② **share QR** — a new card on the Devices tab; guests scan to join, the passphrase is read from the SoftAp config store (`dumpsys` redacts it), and non-ASCII SSIDs are UTF-8 encoded. ③ **pause internet** — unlike "kick", it only cuts WAN and keeps the LAN (separate `AH_PAUSE` chain, works with the allow-list off), one button per client. Also fixed: `ap_ip()` picked the carrier's DHCP address (wrong subnet), and `netmon` mistook the VPN state file's routing-table id for a DNS server. See [15 §7](docs/15-advanced.md) |
 | 1.27 | **WebUI visual cleanup** (per [the plan](docs/UI-BEAUTIFY-PLAN.md)): cards drop the 1px outline and rely on surface levels; card padding 16→12 with the title/content gap tightened another 4px so groups read apart; the type scale is collapsed into 8 steps (card titles at 16 and values at 15 were 1px apart — no hierarchy); all numbers use `tabular-nums` so IPs, percentages and byte counts stop jittering; separators drop to 55% opacity so they no longer compete with text; the hero cells get icons; condition rows use a 44px status dot plus two lines; the three hand-written `cubic-bezier` values become `--ease-standard`. Presentational inline styles (`font-size` / `padding` / `border-radius`) are gone from the templates, only layout ones remain. The text fields then moved from M3 filled to **outlined** (1px border + 4dp corners) in all 6 places |
 | 1.26 | **Traffic stats (folded into the Devices tab)**: L0 gives per-client up/down bytes (cumulative counters from `iw dev <if> station dump`, diffed per day — exact); L1 gives an approximate per-domain ranking (turn on `nf_conntrack_acct` for per-flow bytes, run a logging-only dnsmasq to capture client DNS, then map "domain → IP" onto the per-IP byte counts). Domain figures are approximate by nature: connection reuse, QUIC/ECH and shared CDN IPs. `NETMON` / `NETMON_DNS` switch each layer off, data lives in `/data/local/tmp/ah_net/` per day and is kept for `NETMON_KEEP_DAYS` days. See [15 §6](docs/15-advanced.md) |
@@ -204,4 +205,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-04 (v1.28)*
+*Last updated: 2026-12-04 (v1.29)*

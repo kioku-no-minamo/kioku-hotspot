@@ -1,0 +1,92 @@
+/* ---------------------------------------------------------------------------
+   Lingua Latina —— 玩梗用的覆盖层
+
+   只翻「屏幕上看得到」的词：标签、按钮、状态、卡片标题。
+   没收录的字符串会自动回落到英文（见 i18n.js 的 la 分支），
+   所以不会出现"拉丁语 + 中文"的怪东西，最多是"拉丁语 + 英语"。
+   ------------------------------------------------------------------------- */
+
+/** 中文源文 → 拉丁语（键与 DICT 一致，长句优先） */
+export const LATIN = {
+  /* 页签 / 顶栏 */
+  '状态': 'Status', '控制': 'Moderatio', '配置': 'Configuratio',
+  '设备': 'Machinae', '日志': 'Acta',
+
+  /* 通用动作 */
+  '刷新': 'Renova', '复制': 'Copia', '保存': 'Serva', '放弃': 'Abice',
+  '取消': 'Abnue', '确定': 'Confirma', '删除': 'Dele', '添加': 'Adde',
+  '应用': 'Applica', '恢复': 'Restitue', '收起': 'Contrahe',
+  '保存并重启': 'Serva et restitue', '重启守护': 'Restitue daemonem',
+  '修改配置': 'Muta configurationem', '立即备份': 'Confestim serva',
+
+  /* 状态页 */
+  '强制模式': 'Modus coactus', '自动判定': 'Iudicium automaticum',
+  '忽略条件': 'Condiciones negligere', '热点已开': 'Locus calidus apertus',
+  '待命中': 'Praestolans', '守护运行中': 'Daemon currit', '守护未运行': 'Daemon non currit',
+  '电量': 'Batteria', '热点': 'Locus calidus', '客户端': 'Clientes',
+  '条件判定': 'Iudicium condicionum', '充电 + 电量': 'Charger + batteria',
+  '温度三源': 'Tres fontes temperaturae', '地理围栏': 'Termini geographici',
+  '网络与热点': 'Rete et locus calidus', 'AP 接口': 'Interfacies AP',
+  '手机地址': 'Inscriptio telephoni', '固定入口': 'Introitus fixus',
+  '热点所有权': 'Dominium loci calidi', '手动开启': 'Manu apertus',
+  '模块开启': 'A modulo apertus', 'VPN 共享': 'Partitio VPN',
+  '最近动作': 'Ultima actio', '查看客户端': 'Ostende clientes',
+  '收起客户端': 'Cela clientes', '快捷操作': 'Actiones celeres',
+  '强制开热点': 'Aperi locum calidum', '退出强制模式': 'Exi modo coacto',
+  '正在读取…': 'Legens…',
+
+  /* 设备 / 流量 */
+  '在线设备': 'Machinae conexae', '客户端访问控制': 'Moderatio accessus',
+  '白名单与封禁': 'Index et prohibitiones', '端口转发': 'Transmissio portuum',
+  '按域名（近似）': 'Per nomen (approx.)', '今日流量': 'Transitus hodiernus',
+  '含热点所有客户端，按天重置': 'Omnes clientes, cotidie renovatur',
+  '下行': 'Deorsum', '上行': 'Sursum', '允许上网': 'Permissus',
+  '已封禁': 'Prohibitus', '未授权': 'Non permissus', '允许': 'Permitte',
+  '解封': 'Solve', '踢出': 'Expelle', '添加规则': 'Adde regulam',
+  '分享热点': 'Participa locum calidum', '显示二维码': 'Ostende codicem QR',
+  '隐藏二维码': 'Cela codicem QR', '暂停外网': 'Siste interrete',
+  '恢复外网': 'Redde interrete', '外网已暂停': 'Interrete sistitur',
+  '空闲自动关闭': 'Clausio automatica', '耗电统计': 'Sumptus energiae',
+  '配置备份': 'Subsidia configurationis', '密码': 'Verbum secretum',
+  '监听端口': 'Portus auscultans', '热点接口': 'Interfacies loci calidi',
+
+  /* 配置页 */
+  '触发条件': 'Condiciones', '温度上限': 'Limites temperaturae',
+  '热点参数': 'Parametra loci calidi', '手机固定地址': 'Inscriptio fixa',
+  '行为': 'Mores', '通知': 'Notificationes', '其它（原样保留）': 'Alia (ut sunt)',
+  '最低电量': 'Batteria minima', '电池温度': 'Temp. batteriae',
+  '机身温度': 'Temp. corporis', '芯片温度（平均）': 'Temp. SoC (media)',
+  '芯片瞬时硬上限': 'Limes SoC instans', '滑动窗口': 'Fenestra',
+  '窗口样本数': 'Exempla', '圆心纬度': 'Latitudo centri',
+  '圆心经度': 'Longitudo centri', '围栏半径': 'Radius termini',
+  '安全类型': 'Genus securitatis', '频段': 'Banda', '信道带宽': 'Latitudo canalis',
+  '别名 IP': 'IP alternum', '前缀长度': 'Longitudo praefixi',
+  '轮询间隔': 'Intervallum', '关闭确认轮数': 'Confirmatio clausionis',
+  '自动共享': 'Partitio automatica', '阻断 IPv6 转发': 'Impedi IPv6',
+  '还没有改动': 'Nihil mutatum', '还没有数据。': 'Nondum data.',
+  '预览模式，不执行': 'Modus praevius, nihil agitur',
+
+  /* 日志 */
+  '运行日志': 'Acta cursus', '只看错误': 'Tantum errores',
+
+  /* 彩蛋 */
+  '关于': 'De hoc', '你点了 7 下': 'Septies pressisti',
+  '版本': 'Versio', '更新于': 'Renovatum', '累计开启': 'Tempus totum',
+  '体量': 'Magnitudo',
+};
+
+/** 带数字的整句：{1} 这种占位和 RULES 一致 */
+export const LATIN_RULES = [
+  [/^(\d+) 台$/, '{1} clientes'],
+  [/^每 (\d+) 秒一轮$/, 'Singulis {1} secundis'],
+  [/^(\d+) 行$/, '{1} versus'],
+  [/^(\d+) 条$/, '{1} regulae'],
+  [/^最近 (\d+) 天$/, '{1} diebus'],
+  [/^第 (\d+) 条$/, 'regula {1}'],
+  [/^已修改 (\d+) 项$/, '{1} mutata'],
+  [/^下行 (.+) · 上行 (.+)$/, 'Deorsum {1} · Sursum {2}'],
+  [/^还差 (\d+) 次$/, 'Adhuc {1}'],
+  [/^展开全部（(\d+)）$/, 'Omnia ({1})'],
+  [/^(.+) · (\d+) 次$/, '{1} · {2} vicibus'],
+  [/^shell (\d+) 行 · 前端 (\d+) KB$/, 'shell {1} versus · UI {2} KB'],
+];

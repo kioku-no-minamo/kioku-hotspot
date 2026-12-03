@@ -119,7 +119,7 @@ function hardRepaint() {
 }
 
 function cycleLang() {
-  const order = ['auto', 'zh', 'en', 'ja'];
+  const order = ['auto', 'zh', 'en', 'ja', 'la'];   // la = 玩梗的拉丁语
   S.lang = order[(order.indexOf(S.lang) + 1) % order.length];
   setLang(S.lang);
   store.set('lang', S.lang);
