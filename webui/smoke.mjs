@@ -17,6 +17,11 @@ if (!win.Element.prototype.attachInternals) {
       states:{add(){},delete(){},has(){return false}} };
   };
 }
+const _typeDesc = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'type');
+Object.defineProperty(win.HTMLInputElement.prototype, 'type', {
+  configurable: true, get: _typeDesc.get,
+  set(v) { if (v === undefined || v === null) return; _typeDesc.set.call(this, v); },
+});
 win.document.body.innerHTML = '<div id="app"></div>';
 process.on('unhandledRejection', (e) => console.log('REJECT:', e?.message ?? e));
 
@@ -56,3 +61,63 @@ console.log('安全区顶部:', usesManagerInset ? '✓ 用 --safe-area-inset-to
 console.log('安全区底部:', bottomOk ? '✓ 用 --safe-area-inset-bottom' : '✗ 没有用管理器变量');
 if (envOnly) console.log('安全区警告: ⚠ --top-inset 直接依赖 env()，真机上会是 0');
 if (!usesManagerInset || !bottomOk || envOnly) process.exitCode = 1;
+
+// ---- 本地化回归 -----------------------------------------------------------
+// 英文模式下 5 个页面都不该出现中文（示例数据已统一成线上那种英文日志）
+const CJK = /[\u4e00-\u9fff]/;
+function cjkNodes() {
+  const out = [];
+  (function walk(n) {
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 3) { if (CJK.test(c.nodeValue)) out.push(c.nodeValue); }
+      else if (c.nodeType === 1 && !c.classList.contains('log-box')) walk(c);
+    }
+  })(document.getElementById('app'));
+  return out;
+}
+const tabBtns = document.querySelectorAll('.nav-tab');
+const leaks = [];
+for (let i = 0; i < 5; i++) {
+  tabBtns[i].click();
+  await new Promise((r) => setTimeout(r, 250));
+  for (const t of cjkNodes()) leaks.push(`${tabBtns[i].textContent.trim()}: ${JSON.stringify(t)}`);
+}
+console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : '✓ 5 个页面均无中文残留');
+if (leaks.length) { leaks.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
+
+// 中文界面必须还是中文
+document.querySelector('.top-bar md-icon-button').click(); // auto -> zh
+await new Promise((r) => setTimeout(r, 250));
+const zhOk = /[\u4e00-\u9fff]/.test(document.getElementById('app').textContent);
+document.querySelector('.top-bar md-icon-button').click(); // zh -> en
+await new Promise((r) => setTimeout(r, 250));
+console.log('中文界面:', zhOk ? '✓ 为中文' : '✗ 没有中文');
+if (!zhOk) process.exitCode = 1;
+
+// ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
+tabBtns[2].click();
+await new Promise((r) => setTimeout(r, 400));
+const flds = () => document.querySelectorAll('md-filled-text-field');
+const barBtns = () => [...document.querySelectorAll('.savebar md-text-button, .savebar md-outlined-button, .savebar md-filled-button')];
+if (!flds().length) {
+  console.log('配置页: ✗ 没有渲染出字段'); process.exitCode = 1;
+} else {
+  const before = flds()[0].value;
+  flds()[0].value = '999';
+  flds()[0].dispatchEvent(new win.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 200));
+  const discardEnabled = !barBtns()[0].hasAttribute('disabled');
+  barBtns()[0].click();
+  await new Promise((r) => setTimeout(r, 250));
+  const reverted = flds()[0].value === before;
+  console.log('配置页放弃:', discardEnabled && reverted ? '✓ 可点且已还原' : `✗ 可点=${discardEnabled} 还原=${reverted}`);
+  if (!(discardEnabled && reverted)) process.exitCode = 1;
+
+  flds()[0].value = 'abc';
+  flds()[0].dispatchEvent(new win.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 200));
+  const saveBlocked = barBtns()[1].hasAttribute('disabled');
+  const discardStill = !barBtns()[0].hasAttribute('disabled');
+  console.log('配置页校验:', saveBlocked && discardStill ? '✓ 非法值只拦保存，放弃仍可用' : `✗ 保存禁用=${saveBlocked} 放弃可用=${discardStill}`);
+  if (!(saveBlocked && discardStill)) process.exitCode = 1;
+}

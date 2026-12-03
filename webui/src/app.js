@@ -7,7 +7,7 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { icon, mountIcons } from './icons.js';
 import { inManager } from './ksu.js';
 import * as A from './api.js';
-import { t, tf, setLang, getLang, curLang } from './lib/i18n.js';
+import { t, tf, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
 import { SCHEMA } from './lib/schema.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
@@ -110,7 +110,7 @@ async function refreshStatus() {
 }
 
 async function refreshDev() {
-  if (!inManager) { S.dev = demoDev(); paint(); return; }
+  if (!inManager) { S.dev = parseDev(demoDev()); paint(); return; }
   S.dev = parseDev(await A.api('dev'));
   paint();
 }
@@ -181,7 +181,8 @@ async function doReadAp() {
 /* ------------------------------------------------------------- 强制 / 配置 -- */
 async function saveCfg(restart) {
   if (!inManager) return snack('预览模式，不执行');
-  if (anyInvalid()) return snack('有字段格式不对，先修好再保存');
+  const badList = badEdits();
+  if (badList.length) return snack(`有 ${badList.length} 项格式不对：${t(badList[0].label)}`);
   const text = buildConfig();
   busyOn('写入配置…');
   const r = await A.saveConfigText(text);
@@ -195,14 +196,23 @@ async function saveCfg(restart) {
 }
 
 function itemValid(it) {
-  const v = editedVal(it.k, it.def === undefined ? '' : it.def);
-  if (it.type === 'int') return /^-?\d+$/.test(String(v).trim());
-  if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(String(v).trim());
-  if (it.type === 'enum') return it.options.indexOf(String(v)) >= 0;
+  const raw = editedVal(it.k, it.def === undefined ? '' : it.def);
+  const v = String(raw == null ? '' : raw).trim();
+  // 留空 = 这个键不写，交给 daemon 的默认值 —— 不算格式错误。
+  // config.conf 里少几个键是常态（有些项是后来版本才加的），1.22 时期这里
+  // 把空值判成非法，结果 anyInvalid() 永远为真，保存栏三个按钮全部禁用，
+  // 连“放弃”都点不动。
+  if (v === '') return true;
+  if (it.type === 'int') return /^-?\d+$/.test(v);
+  if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(v);
+  if (it.type === 'enum') return it.options.indexOf(v) >= 0;
   if (it.type === 'bool') return v === '0' || v === '1';
-  return String(v).indexOf('\n') < 0;
+  return v.indexOf('\n') < 0;
 }
-const anyInvalid = () => SCHEMA.some((g) => g.items.some((it) => !itemValid(it)));
+const ALL_ITEMS = SCHEMA.flatMap((g) => g.items);
+/** 只有「改动过的」字段才可能拦住保存；没碰过的键不参与校验 */
+const badEdits = () => ALL_ITEMS.filter((it) => it.k in S.edits && !itemValid(it));
+const anyInvalid = () => badEdits().length > 0;
 
 function buildConfig() {
   const lines = S.cfg.lines.slice();
@@ -291,35 +301,35 @@ function statusView() {
   };
 
   return html`
-    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>预览模式：数据是示例，操作不会执行。</div></div>` : nothing}
+    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>${t('预览模式：数据是示例，操作不会执行。')}</div></div>` : nothing}
 
     <div class="card hero">
       <div class="row" style="align-items:flex-start">
         <div style="flex:1;min-width:0">
           <div class="cap">${force ? '强制模式' : '自动判定'}</div>
           <div class="big">${force ? '忽略条件' : (apUp ? '热点已开' : '待命中')}</div>
-          <div class="cap">${force ? '守护只负责保持热点' : '充电 + 电量 + 温度 + 围栏 全满足才开'}</div>
+          <div class="cap">${force ? t('守护只负责保持热点') : t('充电 + 电量 + 温度 + 围栏 全满足才开')}</div>
         </div>
         ${badge(alive ? 'ok' : 'bad', alive ? '守护运行中' : '守护未运行')}
       </div>
       <div class="hero-grid">
         <div class="hero-cell"><div class="k">电量</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
         <div class="hero-cell"><div class="k">热点</div><div class="v">${apUp ? (st.ap || '开启') : '关闭'}</div></div>
-        <div class="hero-cell"><div class="k">客户端</div><div class="v">${num(st.clients, 0)} 台</div></div>
+        <div class="hero-cell"><div class="k">客户端</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>条件判定</h2><span class="sub">每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮</span></div>
+      <div class="card-head"><h2>条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
       ${force ? html`<div class="note">${ic('info', 20)}<div>强制模式中：下面是最进入强制模式前的判定，仅供参考。</div></div>` : nothing}
       ${condRow(verdictOf(st.last_charge), '充电 + 电量',
         st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
         isFinite(lvl) ? `${lvl}% > ${minB}%` : '—')}
       ${condRow(verdictOf(st.last_temp), '温度三源',
-        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '') : `阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')} / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')} / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}`,
+        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '') : t(`阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')}℃ / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')}℃ / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}℃`),
         (st.batt_temp || '?') + '℃')}
       ${condRow(verdictOf(st.last_geo), '地理围栏',
-        st.last_geo ? st.last_geo.replace(/^\[[^\]]*\]\s*/, '') : (fix ? `缓存坐标 · ${fmtAge(num(st.now, Date.now() / 1000) - fix.ts)}` : '暂无可用定位'),
+        st.last_geo ? st.last_geo.replace(/^\[[^\]]*\]\s*/, '') : (fix ? t(`缓存坐标 · ${fmtAge(num(st.now, Date.now() / 1000) - fix.ts)}`) : t('暂无可用定位')),
         dist === null ? '—' : `${Math.round(dist)} / ${radius} m`)}
     </div>
 
@@ -361,7 +371,7 @@ function clientsBlock(raw) {
   return html`
     <div class="sep"></div>
     ${stas.length
-      ? stas.map((s) => kvRow(s[0], `信号 ${s[1]} dBm · 空闲 ${s[2] || '?'}`))
+      ? stas.map((s) => kvRow(s[0], t(`信号 ${s[1]} dBm · 空闲 ${s[2] || '?'}`)))
       : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0).length
       ? html`${sect('邻居表')}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
@@ -384,7 +394,7 @@ function ctrlView() {
     <div class="card">
       <div class="card-head"><h2>强制模式</h2>${badge(force ? 'ok' : '', force ? '开启中' : '关闭')}</div>
       <div class="row">
-        <p class="small muted" style="flex:1;margin:0">无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。</p>
+        <p class="small muted" style="flex:1;margin:0">${t('无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。')}</p>
         <md-switch ?selected=${force} @change=${(e) => doForce(e.target.selected)}></md-switch>
       </div>
       <p class="small muted" style="margin:0">退出强制模式会同时关闭热点，之后由守护按条件重新判定。</p>
@@ -393,7 +403,7 @@ function ctrlView() {
     <div class="card">
       <div class="card-head"><h2>守护进程</h2>${badge(alive ? 'ok' : 'bad', alive ? '运行中' : '未运行')}</div>
       ${kvRow('PID', alive ? st.pid : '—')}
-      ${kvRow('轮询间隔', `${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒`)}
+      ${kvRow('轮询间隔', t(`${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒`))}
       ${kvRow('配置修改于', fmtClock(st.cfg_mtime))}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-filled-tonal-button>
@@ -416,14 +426,14 @@ function ctrlView() {
     <div class="card">
       <div class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</div>
       ${kvRow('最近坐标', fix ? `${fix.lat.toFixed(6)}, ${fix.lon.toFixed(6)}` : '—')}
-      ${kvRow('距圆心', dist === null ? '—' : `${Math.round(dist)} 米 / 半径 ${radius} 米`)}
+      ${kvRow('距圆心', dist === null ? '—' : t(`${Math.round(dist)} 米 / 半径 ${radius} 米`))}
       ${kvRow('缓存时间', fix ? fmtClock(fix.ts) : '—')}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doLoc}>${ic('globe', 18, 'icon')}立即定位</md-filled-tonal-button>
         <md-outlined-button @click=${() => copyMap(fix)}>复制地图链接</md-outlined-button>
         ${fix ? html`<md-text-button @click=${() => useGeo(fix)}>设为围栏圆心</md-text-button>` : nothing}
       </div>
-      <p class="small muted" style="margin:0">立即定位最多要等 30~40 秒。</p>
+      <p class="small muted" style="margin:0">${t('立即定位最多要等 30~40 秒。')}</p>
     </div>
 
     <div class="card">
@@ -490,7 +500,7 @@ function cfgView() {
           .value=${String(v)}
           ?error=${bad}
           .errorText=${bad ? (it.type === 'int' ? '需要整数' : it.type === 'num' ? '需要数字' : '取值非法') : ''}
-          supportingText=${it.hint ? tf(it.hint) : ''}
+          supporting-text=${it.hint ? tf(it.hint) : ''}
           @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}
         ></md-filled-text-field>
       </div>`;
@@ -503,7 +513,7 @@ function cfgView() {
 
   return html`
     <div class="card outlined">
-      <div class="card-head"><h2>config.conf</h2><span class="sub">${S.cfg.lines.length} 行</span></div>
+      <div class="card-head"><h2>config.conf</h2><span class="sub">${t(`${S.cfg.lines.length} 行`)}</span></div>
       <p class="small muted" style="margin:0">只改你动过的键，注释与顺序原样保留。保存前会做 <span class="mono">sh -n</span> 语法校验，并自动备份。</p>
     </div>
 
@@ -532,7 +542,7 @@ function devView() {
   const wl = k.whitelist === '1', pt = k.portal === '1';
 
   return html`
-    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>预览模式：数据是示例。</div></div>` : nothing}
+    ${!inManager ? html`<div class="note warn">${ic('warn', 20)}<div>${t('预览模式：数据是示例。')}</div></div>` : nothing}
 
     <div class="card">
       <div class="card-head"><h2>客户端访问控制</h2>${badge(wl ? 'ok' : '', wl ? '白名单已开' : '白名单未开')}</div>
@@ -550,11 +560,11 @@ function devView() {
           @input=${(e) => { S.devMax = e.target.value; }}></md-filled-text-field>
         <md-filled-tonal-button @click=${() => devAct('max', S.devMax ?? k.max_clients ?? '0')}>应用</md-filled-tonal-button>
       </div>
-      ${kvRow('热点接口', k.ifc ? `${k.ifc} · ${k.ap_ip || '—'}` : '未开启')}
+      ${kvRow('热点接口', k.ifc ? `${k.ifc} · ${k.ap_ip || '—'}` : t('未开启'))}
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>在线设备</h2><span class="sub">${d.sta.length} 台</span></div>
+      <div class="card-head"><h2>在线设备</h2><span class="sub">${t(`${d.sta.length} 台`)}</span></div>
       ${d.sta.length
         ? html`<md-list style="background:transparent;padding:0">
             ${d.sta.map((s) => {
@@ -567,7 +577,7 @@ function devView() {
                     ${ic(ok ? 'check' : 'close', 16)}
                   </div>
                   <div slot="headline" class="mono">${mac}</div>
-                  <div slot="supporting-text">${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm</div>
+                  <div slot="supporting-text">${t(`${ok ? '允许上网' : (stt === 'blocked' ? '已封禁' : '未授权')} · 信号 ${s[1] || '?'} dBm`)}</div>
                   <div slot="end" class="row" style="gap:2px">
                     ${ok ? nothing : html`<md-text-button @click=${() => devAct('allow', mac)}>允许</md-text-button>`}
                     ${stt === 'blocked'
@@ -610,13 +620,13 @@ function devView() {
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>端口转发</h2><span class="sub">${d.pf.length} 条</span></div>
+      <div class="card-head"><h2>端口转发</h2><span class="sub">${t(`${d.pf.length} 条`)}</span></div>
       ${d.pf.length
         ? d.pf.map((r) => html`
             <div class="row">
               <div style="flex:1;min-width:0">
                 <div class="mono">${r[1]} ${r[2]} → ${r[3]}:${r[4]}</div>
-                <div class="small muted">第 ${r[0]} 条</div>
+                <div class="small muted">${t(`第 ${r[0]} 条`)}</div>
               </div>
               <md-text-button @click=${() => devAct('pfdel', r[0])}>删除</md-text-button>
             </div>`)
@@ -639,19 +649,19 @@ function devView() {
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>使用统计</h2><span class="sub">最近 ${d.stats.length} 天</span></div>
+      <div class="card-head"><h2>使用统计</h2><span class="sub">${t(`最近 ${d.stats.length} 天`)}</span></div>
       ${d.stats.length
         ? d.stats.slice().sort((a, b) => (a[0] < b[0] ? 1 : -1)).map((r) => html`
             ${kvRow(html`<span class="mono">${r[0]}</span>`,
-              html`${fmtDur(r[1])} · ${num(r[2], 0)} 次 · 峰值 ${num(r[3], 0)} 台<br>
-                   <span class="small muted">${num(r[4], 0).toFixed(1)} mAh · 最高 ${num(r[5], 0).toFixed(1)}℃</span>`)}`)
+              html`${t(`${fmtDur(r[1])} · ${num(r[2], 0)} 次 · 峰值 ${num(r[3], 0)} 台`)}<br>
+                   <span class="small muted">${t(`${num(r[4], 0).toFixed(1)} mAh · 最高 ${num(r[5], 0).toFixed(1)}℃`)}</span>`)}`)
         : html`<p class="small muted" style="margin:0">还没有数据。</p>`}
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
         @click=${() => devAct('statsreset')}>清空统计</md-text-button>
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>配置备份</h2><span class="sub">${d.bk.length} 个</span></div>
+      <div class="card-head"><h2>配置备份</h2><span class="sub">${t(`${d.bk.length} 个`)}</span></div>
       <p class="small muted" style="margin:0">备份 config.conf、clients.allow、portfwd.conf，含热点密码与精确坐标。</p>
       <md-filled-tonal-button @click=${() => devAct('backup')}>${ic('save', 18, 'icon')}立即备份</md-filled-tonal-button>
       ${d.bk.length
@@ -675,7 +685,7 @@ function logView() {
   const n = lines.filter((x) => x !== '').length;
   return html`
     <div class="card" style="gap:12px">
-      <div class="card-head"><h2>运行日志</h2><span class="sub">${n} 行</span></div>
+      <div class="card-head"><h2>运行日志</h2><span class="sub">${t(`${n} 行`)}</span></div>
       <div class="row row-wrap" style="gap:8px">
         <md-filter-chip label="最近 160 行" ?selected=${!S.logErr}
           @click=${() => { S.logErr = false; refreshLog(); }}></md-filter-chip>
@@ -688,7 +698,7 @@ function logView() {
       <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${l}</span>`).join('\n')}</pre></div>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}刷新</md-filled-tonal-button>
-        <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}复制</md-outlined-button>
+        <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
       </div>
       <p class="small muted" style="margin:0">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span></p>
     </div>`;
@@ -750,8 +760,8 @@ function saveBar() {
   const bad = anyInvalid();
   return html`
     <div class="savebar ${n > 0 ? 'show' : ''}">
-      <span class="txt">${n > 0 ? `已修改 ${n} 项` : ''}</span>
-      <md-text-button ?disabled=${bad} @click=${() => { S.edits = {}; paint(); }}>放弃</md-text-button>
+      <span class="txt">${n > 0 ? t(`已修改 ${n} 项`) : ''}</span>
+      <md-text-button @click=${() => { S.edits = {}; paint(); }}>放弃</md-text-button>
       <md-outlined-button ?disabled=${bad} @click=${() => saveCfg(false)}>保存</md-outlined-button>
       <md-filled-button ?disabled=${bad} @click=${() => saveCfg(true)}>保存并重启</md-filled-button>
     </div>`;
@@ -779,6 +789,7 @@ const a0 = (a) => (typeof a === 'string' ? a : a.label);
 const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, log: logView };
 
 function paint() {
+  const root = document.getElementById('app');
   render(html`
     <div class="app-root">
       ${topBar()}
@@ -786,7 +797,9 @@ function paint() {
       ${bottomNav()}
       ${saveBar()}
       ${snackBar()}
-    </div>`, document.getElementById('app'));
+    </div>`, root);
+  // 模板里写死的中文在这儿统一翻（旧版的做法），见 lib/i18n.js
+  localizeDom(root);
 }
 
 /* ================================================================ 预览数据 -- */
@@ -794,12 +807,12 @@ function demoStatus() {
   return [
     'alive=1', 'pid=22886', 'force=0', 'ap_up=1', 'ap=ap0', 'owned=1',
     'clients=2', 'batt_level=75', 'batt_status=Charging', 'batt_temp=31.2',
-    'last_charge=[2026-12-01 18:02:11] ✓ 充电中 · 电量 75% 高于下限 50%',
-    'last_temp=[2026-12-01 18:02:11] ✓ 电池 31.2℃ / 机身 34.0℃ / 芯片 42.0℃',
-    'last_geo=[2026-12-01 18:02:11] ✓ 距圆心 42 m，在 200 m 内',
+    'last_charge=[2026-12-01 18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
+    'last_temp=[2026-12-01 18:02:11] ✓ temps: battery 31.2℃ / skin 34.0℃ / die avg 42.0℃ (peak 45.0℃)',
+    'last_geo=[2026-12-01 18:02:11] ✓ location(gps) 31.230416,121.473701 within 42m',
     'lastfix=' + Math.floor(Date.now() / 1000 - 90) + ' 31.230416 121.473701',
     'alias_ip=192.168.1.1', 'poll=30', 'now=' + Math.floor(Date.now() / 1000),
-    'vpn_iface=tun0', 'vpn_rules=3', 'last_act=[2026-12-01 18:01:40] 条件满足，开启热点',
+    'vpn_iface=tun0', 'vpn_rules=3', 'last_act=[2026-12-01 18:01:40] · conditions met, hotspot kept (opened by this script)',
     'cfg_mtime=' + Math.floor(Date.now() / 1000 - 3600),
   ].join('\n');
 }
@@ -811,10 +824,10 @@ function demoDev() {
     '#sta', 'aa:bb:cc:11:22:33|-48|120', 'de:ad:be:ef:00:01|-61|8',
     '#allow', 'aa:bb:cc:11:22:33',
     '#block', 'de:ad:be:ef:00:02|' + (now + 240),
-    '#pf', '1|tcp|8080|192.168.1.2|80',
+    '#portfwd', '1|tcp|8080|192.168.1.2|80',
     '#stats', '2026-12-01|3600|3|5|120.5|38.2', '2026-11-30|7200|6|4|240.1|39.0',
-    '#bk', 'ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
-    '#pl',
+    '#backup', 'ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
+    '#portal',
   ].join('\n');
 }
 function demoConf() {
@@ -828,11 +841,11 @@ function demoConf() {
 }
 function demoLog() {
   return [
-    '[18:01:40] ✓ 条件满足，开启热点',
-    '[18:01:41] [vpn] tun0 已就绪，下发 3 条规则',
-    '[18:02:11] ✓ 充电中 · 电量 75% 高于下限 50%',
-    '[18:02:52] ✗ 机身温度 56.4℃ 超过阈值 55℃，关闭热点',
-    '[18:03:10] · 等待条件恢复',
+    '[18:01:40] ✓ conditions met, hotspot kept (opened by this script)',
+    '[18:01:41] · hotspot state: off',
+    '[18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
+    '[18:02:52] ✗ skin temp 56.4℃ > 55℃',
+    '[18:03:10] · conditions met, hotspot was opened manually, leaving it alone',
   ].join('\n');
 }
 

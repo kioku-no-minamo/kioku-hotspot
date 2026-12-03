@@ -235,6 +235,35 @@ const DICT = {
   '缺少关键配置项': ['Missing required keys','必須項目が不足'],
   '未知动作': ['Unknown action','不明な操作'],
   '未知命令': ['Unknown command','不明なコマンド'],
+  /* ---- Lit 重写后补的文案（旧词表里没有）---- */
+  '复制': ['Copy','コピー'], '已复制': ['Copied','コピーしました'], '复制失败': ['Copy failed','コピーに失敗しました'],
+  '还没有规则。': ['No rules yet.','ルールはまだありません。'],
+  '还没有数据。': ['No data yet.','データはまだありません。'],
+  '未授权': ['Not allowed','未許可'], '允许上网': ['Allowed','許可'],
+  '模块开启': ['Opened by module','モジュールが起動'], '手动开启': ['Opened manually','手動で起動'],
+  '预览模式：数据是示例，操作不会执行。': ['Preview mode: sample data, actions are not executed.','プレビューモード：表示はサンプルです（操作は実行されません）'],
+  '预览模式：数据是示例。': ['Preview mode: sample data.','プレビューモード：表示はサンプルです'],
+  '预览模式，不执行': ['Preview mode, nothing executed','プレビューモード（実行しません）'],
+  '守护只负责保持热点': ['The daemon only keeps the hotspot alive','デーモンはホットスポットの維持のみ'],
+  '充电 + 电量 + 温度 + 围栏 全满足才开': ['Opens only when charging + level + temps + fence all pass','充電 + 残量 + 温度 + フェンスがすべて満たされたときのみ起動'],
+  '无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。': ['Ignores charging / temperature / location and keeps the hotspot on until you exit manually.','充電 / 温度 / 位置の条件を無視し、手動で解除するまでホットスポットを維持します。'],
+  '立即定位最多要等 30~40 秒。': ['A fresh fix can take 30–40 s.','新しい測位には最大 30〜40 秒かかります。'],
+  /* 被 <span class="mono"> 切断的句子：按片段登记（前后两个文本节点各一条） */
+  '只改你动过的键，注释与顺序原样保留。保存前会做 ':
+    ['Only the keys you touched are edited; comments and order stay as they are. Before saving, a ', '変更したキーだけを書き換えます。コメントと並び順はそのまま。保存前に '],
+  ' 语法校验，并自动备份。':
+    [' syntax check runs and an automatic backup is made.', ' で構文チェックし、自動バックアップします。'],
+  '开启白名单后，只有名单里的 MAC 会被放行。':
+    ['Once the allow-list is on, only the MACs in it get through.', '許可リストを有効にすると、リスト内の MAC だけが通ります。'],
+  '受限提示页：被拦下的设备访问任意网页都会看到本地提示页。':
+    ['Notice page: blocked devices see a local page instead of any website they open.', '案内ページ：ブロックされた端末は、どのページを開いてもローカルの案内ページが表示されます。'],
+  '暂无设备关联。': ['No devices associated yet.','まだ接続端末はありません。'],
+  '白名单为空。': ['The allow-list is empty.','許可リストは空です。'],
+  '添加规则': ['Add rule','ルールを追加'],
+  '备份 config.conf、clients.allow、portfwd.conf，含热点密码与精确坐标。':
+    ['Backs up config.conf, clients.allow and portfwd.conf — including the hotspot password and exact coordinates.',
+     'config.conf、clients.allow、portfwd.conf をバックアップします（ホットスポットのパスワードと正確な座標を含みます）。'],
+  '频段': ['Band','バンド'], '还没有改动': ['No changes yet','まだ変更はありません'],
 
 };
 
@@ -277,6 +306,10 @@ const RULES = [
   [/^格式不对：需要整数$/, 'Invalid: integer expected', '形式不正：整数が必要'],
   [/^格式不对：需要数字$/, 'Invalid: number expected', '形式不正：数値が必要'],
   [/^格式不对：取值非法$/, 'Invalid value', '形式不正：不正な値'],
+  [/^缓存坐标 · (.+)$/, 'Cached fix · {1}', 'キャッシュ座標 · {1}'],
+  [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
+  [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
+  [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],
 
 ];
 
@@ -361,4 +394,63 @@ export function tf(s) {
   }
   if (lg === 'en') out = out.split('，').join(', ');
   return out;
+}
+/* ---------------------------------------------------------------------------
+   渲染后本地化：把模板里写死的中文统一翻掉
+   Lit 重写后大量文案是直接写在模板里的，只有少数几处包了 t()/tf()。
+   旧版（单文件 HTML）是靠渲染完遍历 DOM 再翻的，这里把那套补回来：
+   文本节点走 tf()（词表 + 整句规则），日志行反向查 LOG_RULES。
+   ------------------------------------------------------------------------- */
+const CJK = /[\u4e00-\u9fff]/;
+
+function walkText(node, fn) {
+  for (let n = node.firstChild; n; n = n.nextSibling) {
+    if (n.nodeType === 3) fn(n);
+    else if (n.nodeType === 1) walkText(n, fn);
+  }
+}
+
+const ATTRS = ['label', 'placeholder', 'aria-label', 'supporting-text', 'title'];
+
+export function localizeDom(root) {
+  if (!root) return;
+  const lg = curLang();
+
+  // 1) 日志框：en 原样；zh/ja 用 LOG_RULES 反向翻译（英文日志 → 中/日）
+  const boxes = root.querySelectorAll ? root.querySelectorAll('.log-box pre') : [];
+  for (const pre of boxes) {
+    const raw = pre.dataset.raw !== undefined ? pre.dataset.raw : (pre.dataset.raw = pre.textContent);
+    let out = raw;
+    if (lg !== 'en') {
+      const col = lg === 'ja' ? 2 : 1;
+      out = raw.split('\n').map((l) => trLog(l, col)).join('\n');
+    }
+    if (pre.textContent !== out) pre.textContent = out;
+  }
+
+  // 2) 普通文本节点
+  walkText(root, (tn) => {
+    const p = tn.parentElement;
+    if (p && p.closest && p.closest('.log-box')) return;
+    const s = tn.nodeValue;
+    if (!s) return;
+    let out = s;
+    if (lg === 'zh') out = trLog(s, 1);            // 界面本来是中文，只补日志行
+    else if (CJK.test(s)) out = tf(s);              // 写死的中文 → en/ja
+    if (lg === 'ja' && out === s) out = trLog(s, 2); // 日语下再把英文日志行翻掉
+    if (out !== s) tn.nodeValue = out;
+  });
+
+  // 3) 属性里的文案（输入框 label / 提示等）
+  if (lg !== 'zh' && root.querySelectorAll) {
+    for (const el of root.querySelectorAll('*')) {
+      for (const a of ATTRS) {
+        const v = el.getAttribute(a);
+        if (v && CJK.test(v)) {
+          const out = tf(v);
+          if (out !== v) el.setAttribute(a, out);
+        }
+      }
+    }
+  }
 }
