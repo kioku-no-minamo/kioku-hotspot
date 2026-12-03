@@ -21,7 +21,7 @@ body {
 .top-bar {
   display: flex; align-items: center; flex-shrink: 0;
   height: calc(64px + var(--top-inset));
-  padding: var(--top-inset) 8px 0 20px;
+  padding: var(--top-inset) calc(8px + var(--right-inset)) 0 calc(20px + var(--left-inset));
   background: var(--md-sys-color-background);
   color: var(--md-sys-color-on-surface);
   z-index: 20;
@@ -37,7 +37,7 @@ body {
 .page-scroller {
   flex: 1; overflow-y: auto; overflow-x: hidden;
   width: 100%; max-width: 800px; margin: 0 auto;
-  padding: 8px 16px calc(24px + var(--bottom-nav-height) + var(--bottom-inset));
+  padding: 8px calc(16px + var(--right-inset)) calc(24px + var(--bottom-nav-height) + var(--bottom-inset)) calc(16px + var(--left-inset));
   scrollbar-width: none;
 }
 .page-scroller::-webkit-scrollbar { display: none; }
@@ -110,7 +110,7 @@ body {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
   display: flex; align-items: flex-start;
   height: calc(var(--bottom-nav-height) + var(--bottom-inset));
-  padding: 8px 4px var(--bottom-inset);
+  padding: 8px calc(4px + var(--right-inset)) var(--bottom-inset) calc(4px + var(--left-inset));
   background: var(--md-sys-color-surface-container-high);
 }
 .nav-tab {
@@ -134,7 +134,7 @@ body {
   position: fixed; left: 0; right: 0; z-index: 110;
   bottom: calc(var(--bottom-nav-height) + var(--bottom-inset));
   display: flex; align-items: center; gap: 8px;
-  padding: 10px 16px;
+  padding: 10px calc(16px + var(--right-inset)) 10px calc(16px + var(--left-inset));
   background: var(--md-sys-color-surface-container-high);
   border-top: 1px solid var(--md-sys-color-outline-variant);
   transform: translateY(110%); transition: transform .25s cubic-bezier(.2,0,0,1);

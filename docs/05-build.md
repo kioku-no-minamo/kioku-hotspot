@@ -217,3 +217,36 @@ KernelSU Next 会把包解到 `/data/adb/modules_update/<id>/`、在那里跑 `c
 那就是重启后会生效的东西。
 
 ---
+
+### 10.7 安全区：顶栏被状态栏 / 挖孔遮挡
+
+WebUI 一旦请求 `/internal/insets.css`，管理器就会把 WebView 切成 **edge-to-edge**
+（WebView 自己不再留 padding），真实内边距只通过 `--safe-area-inset-top/bottom/left/right`
+给出；`--window-inset-*` 是同一组值的别名（MMRL / WebUI-X 用后者）。
+
+所以规则是：
+
+- ✅ 用 `var(--safe-area-inset-top, 0px)`，本项目统一收在 `tokens.css` 的变量链里
+- ❌ 别直接用 `env(safe-area-inset-top)` —— **Android WebView 里它恒为 0**
+
+1.22 初版就踩了两个坑，而且是叠加的：
+
+1. 新增了 `<link rel="stylesheet" href="/internal/insets.css">` —— 这一请求本身就是
+   「开启 edge-to-edge」的开关，WebView 从此不再自己留 padding；
+2. 同一版把 `--top-inset` 写成了 `env(safe-area-inset-top, 0px)`，而它在 WebView 里是 0。
+
+结果顶栏（64px）从 y=0 开始画，被状态栏和前置摄像头的挖孔压掉一截。对比一下：1.21 的
+单文件版**没有**请求 insets.css，WebView 自带 padding，所以看着是正常的——这也是为什么
+问题只在「更新之后」出现。
+
+反过来说，如果哪天不想自己做安全区，把那条 `<link>` 删掉就退回 WebView 自带 padding 的
+模式；代价是顶栏底色铺不到状态栏，观感差一截。要走 edge-to-edge 就必须消费变量。
+
+现在 `tokens.css` 的取值顺序是
+
+```
+管理器 --safe-area-inset-*  →  管理器 --window-inset-*  →  env()  →  0px
+```
+
+`smoke.mjs` 末尾加了断言：`--top-inset` / `--bottom-inset` 一旦不再引用
+`--safe-area-inset-*`，或者退化成直接依赖 `env()`，冒烟测试会报 `✗` 并以非零码退出。

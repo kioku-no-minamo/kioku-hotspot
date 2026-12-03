@@ -154,7 +154,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
-| 1.22 | **WebUI 用 Lit 重写**（新）：单文件 `webroot/index.html` 换成 Vite + Lit + `@material/web` 应用；源码在 `webui/`，`npm run build:mod` 把带哈希的 bundle 写回 `webroot/`（见 [05 §10](docs/05-build.md)），`webui/smoke.mjs` 可用 happy-dom 无头跑真实产物做回归。**修复**：升级模块时保留 `config.conf`、`clients.allow` 与 `portfwd.conf`，不再被静默重置；VPN 共享对客户端 SYN 打 MSS clamp，绕开隧道 MTU 黑洞 |
+| 1.22 | **WebUI 用 Lit 重写**（新）：单文件 `webroot/index.html` 换成 Vite + Lit + `@material/web` 应用；源码在 `webui/`，`npm run build:mod` 把带哈希的 bundle 写回 `webroot/`（见 [05 §10](docs/05-build.md)），`webui/smoke.mjs` 可用 happy-dom 无头跑真实产物做回归。**修复**：升级模块时保留 `config.conf`、`clients.allow` 与 `portfwd.conf`，不再被静默重置；VPN 共享对客户端 SYN 打 MSS clamp，绕开隧道 MTU 黑洞；**同版修复**：顶栏改用管理器注入的 `--safe-area-inset-*` —— 1.22 初版误用 `env()`，而它在 Android WebView 里恒为 0，导致顶栏被状态栏和前置摄像头挖孔压掉一截 |
 | 1.21 | **飞行模式守护**（新）：打开飞行模式即接管——即使处于强制模式也立刻关热点，并关掉 Wi-Fi / 蓝牙 / 移动数据；进入前先快照状态（热点归属 / 强制模式 / 三个射频开关），退出飞行模式后按快照恢复，守护重启也不丢。**修复**：`portal.sh stop()` 幂等化——客户端策略未开启时它每 30 秒往日志写一条 `captive notice page stopped`（占全文件 71 %，把真事件全埋掉）；WebUI 的拼接文案（当前状态、温度阈值、缓存坐标、客户端信号 / 空闲）重新接回 i18n，英/日界面不再夹中文；最后 13 条中文日志清零，并修好 `webroot/api.sh` 仍在匹配 `e35f8ab` 之前中文结论行的问题——状态页的 ✓/✗ 从 1.20 起其实一直是空的（显示 `?`） |
 | 1.20 | 日志文本统一为英文（`✓`/`✗`/`⚠`/`·` 符号保留）；`ah status` 修复取不到失败行机身温度的问题；文档三语化（英文 / 简体中文 / 日本語），`README.md` 改为英文默认 |
 | 1.15 | **修**：客户端管控只封了 IPv4，被拒设备仍可经热点下发的公网 IPv6 上网 —— `clients.sh` 现在把 `AH_CLIENTS` 链镜像到 `ip6tables`；`clients.sh status` 增加 v4/v6 的 DROP 计数，并修正「`clients.allow` 不存在时误报允许」；WebUI 端口转发表单改成两列网格（原来一行硬塞 5 个元素，窄屏会挤成三行，且分段按钮比输入框矮 16px） |

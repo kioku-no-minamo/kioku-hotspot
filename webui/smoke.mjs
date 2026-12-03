@@ -1,5 +1,5 @@
 import { Window } from 'happy-dom';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const win = new Window({ url: 'http://127.0.0.1:5174/' });
 for (const k of Object.getOwnPropertyNames(win)) {
@@ -41,3 +41,18 @@ tabs[4].click();
 await new Promise((r) => setTimeout(r, 300));
 console.log('切到日志后卡片数:', document.querySelectorAll('.card').length);
 console.log('active tab:', document.querySelector('.nav-tab.active .label')?.textContent);
+
+// ---- 安全区回归（1.22 踩过） -------------------------------------------
+// 顶栏必须优先用管理器注入的 --safe-area-inset-*：Android WebView 里
+// env(safe-area-inset-*) 恒为 0，只靠它顶栏会被状态栏/挖孔遮挡。
+const cssBundle = readdirSync('../webroot/assets')
+  .filter((f) => f.endsWith('.css'))
+  .map((f) => readFileSync('../webroot/assets/' + f, 'utf8'))
+  .join('\n');
+const usesManagerInset = /--top-inset:\s*var\(--safe-area-inset-top/.test(cssBundle);
+const envOnly = /--top-inset:\s*env\(/.test(cssBundle);
+const bottomOk = /--bottom-inset:\s*var\(--safe-area-inset-bottom/.test(cssBundle);
+console.log('安全区顶部:', usesManagerInset ? '✓ 用 --safe-area-inset-top' : '✗ 没有用管理器变量');
+console.log('安全区底部:', bottomOk ? '✓ 用 --safe-area-inset-bottom' : '✗ 没有用管理器变量');
+if (envOnly) console.log('安全区警告: ⚠ --top-inset 直接依赖 env()，真机上会是 0');
+if (!usesManagerInset || !bottomOk || envOnly) process.exitCode = 1;
