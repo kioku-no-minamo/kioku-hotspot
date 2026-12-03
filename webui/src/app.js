@@ -537,7 +537,7 @@ function cfgView() {
     const lab = tf(it.label) + (u ? (/[)）]\s*$/.test(tf(it.label)) ? ` ${u}` : ` (${u})`) : '');
     return html`
       <div style="margin-bottom:18px">
-        <md-filled-text-field
+        <md-outlined-text-field
           label=${lab}
           type=${it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'text')}
           .value=${String(v)}
@@ -545,7 +545,7 @@ function cfgView() {
           .errorText=${bad ? (it.type === 'int' ? '需要整数' : it.type === 'num' ? '需要数字' : '取值非法') : ''}
           supporting-text=${it.hint ? tf(it.hint) : ''}
           @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}
-        ></md-filled-text-field>
+        ></md-outlined-text-field>
       </div>`;
   };
 
@@ -603,8 +603,8 @@ function devView() {
       </div>
       ${kvRow('监听端口', 'tcp/' + (k.portal_port || '8088'))}
       <div class="row">
-        <md-filled-text-field label="客户端上限（0 = 不限）" type="text" .value=${String(S.devMax ?? k.max_clients ?? '0')}
-          @input=${(e) => { S.devMax = e.target.value; }}></md-filled-text-field>
+        <md-outlined-text-field label="客户端上限（0 = 不限）" type="text" .value=${String(S.devMax ?? k.max_clients ?? '0')}
+          @input=${(e) => { S.devMax = e.target.value; }}></md-outlined-text-field>
         <md-filled-tonal-button @click=${() => devAct('max', S.devMax ?? k.max_clients ?? '0')}>应用</md-filled-tonal-button>
       </div>
       ${kvRow('热点接口', k.ifc ? `${k.ifc} · ${k.ap_ip || '—'}` : t('未开启'))}
@@ -662,8 +662,8 @@ function devView() {
           </md-list>`
         : html`<p class="small muted" style="margin:0">暂无设备关联。</p>`}
       <div class="row">
-        <md-filled-text-field label="手动输入 MAC（aa:bb:cc:11:22:33）" type="text" .value=${S.devMac ?? ''}
-          @input=${(e) => { S.devMac = e.target.value; }}></md-filled-text-field>
+        <md-outlined-text-field label="手动输入 MAC（aa:bb:cc:11:22:33）" type="text" .value=${S.devMac ?? ''}
+          @input=${(e) => { S.devMac = e.target.value; }}></md-outlined-text-field>
         <md-filled-tonal-button @click=${() => devAct('allow', S.devMac)}>放行</md-filled-tonal-button>
       </div>
     </div>
@@ -688,12 +688,12 @@ function devView() {
             @click=${() => { S.pfProto = p; paint(); }}></md-filter-chip>`)}
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
-        <md-filled-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${S.pf.lport}
-          @input=${(e) => { S.pf.lport = e.target.value; }}></md-filled-text-field>
-        <md-filled-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${S.pf.dip}
-          @input=${(e) => { S.pf.dip = e.target.value; }}></md-filled-text-field>
-        <md-filled-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${S.pf.dport}
-          @input=${(e) => { S.pf.dport = e.target.value; }}></md-filled-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${S.pf.lport}
+          @input=${(e) => { S.pf.lport = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${S.pf.dip}
+          @input=${(e) => { S.pf.dip = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${S.pf.dport}
+          @input=${(e) => { S.pf.dport = e.target.value; }}></md-outlined-text-field>
       </div>
       <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
     </div>
@@ -918,7 +918,7 @@ function bottomNav() {
 function discardEdits() {
   S.edits = {};
   snack('已放弃修改');            // 先给反馈，不然看着像没点动
-  // 只靠重新渲染不够：md-filled-text-field 是自定义元素，Lit 走的是 .value
+  // 只靠重新渲染不够：文本框是自定义元素，Lit 走的是 .value
   // 属性绑定，实测真机上点了以后输入框里的字不一定跟着换。整棵树重建最稳，
   // 字段是从 S.cfg 里重新造出来的，一定回到原值。
   const sc = document.querySelector('.page-scroller');

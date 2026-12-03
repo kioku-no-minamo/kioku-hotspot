@@ -128,7 +128,7 @@ if (!zhOk || !zhLogOk) process.exitCode = 1;
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
 tabBtns[2].click();
 await new Promise((r) => setTimeout(r, 400));
-const flds = () => document.querySelectorAll('md-filled-text-field');
+const flds = () => document.querySelectorAll('md-filled-text-field, md-outlined-text-field');
 const barBtns = () => [...document.querySelectorAll('.savebar md-text-button, .savebar md-outlined-button, .savebar md-filled-button')];
 if (!flds().length) {
   console.log('配置页: ✗ 没有渲染出字段'); process.exitCode = 1;

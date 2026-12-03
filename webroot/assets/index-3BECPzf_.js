@@ -605,7 +605,7 @@
             @change=${t=>{W.edits[e.k]=t.target.selected?`1`:`0`,$()}}></md-switch>
         </div>`;let r=Ai(e.unit);return g`
       <div style="margin-bottom:18px">
-        <md-filled-text-field
+        <md-outlined-text-field
           label=${B(e.label)+(r?/[)）]\s*$/.test(B(e.label))?` ${r}`:` (${r})`:``)}
           type=${e.type===`secret`?`password`:(e.type,`text`)}
           .value=${String(t)}
@@ -613,7 +613,7 @@
           .errorText=${n?e.type===`int`?`需要整数`:e.type===`num`?`需要数字`:`取值非法`:``}
           supporting-text=${e.hint?B(e.hint):``}
           @input=${t=>{W.edits[e.k]=t.target.value,$()}}
-        ></md-filled-text-field>
+        ></md-outlined-text-field>
       </div>`},t={};zi.forEach(e=>e.items.forEach(e=>{t[e.k]=1}));let n=Object.keys(W.cfg.map).filter(e=>!t[e]),r=Object.keys(W.edits).length;return g`
     <div class="card outlined">
       <div class="card-head"><h2>config.conf</h2><span class="sub">${z(`${W.cfg.lines.length} 行`)}</span></div>
@@ -649,8 +649,8 @@
       </div>
       ${G(`监听端口`,`tcp/`+(t.portal_port||`8088`))}
       <div class="row">
-        <md-filled-text-field label="客户端上限（0 = 不限）" type="text" .value=${String(W.devMax??t.max_clients??`0`)}
-          @input=${e=>{W.devMax=e.target.value}}></md-filled-text-field>
+        <md-outlined-text-field label="客户端上限（0 = 不限）" type="text" .value=${String(W.devMax??t.max_clients??`0`)}
+          @input=${e=>{W.devMax=e.target.value}}></md-outlined-text-field>
         <md-filled-tonal-button @click=${()=>X(`max`,W.devMax??t.max_clients??`0`)}>应用</md-filled-tonal-button>
       </div>
       ${G(`热点接口`,t.ifc?`${t.ifc} · ${t.ap_ip||`—`}`:z(`未开启`))}
@@ -692,8 +692,8 @@
                 </md-list-item>`})}
           </md-list>`:g`<p class="small muted" style="margin:0">暂无设备关联。</p>`}
       <div class="row">
-        <md-filled-text-field label="手动输入 MAC（aa:bb:cc:11:22:33）" type="text" .value=${W.devMac??``}
-          @input=${e=>{W.devMac=e.target.value}}></md-filled-text-field>
+        <md-outlined-text-field label="手动输入 MAC（aa:bb:cc:11:22:33）" type="text" .value=${W.devMac??``}
+          @input=${e=>{W.devMac=e.target.value}}></md-outlined-text-field>
         <md-filled-tonal-button @click=${()=>X(`allow`,W.devMac)}>放行</md-filled-tonal-button>
       </div>
     </div>
@@ -716,12 +716,12 @@
             @click=${()=>{W.pfProto=e,$()}}></md-filter-chip>`)}
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap">
-        <md-filled-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${W.pf.lport}
-          @input=${e=>{W.pf.lport=e.target.value}}></md-filled-text-field>
-        <md-filled-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${W.pf.dip}
-          @input=${e=>{W.pf.dip=e.target.value}}></md-filled-text-field>
-        <md-filled-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${W.pf.dport}
-          @input=${e=>{W.pf.dport=e.target.value}}></md-filled-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${W.pf.lport}
+          @input=${e=>{W.pf.lport=e.target.value}}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${W.pf.dip}
+          @input=${e=>{W.pf.dip=e.target.value}}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${W.pf.dport}
+          @input=${e=>{W.pf.dport=e.target.value}}></md-outlined-text-field>
       </div>
       <md-filled-button @click=${ja}>${H(`add`,18,`icon`)}添加规则</md-filled-button>
     </div>
