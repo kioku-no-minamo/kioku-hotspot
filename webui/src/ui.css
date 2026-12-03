@@ -132,7 +132,9 @@ body {
 /* ---------- 保存条（配置页） ---------- */
 .savebar {
   position: fixed; left: 0; right: 0; z-index: 110;
-  bottom: calc(var(--bottom-nav-height) + var(--bottom-inset));
+  /* 键盘弹出时 --kb-inset 由 JS 按 visualViewport 设进来，否则固定定位的
+     保存栏会正好被软键盘盖住，用户点到的其实是键盘（看着就是"点不动"） */
+  bottom: calc(var(--bottom-nav-height) + var(--bottom-inset) + var(--kb-inset, 0px));
   display: flex; align-items: center; gap: 8px;
   padding: 10px calc(16px + var(--right-inset)) 10px calc(16px + var(--left-inset));
   background: var(--md-sys-color-surface-container-high);

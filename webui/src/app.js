@@ -69,8 +69,21 @@ const busyOn = (text) => { S.busy++; S.busyText = text || ''; paint(); };
 const busyOff = () => { S.busy = Math.max(0, S.busy - 1); if (!S.busy) S.busyText = ''; paint(); };
 
 /* ------------------------------------------------------------------ 启动 -- */
+function trackKeyboardInset() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const apply = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    document.documentElement.style.setProperty('--kb-inset', Math.round(kb) + 'px');
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  apply();
+}
+
 function boot() {
   mountIcons();
+  trackKeyboardInset();
   S.lang = store.get('lang', 'auto');
   S.theme = store.get('theme', 'auto');
   setLang(S.lang);
@@ -767,6 +780,19 @@ function bottomNav() {
     </nav>`;
 }
 
+function discardEdits() {
+  S.edits = {};
+  snack('已放弃修改');            // 先给反馈，不然看着像没点动
+  // 只靠重新渲染不够：md-filled-text-field 是自定义元素，Lit 走的是 .value
+  // 属性绑定，实测真机上点了以后输入框里的字不一定跟着换。整棵树重建最稳，
+  // 字段是从 S.cfg 里重新造出来的，一定回到原值。
+  const sc = document.querySelector('.page-scroller');
+  const top = sc ? sc.scrollTop : 0;
+  hardRepaint();
+  const sc2 = document.querySelector('.page-scroller');
+  if (sc2) sc2.scrollTop = top;
+}
+
 function saveBar() {
   if (S.tab !== 'cfg') return nothing;
   const n = Object.keys(S.edits).length;
@@ -774,7 +800,7 @@ function saveBar() {
   return html`
     <div class="savebar ${n > 0 ? 'show' : ''}">
       <span class="txt">${n > 0 ? t(`已修改 ${n} 项`) : ''}</span>
-      <md-text-button @click=${() => { S.edits = {}; paint(); }}>放弃</md-text-button>
+      <md-text-button @click=${discardEdits}>放弃</md-text-button>
       <md-outlined-button ?disabled=${bad} @click=${() => saveCfg(false)}>保存</md-outlined-button>
       <md-filled-button ?disabled=${bad} @click=${() => saveCfg(true)}>保存并重启</md-filled-button>
     </div>`;
@@ -783,7 +809,7 @@ function saveBar() {
 function snackBar() {
   if (!snackState) return nothing;
   return html`
-    <div class="snackbar-mod" style="position:fixed;left:0;right:0;bottom:calc(76px + var(--bottom-inset));z-index:200;display:flex;justify-content:center;padding:0 16px;pointer-events:none">
+    <div class="snackbar-mod" style="position:fixed;left:0;right:0;bottom:calc(var(--bottom-nav-height) + var(--bottom-inset) + 78px + var(--kb-inset, 0px));z-index:200;display:flex;justify-content:center;padding:0 16px;pointer-events:none">
       <div style="pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:600px;
                   min-height:48px;padding:10px 8px 10px 16px;border-radius:var(--radius-xs);
                   background:var(--md-sys-color-inverse-surface);color:var(--md-sys-color-inverse-on-surface);
