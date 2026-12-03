@@ -134,7 +134,8 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   ├── ui.sh            打开 WebUI（等价于点桌面图标）
 │   ├── pin.sh           手动往桌面加图标
 │   ├── l10n.sh          语言判定 / 让模块卡片描述跟随系统语言
-│   └── vpn.sh           热点走 VPN 的命令行入口
+│   ├── vpn.sh           热点走 VPN 的命令行入口
+│   └── package.sh       按白名单打成可刷入的 zip（开发侧，见 05 §11）
 ├── getloc/classes.dex   定位组件
 └── tether/classes.dex   热点启停组件（TetheringManager）
 ```

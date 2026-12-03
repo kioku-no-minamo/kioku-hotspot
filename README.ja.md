@@ -134,7 +134,8 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   ├── ui.sh            WebUI を開く（ランチャーアイコンのタップと等価）
 │   ├── pin.sh           ホーム画面にアイコンを手動で追加
 │   ├── l10n.sh          言語判定／モジュールカードの説明をシステム言語に追従させる
-│   └── vpn.sh           ホットスポット経由 VPN のコマンドライン入口
+│   ├── vpn.sh           ホットスポット経由 VPN のコマンドライン入口
+│   └── package.sh       ホワイトリスト方式で書き込み用 zip を作る（開発側、05 §11）
 ├── getloc/classes.dex   位置取得コンポーネント
 └── tether/classes.dex   ホットスポット開閉コンポーネント（TetheringManager）
 ```

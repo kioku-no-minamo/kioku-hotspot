@@ -134,7 +134,8 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 │   ├── ui.sh            open the WebUI (equivalent to tapping the launcher icon)
 │   ├── pin.sh           add a home-screen icon manually
 │   ├── l10n.sh          language detection / make the module card description follow the system language
-│   └── vpn.sh           CLI entry point for hotspot-over-VPN
+│   ├── vpn.sh           CLI entry point for hotspot-over-VPN
+│   └── package.sh       build a flashable zip from a whitelist (dev-side; see 05 §11)
 ├── getloc/classes.dex   location component
 └── tether/classes.dex   hotspot toggle component (TetheringManager)
 ```

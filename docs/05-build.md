@@ -70,7 +70,19 @@ KS_PASS='你的口令' ./build.sh
 
 随机生成的口令只打印一次，务必自己保存。丢了就只能重新生成密钥库，届时 APK 签名全变，升级安装要先卸载旧组件。
 
-### 9.3 为什么口令不进代码
+### 9.3 密钥库只留在本地仓库
+
+`companion/keystore.jks` 已在 `.gitignore` 里，也**不会**随模块装进
+`/data/adb/modules/auto_hotspot/`（`tools/package.sh` 会主动拦掉，见 §11）。
+
+因此**不要在设备上的模块目录里跑 `build.sh`**：那里没有 keystore，脚本会按
+「首次构建」随机生成一把新的，签出来的 APK 签名就变了，覆盖安装会失败
+（得先卸载旧组件，通知和图标都会重置）。要重新编译请回到仓库里做。
+
+> 1.21 时期曾把整个 `companion/` 目录（含私钥）拷进模块目录，而且权限是 `644`
+> ——私钥不该出现在运行时目录。现已清理，测试机上核过 `find` 无残留。
+
+### 9.4 为什么口令不进代码
 
 `keystore.jks` 一旦泄露，任何人都能拿你的身份签 APK、伪造"官方更新包"。仓库里同样不应出现 `storepass xxx` 这类明文——这正是本项目早期版本犯过的错，现已改为环境变量。
 
@@ -158,5 +170,48 @@ su -c 'cp -r webroot/. /data/adb/modules/auto_hotspot/webroot/'
 ```
 
 守护进程不用重启——WebUI 只读状态、把动作转给已有脚本，改界面不影响判定逻辑。
+
+---
+## 11. 打包成刷入用的 zip
+
+```bash
+sh tools/package.sh                 # → auto_hotspot.zip（已被 .gitignore 忽略）
+sh tools/package.sh /tmp/ah.zip     # 指定输出路径
+```
+
+打包走**白名单**，只收集运行时文件：`module.prop`、六个根脚本、`config.conf.example`、
+`portfwd.conf`、`tools/`、`webroot/`、`portal/`、`getloc/`、`tether/`，外加
+`companion/AutoHotspot.apk`（没有就打印提示并跳过，模块本身照常工作）。
+
+以下内容**永远不进包**：
+
+| 排除项 | 原因 |
+| :--- | :--- |
+| `config.conf` | 8 位小数坐标 + 热点密码 |
+| `clients.allow` | 白名单 MAC 列表 |
+| `*.jks` / `*.keystore` | 签名私钥，`companion/keystore.jks` 只该留在本地仓库 |
+| `docs/` `src/` `webui/` `legacy*/` `.git/` | 开发侧内容，不是运行时依赖 |
+
+打包前脚本会扫一遍暂存区，命中上表任一模式就**直接失败且不产出 zip**：
+
+```
+!! 暂存区里出现敏感文件，已中止打包：
+     /data/data/com.termux/files/usr/tmp/tmp.xxx/tools/foo.jks
+```
+
+这条闸是为了不再重演 1.21 时期的做法——当时是把整个 `companion/`
+目录（连 `keystore.jks` 一起）拷进了 `/data/adb/modules/auto_hotspot/`，
+签名私钥就这么躺在模块目录里。用脚本打包不会有这个问题；**手工 zip 时请自己确认**。
+
+刷入：
+
+```bash
+su -c '/data/adb/ksu/bin/ksud module install ./auto_hotspot.zip'
+```
+
+KernelSU Next 会把包解到 `/data/adb/modules_update/<id>/`、在那里跑 `customize.sh`
+（保留 `config.conf` / `clients.allow` / `portfwd.conf`），**重启后才生效**。
+所以刷完别急着看 WebUI，先重启；`/data/adb/modules_update/` 里的内容想看也可以直接看，
+那就是重启后会生效的东西。
 
 ---
