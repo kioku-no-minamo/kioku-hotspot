@@ -154,6 +154,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.25 | **配置语义：`0` / 留空 = 关掉这一项** —— 电量下限、四个温度上限、围栏半径都可以单独关：关电量=插着电就开；关温度=对应热源不参与判定（不再因为读不到温度误关）；关围栏=**连定位都不取**，室内或飞行模式附近没有 GPS 也照常开热点。判定统一走 `limit_on()`，正数才启用。配置页的说明、状态页的显示（`不限制`）、启动横幅（`geofence off`）、日志译文都跟着改了；热点密码留空 = 无密码（需把安全类型选成 `open`）。详见 [02 §3.1](docs/02-config.md) |
 | 1.24 | **修复（WebUI）**：日志页整页显示 `[object Object]` —— 行渲染时把 Lit 的模板对象 `join('\n')` 成字符串了，现在每行独立渲染并按语言翻译；**换语言后静态文案不还原** —— 模板里的静态文字/属性渲染后被改写过，Lit 不会重写它们，切回中文时还留着英文，现改为换语言时整棵树重建；**状态页围栏距离按 (0,0) 算** —— 启动时只读状态没读配置，距离差出上万公里（`12671866 / 200 m`），现在启动即加载 config；日志行带 `[时间]` 前缀时 `LOG_RULES` 匹配不上，已容忍前缀。顺带把「最近 160 行」、强制模式提示等残留文案补进词表。另：配置页「放弃」在真机上状态清了但输入框里的字不跟着换（`md-filled-text-field` 的 `.value` 绑定不生效），改为整树重建并给出「已放弃修改」提示；保存栏也避开软键盘。另修：**收起的保存栏会盖住底栏** —— 它本来就贴在导航条上方，`translateY(110%)` 之后正好落到导航条的位置，底部导航看不见也点不动（切不了页），现在收起时 `visibility:hidden` + `pointer-events:none` |
 | 1.23 | 维护版。**修复：WebUI 顶栏被状态栏和前置摄像头挖孔遮挡** —— 1.22 开始请求 `/internal/insets.css`（这一步会把 WebView 切成 edge-to-edge），却只用了 `env(safe-area-inset-top)`，而它在 Android WebView 里恒为 0；现在按「管理器 `--safe-area-inset-*` → `--window-inset-*` → `env()` → 0」取值，并补上左右安全区（横屏时侧边挖孔也不压字），`smoke.mjs` 里加了断言防止改回去。**修复：`ah` 在 `sh` 下不可用** —— AOSP 的 `mkshrc` 有 `alias r='fc -e -'`，而 `tools/ah.sh` 的 helper 恰好叫 `r`，mksh 在解析期就把它展开成 `fc -e -`，于是刷 `fc: history functions not available` 且所有状态值都是空的（`ah` 入口走 bash，所以没受影响）。新增 `tools/package.sh`：按白名单打包，`config.conf` / `clients.allow` / `*.jks` 进包就直接失败。**WebUI 本地化修复**：Lit 重写后大量文案是写死在模板里的，英文/日文界面整页中文——补回旧版「渲染后遍历 DOM 统一翻译」（`localizeDom()`），并把被插值切断的句子整句交给 `t()`，现在英文界面 5 个页面零中文残留（`smoke.mjs` 里有断言）。**修复配置页「放弃」点不动**：`anyInvalid()` 把配置里缺省的键当成格式错误，导致保存栏三个按钮永久禁用，连撤销都点不了；现改为留空即视为「用默认值」且只校验改动过的字段，放弃永不禁用。**桌面应用名跟着系统语言**：新增 `values-zh` / `values-ja`，`values/` 改为英文兜底，快捷方式名也走资源；APK 已重编并安装（换新签名需先卸载旧组件，见 05 §9.3）。文档补上 WebUI 构建链（05 §10）、打包（§11）、以及为什么 `keystore.jks` 不该出现在模块目录（§9.3） |
 | 1.22 | **WebUI 用 Lit 重写**（新）：单文件 `webroot/index.html` 换成 Vite + Lit + `@material/web` 应用；源码在 `webui/`，`npm run build:mod` 把带哈希的 bundle 写回 `webroot/`（见 [05 §10](docs/05-build.md)），`webui/smoke.mjs` 可用 happy-dom 无头跑真实产物做回归。**修复**：升级模块时保留 `config.conf`、`clients.allow` 与 `portfwd.conf`，不再被静默重置；VPN 共享对客户端 SYN 打 MSS clamp，绕开隧道 MTU 黑洞 |
@@ -199,4 +200,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-03（v1.24）*
+*最后更新：2026-12-03（v1.25）*
