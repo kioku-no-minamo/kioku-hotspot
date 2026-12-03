@@ -1,5 +1,5 @@
 /* 多语言词表：从原版原样抽出 */
-import { LATIN, LATIN_RULES } from './latin.js';
+import { LATIN, LATIN_RULES, LATIN_LOG } from './latin.js';
 
 const DICT = {
   '状态': ['Status','状態'], '控制': ['Control','操作'], '配置': ['Config','設定'], '日志': ['Logs','ログ'],
@@ -459,6 +459,18 @@ function trLog(s, col) {
   return s;
 }
 /** 单条文案翻译 */
+/* 日志行（英文）→ 拉丁语；返回 null 表示没命中 */
+function latinLog(s) {
+  const pm = String(s).match(/^(\[[^\]]*\]\s*)([\s\S]*)$/);
+  const pre = pm ? pm[1] : '';
+  const body = pm ? pm[2] : s;
+  for (let i = 0; i < LATIN_LOG.length; i++) {
+    const m = body.match(LATIN_LOG[i][0]);
+    if (m) return pre + LATIN_LOG[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
+  }
+  return null;
+}
+
 /* 拉丁语：先查覆盖层，查不到就回落到英文，保证不会漏中文 */
 function trLatin(s) {
   if (Object.prototype.hasOwnProperty.call(LATIN, s)) return LATIN[s];
@@ -466,6 +478,8 @@ function trLatin(s) {
     const m = s.match(LATIN_RULES[i][0]);
     if (m) return LATIN_RULES[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
   }
+  const ll = latinLog(s);
+  if (ll) return ll;
   if (Object.prototype.hasOwnProperty.call(DICT, s)) return DICT[s][0];
   for (let i = 0; i < RULES.length; i++) {
     const m = s.match(RULES[i][0]);
@@ -483,6 +497,8 @@ function tfLatin(s) {
     const m = String(s).match(LATIN_RULES[i][0]);
     if (m) return LATIN_RULES[i][1].replace(/\{(\d)\}/g, (_, k) => m[+k]);
   }
+  const ll = latinLog(s);
+  if (ll) return ll;
   let out = String(s);
   Object.keys(DICT).sort((a, b) => b.length - a.length).forEach((k) => {
     if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][0]);
@@ -553,7 +569,8 @@ export function localizeDom(root) {
     if (!s) return;
     let out = s;
     if (lg === 'zh') out = trLog(s, 1);            // 界面本来是中文，只补日志行
-    else if (CJK.test(s)) out = tf(s);              // 写死的中文 → en/ja
+    else if (lg === 'la' || CJK.test(s)) out = tf(s);  // 拉丁语连英文日志行也要翻
+
     if (lg === 'ja' && out === s) out = trLog(s, 2); // 日语下再把英文日志行翻掉
     if (out !== s) tn.nodeValue = out;
   });

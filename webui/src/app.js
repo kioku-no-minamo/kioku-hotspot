@@ -917,8 +917,10 @@ function statusSummary() {
   if (!st) return '正在读取…';
   const force = st.force === '1', apUp = st.ap_up === '1', alive = st.alive === '1';
   const lvl = num(st.batt_level, NaN);
-  return `${force ? '强制模式' : (apUp ? '热点已开' : '自动待命')} · 电量 ${isFinite(lvl) ? lvl + '%' : '?'}` +
-         (alive ? ` · PID ${st.pid}` : ' · 守护未运行');
+  // 逐段过 t()：拉丁语覆盖层是按"整段"命中的，
+  // 直接拼中文再整体 tf() 会退回英文
+  return `${t(force ? '强制模式' : (apUp ? '热点已开' : '自动待命'))} · ${t('电量')} ${isFinite(lvl) ? lvl + '%' : '?'}` +
+         (alive ? ` · PID ${st.pid}` : ` · ${t('守护未运行')}`);
 }
 
 let eggTaps = 0;          // 连点标题的次数（彩蛋）

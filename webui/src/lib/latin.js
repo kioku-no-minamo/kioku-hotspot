@@ -22,9 +22,9 @@ export const LATIN = {
   /* 状态页 */
   '强制模式': 'Modus coactus', '自动判定': 'Iudicium automaticum',
   '忽略条件': 'Condiciones negligere', '热点已开': 'Locus calidus apertus',
-  '待命中': 'Praestolans', '守护运行中': 'Daemon currit', '守护未运行': 'Daemon non currit',
+  '待命中': 'Praestolans', '自动待命': 'Praestolans', '守护运行中': 'Daemon currit', '守护未运行': 'Daemon non currit',
   '电量': 'Batteria', '热点': 'Locus calidus', '客户端': 'Clientes',
-  '条件判定': 'Iudicium condicionum', '充电 + 电量': 'Charger + batteria',
+  '条件判定': 'Iudicium condicionum', '充电 + 电量': 'Chargator + batteria',
   '温度三源': 'Tres fontes temperaturae', '地理围栏': 'Termini geographici',
   '网络与热点': 'Rete et locus calidus', 'AP 接口': 'Interfacies AP',
   '手机地址': 'Inscriptio telephoni', '固定入口': 'Introitus fixus',
@@ -33,7 +33,15 @@ export const LATIN = {
   '最近动作': 'Ultima actio', '查看客户端': 'Ostende clientes',
   '收起客户端': 'Cela clientes', '快捷操作': 'Actiones celeres',
   '强制开热点': 'Aperi locum calidum', '退出强制模式': 'Exi modo coacto',
-  '正在读取…': 'Legens…',
+  '正在读取…': 'Legens…', '当前': 'Nunc',
+  '守护只负责保持热点': 'Daemon tantum locum calidum servat',
+  '充电 + 电量 + 温度 + 围栏 全满足才开': 'Aperi solum si omnia conveniunt: chargator + batteria + temperaturae + termini',
+  '强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。':
+    'Modus coactus: iudicia infra ex cursu proxime ante modum coactum sumpta sunt — tantum ad informationem.',
+  'UP': 'SURSUM', 'DOWN': 'DEORSUM', '未设置': 'Non statutum',
+  '预览模式：数据是示例，操作不会执行。': 'Modus praevius: data exempli gratia, actiones non exsecuntur.',
+  '预览模式：数据是示例。': 'Modus praevius: data exempli gratia.',
+  ' 秒前': 's abhinc', ' 分钟前': ' min abhinc', ' 小时前': 'h abhinc', ' 天前': 'd abhinc',
 
   /* 设备 / 流量 */
   '在线设备': 'Machinae conexae', '客户端访问控制': 'Moderatio accessus',
@@ -89,4 +97,34 @@ export const LATIN_RULES = [
   [/^展开全部（(\d+)）$/, 'Omnia ({1})'],
   [/^(.+) · (\d+) 次$/, '{1} · {2} vicibus'],
   [/^shell (\d+) 行 · 前端 (\d+) KB$/, 'shell {1} versus · UI {2} KB'],
+  [/^阈值 电池 (.+)℃ \/ 机身 (.+)℃ \/ 芯片 (.+)℃$/, 'Limites batteria {1}℃ / corpus {2}℃ / SoC {3}℃'],
+  [/^缓存坐标 · (.+)$/, 'Locus conditus · {1}'],
+  [/^暂无可用定位$/, 'Locus non praesto'],
+  [/^温度不限$/, 'Temperaturae: nullus limes'],
+  [/^不限制$/, 'Sine limite'],
+];
+
+/** 日志行（英文源文）→ 拉丁语；顺序与 i18n 的 LOG_RULES 对齐 */
+export const LATIN_LOG = [
+  [/^✓ on charger \((.+)\), battery (.+)% > (.+)% \((.+)W\)$/, '✓ in chargatore ({1}), batteria {2}% > {3}% ({4}W)'],
+  [/^✓ on charger \((.+)\), battery (.+)% \(no level limit\) \((.+)\)$/, '✓ in chargatore ({1}), batteria {2}% (sine limite) ({3})'],
+  [/^✗ battery too low: charging but (.+)% <= (.+)%$/, '✗ batteria parum: in chargatore sed {1}% <= {2}%'],
+  [/^✗ no charger connected \(status=(.+)\)$/, '✗ nullus chargator (status={1})'],
+  [/^✗ not charging \(status=(.+)\)$/, '✗ non in chargatore (status={1})'],
+  [/^✓ fully charged \(status=5\), battery (.+)%$/, '✓ plene charges (status=5), batteria {1}%'],
+  [/^✓ temps: battery (.+)℃ \/ skin (.+)℃ \/ die avg (.+)℃ \(peak (.+)℃\)$/, '✓ temperaturae: batteria {1}℃ / corpus {2}℃ / SoC media {3}℃ (apex {4}℃)'],
+  [/^✗ battery temp (.+)℃ > (.+)℃$/, '✗ temp. batteriae {1}℃ > {2}℃'],
+  [/^✗ skin temp (.+)℃ > (.+)℃$/, '✗ temp. corporis {1}℃ > {2}℃'],
+  [/^✗ die temp avg (.+)℃ \(peak (.+)℃\) > (.+)℃$/, '✗ temp. SoC media {1}℃ (apex {2}℃) > {3}℃'],
+  [/^✗ die temp spike (.+)℃ > hard limit (.+)℃$/, '✗ temp. SoC instans {1}℃ > limes {2}℃'],
+  [/^✓ location\((.+)\) (.+) within (.+)m$/, '✓ locus({1}) {2} intra {3}m'],
+  [/^✗ location\((.+)\) (.+) outside (.+)m geofence$/, '✗ locus({1}) {2} extra {3}m'],
+  [/^✗ location unavailable: (.*)$/, '✗ locus non praesto: {1}'],
+  [/^· force mode \(ignoring charge\/temperature\/location conditions\)$/, '· modus coactus (condiciones neglectae)'],
+  [/^· conditions met, hotspot kept \(opened by this script\)$/, '· condiciones impletae, locus calidus servatus (a hoc scripto apertus)'],
+  [/^· conditions met, hotspot was opened manually, leaving it alone$/, '· condiciones impletae, locus calidus manu apertus, non tangitur'],
+  [/^· hotspot state: opened by this script$/, '· status loci calidi: a scripto apertus'],
+  [/^· hotspot state: off$/, '· status loci calidi: clausus'],
+  [/^✓ geofence disabled \(GEO_RADIUS_M=(.*)\), location not required$/, '✓ termini geographici inactivi (GEO_RADIUS_M={1}), locus non necessarius'],
+  [/^✗ charging but battery level unknown \(no level limit\)$/, '✗ in chargatore sed batteria ignita (sine limite)'],
 ];

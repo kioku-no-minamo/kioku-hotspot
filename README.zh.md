@@ -155,7 +155,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
-| 1.29 | **玩梗：拉丁语界面** —— 语言按钮多一档 `la`（页签变成 Status / Moderatio / Configuratio / Machinae / Acta）。只做了覆盖层（`src/lib/latin.js`，114 条词 + 12 条规则），没覆盖的整句自动回落到英文，所以是「拉丁语 beta」，但**不会夹中文**；smoke 里加了断言：切到拉丁语后所有页面不得有中文残留 |
+| 1.29 | **玩梗：拉丁语界面** —— 语言按钮多一档 `la`（页签变成 Status / Moderatio / Configuratio / Machinae / Acta）。只做了覆盖层（`src/lib/latin.js`，114 条词 + 12 条规则），没覆盖的整句自动回落到英文，所以是「拉丁语 beta」，但**不会夹中文**；smoke 里加了断言：切到拉丁语后所有页面不得有中文残留。**状态页已做到整页拉丁语**（含日志行、相对时间、徽章） |
 | 1.28 | **三个常用功能**：①**空闲自动关闭** —— 连续 `IDLE_OFF_MIN` 分钟没有客户端就关热点，拔掉充电器解除（下次插上重新尝试），强制模式也会解除；②**分享二维码** —— 设备页新卡片，扫码直连，密码从 SoftAp 配置文件读（`dumpsys` 里是打码的），中文 SSID 走 UTF-8；③**暂停外网** —— 和「踢人」不同，只断外网保留局域网（独立链 `AH_PAUSE`，白名单关着也生效），设备页每台一个暂停按钮。顺带修：`ap_ip()` 取了运营商 DHCP 地址导致网段判断错、`netmon` 把 VPN 状态文件的路由表号当成 DNS。详见 [15 §7](docs/15-advanced.md) |
 | 1.27 | **WebUI 视觉整理**（按 [UI 美化方案](docs/UI-BEAUTIFY-PLAN.md)）：卡片去掉 1px 描边、改纯色阶分层；卡内间距 16→12，再把「标题-内容」收紧 4px，让分组看得出来；字号收成 8 级阶梯（原来卡标题 16 和数值 15 只差 1px，层级是塌的）；数字统一 `tabular-nums`，IP / 百分比 / 字节的右缘不再参差；分隔线降到 55% 透明度不再抢字；hero 三格加图标；条件判定换成 44px 状态圆点 + 两行文本；三处手写的 `cubic-bezier` 收进 `--ease-standard` token。模板里 `font-size` / `padding` / `border-radius` 这类 inline style 全部清零，只剩布局类。随后把输入框从 M3 填充式统一成**描边式**（1px 边框 + 4dp 圆角），配置页、设备页共 6 处 |
 | 1.26 | **新增流量统计（并入「设备」页）**：L0 每台客户端的上/下行字节（`iw station dump` 的累计计数，按天求增量，精确）；L1 按域名的近似排行（打开 `nf_conntrack_acct` 拿每流字节 + 一台只做记录的 dnsmasq 截获客户端 DNS，把「域名 → IP」和 IP 的字节对齐）。域名级只能是近似：连接复用、QUIC/ECH、CDN 共享 IP。`NETMON` / `NETMON_DNS` 可分别关掉，数据按天存 `/data/local/tmp/ah_net/`，保留 `NETMON_KEEP_DAYS` 天。详见 [15 §6](docs/15-advanced.md) |
