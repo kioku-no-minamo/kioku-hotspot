@@ -88,6 +88,27 @@ KS_PASS='你的口令' ./build.sh
 
 ---
 
+### 9.5 桌面显示的名字跟着系统语言
+
+应用名（桌面图标下方那一行）和钉到桌面的快捷方式名都来资源，三份：
+
+| 目录 | 语言 | `app_name` |
+| :--- | :--- | :--- |
+| `res/values/` | 英文（兜底） | Auto Hotspot |
+| `res/values-zh/` | 简体中文 | 自动热点 |
+| `res/values-ja/` | 日本語 | 自動ホットスポット |
+
+`values/` 必须是**英文**：系统语言既不是中也不是日时（法语、俄语……）就落到它，
+不会被中文糊一脸。中文用户靠 `values-zh`，日文用户靠 `values-ja`。
+
+`PinHelper` 里快捷方式的 `shortLabel` / `longLabel` 也改成
+`getString(R.string.shortcut_short/long)`，否则钉出来的图标还是写死的中文名。
+
+改完必须**重编 APK 并重新安装**（`pm install -r` 要求签名一致，见 §9.2）。
+只改 `res/` 不重编，桌面上不会有任何变化。
+
+---
+
 ## 10. 重新编译 WebUI
 
 1.22 起 WebUI 不再是单文件 HTML，而是 **Vite + Lit + `@material/web`** 的构建产物。
