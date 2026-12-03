@@ -137,12 +137,16 @@ async function refreshStatus() {
   paint();
 }
 
-async function refreshDev() {
-  if (!inManager) { S.dev = parseDev(demoDev()); S.net = demoNet(); paint(); return; }
-  // 页面里同时有客户端列表和流量卡片，一起拉
-  const [dev, net] = await Promise.all([A.api('dev'), A.api('net')]);
+// withNet=false：只要设备/备份数据（配置页的备份卡用），不拉流量
+async function refreshDev(withNet = true) {
+  if (!inManager) {
+    S.dev = parseDev(demoDev());
+    if (withNet) S.net = demoNet();
+    paint(); return;
+  }
+  const [dev, net] = await Promise.all([A.api('dev'), withNet ? A.api('net') : Promise.resolve('')]);
   S.dev = parseDev(dev);
-  S.net = parseNet(net);
+  if (withNet) S.net = parseNet(net);
   paint();
 }
 
@@ -163,8 +167,9 @@ async function switchTab(id) {
   paint();
   if (id === 'status' && !S.st) refreshStatus();
   if (id === 'ctrl' && !S.st) refreshStatus();
-  if (id === 'dev' && !S.dev) refreshDev();
+  if (id === 'dev' && (!S.dev || !S.net)) refreshDev();   // 配置页可能只拉了 dev，流量还得补
   if (id === 'cfg' && !S.cfg) loadCfg();
+  if (id === 'cfg' && !S.dev) refreshDev(false);   // 备份列表的数据在 dev 里，不用拉流量
   if (id === 'log') refreshLog();
 }
 
@@ -567,7 +572,9 @@ function cfgView() {
 
     ${nEdits === 0
       ? html`<p class="small muted" style="text-align:center;margin:8px 0 0">还没有改动</p>`
-      : nothing}`;
+      : nothing}
+
+    ${backupCard()}`;
 }
 
 /* ================================================================ 视图：设备 -- */
@@ -599,6 +606,28 @@ function devView() {
         <md-filled-tonal-button @click=${() => devAct('max', S.devMax ?? k.max_clients ?? '0')}>应用</md-filled-tonal-button>
       </div>
       ${kvRow('热点接口', k.ifc ? `${k.ifc} · ${k.ap_ip || '—'}` : t('未开启'))}
+
+      <div class="sep"></div>
+      <div class="card-head"><h2>白名单与封禁</h2><span class="sub">${d.allow.length} / ${d.block.length}</span></div>
+      ${d.allow.length
+        ? html`<div class="row row-wrap" style="gap:8px">
+            ${d.allow.map((m) => html`
+              <md-input-chip label=${m} remove-only
+                @remove=${() => devAct('deny', m)}></md-input-chip>`)}
+          </div>`
+        : html`<p class="small muted" style="margin:0">白名单为空。</p>`}
+      ${d.block.length
+        ? html`${sect('临时封禁')}${d.block.map((b) => {
+            const left = Math.max(0, (+b[1] || 0) - Math.floor(Date.now() / 1000));
+            return html`<div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono">${String(b[0]).toLowerCase()}</div>
+                <div class="small muted">${t(`自动解封剩余 ${fmtDur(left)}`)}</div>
+              </div>
+              <md-text-button @click=${() => devAct('unkick', String(b[0]).toLowerCase())}>解封</md-text-button>
+            </div>`;
+          })}`
+        : nothing}
     </div>
 
     <div class="card">
@@ -637,29 +666,7 @@ function devView() {
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>白名单与封禁</h2><span class="sub">${d.allow.length} / ${d.block.length}</span></div>
-      ${d.allow.length
-        ? html`<div class="row row-wrap" style="gap:8px">
-            ${d.allow.map((m) => html`
-              <md-input-chip label=${m} remove-only
-                @remove=${() => devAct('deny', m)}></md-input-chip>`)}
-          </div>`
-        : html`<p class="small muted" style="margin:0">白名单为空。</p>`}
-      ${d.block.length
-        ? html`${sect('临时封禁')}${d.block.map((b) => {
-            const left = Math.max(0, (+b[1] || 0) - Math.floor(Date.now() / 1000));
-            return html`<div class="row">
-              <div style="flex:1;min-width:0">
-                <div class="mono">${String(b[0]).toLowerCase()}</div>
-                <div class="small muted">${t(`自动解封剩余 ${fmtDur(left)}`)}</div>
-              </div>
-              <md-text-button @click=${() => devAct('unkick', String(b[0]).toLowerCase())}>解封</md-text-button>
-            </div>`;
-          })}`
-        : nothing}
-    </div>
-
+    
     <div class="card">
       <div class="card-head"><h2>端口转发</h2><span class="sub">${t(`${d.pf.length} 条`)}</span></div>
       ${d.pf.length
@@ -703,23 +710,7 @@ function devView() {
         @click=${() => devAct('statsreset')}>清空统计</md-text-button>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>配置备份</h2><span class="sub">${t(`${d.bk.length} 个`)}</span></div>
-      <p class="small muted" style="margin:0">备份 config.conf、clients.allow、portfwd.conf，含热点密码与精确坐标。</p>
-      <md-filled-tonal-button @click=${() => devAct('backup')}>${ic('save', 18, 'icon')}立即备份</md-filled-tonal-button>
-      ${d.bk.length
-        ? html`${sect('已有备份')}${d.bk.map((b) => {
-            const nm = String(b[0] || '');
-            return html`<div class="row">
-              <div style="flex:1;min-width:0">
-                <div class="mono" style="word-break:break-all">${nm.replace(/^ah_backup_/, '').replace(/\.tar\.gz$/, '')}</div>
-                <div class="small muted">${fmtSize(b[1])} · ${fmtClock(b[2])}</div>
-              </div>
-              <md-text-button @click=${() => restoreBk(nm)}>恢复</md-text-button>
-            </div>`;
-          })}`
-        : nothing}
-    </div>`;
+    `;
 }
 
 /* ================================================================ 视图：流量 -- */
@@ -744,6 +735,29 @@ async function resetNet() {
   const ok = await confirmDlg('清空流量统计', '只删除今天的流量记录，不动 config.conf 与日志。');
   if (!ok) return;
   await act(async () => { await A.apiRaw('netreset'); await refreshNet(); }, '正在清空…');
+}
+
+function backupCard() {
+  const d = S.dev;
+  if (!d) return nothing;
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>配置备份</h2><span class="sub">${t(`${d.bk.length} 个`)}</span></div>
+      <p class="small muted" style="margin:0">备份 config.conf、clients.allow、portfwd.conf，含热点密码与精确坐标。</p>
+      <md-filled-tonal-button @click=${() => devAct('backup')}>${ic('save', 18, 'icon')}立即备份</md-filled-tonal-button>
+      ${d.bk.length
+        ? html`${sect('已有备份')}${d.bk.map((b) => {
+            const nm = String(b[0] || '');
+            return html`<div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono" style="word-break:break-all">${nm.replace(/^ah_backup_/, '').replace(/\.tar\.gz$/, '')}</div>
+                <div class="small muted">${fmtSize(b[1])} · ${fmtClock(b[2])}</div>
+              </div>
+              <md-text-button @click=${() => restoreBk(nm)}>恢复</md-text-button>
+            </div>`;
+          })}`
+        : nothing}
+    </div>`;
 }
 
 function netOf(mac) {

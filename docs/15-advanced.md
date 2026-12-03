@@ -196,6 +196,9 @@ ah stats 30         # 最近 30 天
 
 ## 4. 一键备份 / 恢复
 
+> 图形界面在 **「配置」页最下面**的「配置备份」卡片（1.26 起从「设备」页搬过去的，
+> 备份内容跟设备没关系，放在配置页更顺手）。
+
 ```bash
 ah backup                       # 备份到 /data/local/tmp/ah_backup_<时间>.tar.gz
 ah backup /sdcard/Download/x.tar.gz
