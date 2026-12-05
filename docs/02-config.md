@@ -26,6 +26,8 @@
 | `HOTSPOT_BAND` | `5` | 仅回退路径使用；正常路径的频段由系统保存配置决定 |
 | `PHONE_ALIAS_IP` | `192.168.1.1` | 热点开启后加到 AP 接口的固定地址（留空则不改；改地址会自动移除旧别名） |
 | `PHONE_ALIAS_PREFIX` | `24` | 上面的前缀长度 |
+| `PHONE_AP_MAC_STABLE` | `1` | 固定热点 AP 的 MAC（详见 [11.16](07-troubleshooting.md)）；`0` = 交给系统每次随机 |
+| `PHONE_AP_MAC` | 空 | 手动指定 AP 的 MAC；留空 = 用系统记住的持久随机 MAC |
 | `CLOSE_CONFIRM` | `2` | 非温度类条件连续失败几轮才关闭热点（防抖动误关） |
 | `POLL_INTERVAL` | `30` | 轮询间隔（秒） |
 | `AIRPLANE_GUARD` | `1` | 飞行模式守护：飞行模式打开时接管，**优先级高于强制模式** |

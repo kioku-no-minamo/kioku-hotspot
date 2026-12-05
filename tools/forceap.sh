@@ -16,6 +16,44 @@ ap_iface() {
     | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
 }
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
+ap_mac_state=/data/local/tmp/auto_hotspot.apmac
+# 与 daemon.sh 里同名函数逻辑一致：SoftAP 每次开热点换随机 MAC，客户端会把
+# "网关 IP 的 MAC 变了"当成 ARP 欺骗（火绒/360）。钉回系统的持久随机 MAC。
+ap_pin_mac() {
+  local ifc="$1" mac cur
+  [ "${PHONE_AP_MAC_STABLE:-1}" = "1" ] || return 0
+  [ -z "$ifc" ] && return 0
+  cur=$(cat "/sys/class/net/$ifc/address" 2>/dev/null)
+  [ -z "$cur" ] && return 0
+  mac=${PHONE_AP_MAC:-}
+  if [ -z "$mac" ]; then
+    mac=$(cat "$ap_mac_state" 2>/dev/null)
+    [ "$mac" = "$cur" ] && return 0
+    mac=$(dumpsys wifi 2>/dev/null \
+          | sed -n 's/.*mPersistentRandomizedMacAddress *= *//p' | head -1 | tr -d ' \r')
+  fi
+  echo "$mac" | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' || return 0
+  [ "$mac" = "$cur" ] && { echo "$mac" > "$ap_mac_state"; return 0; }
+  if ip link set dev "$ifc" address "$mac" 2>/dev/null; then
+    echo "$mac" > "$ap_mac_state"
+    echo "  ✓ AP MAC ${mac}（原 ${cur}）"
+  else
+    echo "$cur" > "$ap_mac_state"
+    echo "  · 驱动拒绝改 MAC，保持 ${cur}"
+  fi
+  return 0
+}
+alias_conflict() {
+  local ifc="$1" net
+  net=$(net24 "$PHONE_ALIAS_IP")
+  ip -4 addr show 2>/dev/null | awk -v me="$ifc" -v n="$net" '
+    /^[0-9]+:/ { cur=$2; sub(/:$/,"",cur); next }
+    /^[[:space:]]*inet / {
+      split($2, a, "/"); split(a[1], q, "."); split(n, p, ".")
+      if (cur != me && p[1]==q[1] && p[2]==q[2] && p[3]==q[3]) { found=1; exit }
+    }
+    END { exit !found }'
+}
 is_hotspot_on() { [ -n "$(ap_iface)" ]; }
 
 ensure_wifi_on() {
@@ -34,6 +72,14 @@ apply_net() {
   ifc=$(ap_iface)
   [ -z "$ifc" ] && { echo "  ✗ 没有 AP 接口"; return 1; }
 
+  ap_pin_mac "$ifc"
+
+  if [ -n "$PHONE_ALIAS_IP" ]; then
+    if alias_conflict "$ifc"; then
+      echo "  ✗ 别名 ${PHONE_ALIAS_IP} 与其它接口同网段，已跳过"
+      PHONE_ALIAS_IP=""
+    fi
+  fi
   if [ -n "$PHONE_ALIAS_IP" ]; then
     ip addr replace "${PHONE_ALIAS_IP}/${PHONE_ALIAS_PREFIX:-24}" dev "$ifc" 2>/dev/null \
       && echo "  ✓ 别名 ${PHONE_ALIAS_IP}"

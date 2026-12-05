@@ -50,6 +50,11 @@ forceap off                 # 退出，恢复正常判定
 loc              # 已安装到 $PREFIX/bin/loc
 loc --raw        # lat,lon,acc,provider,age
 
+# 热点 AP 的 MAC 随机化（钉 MAC / 看状态 / 恢复）
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh status
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh on
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh off
+
 # 热点 AP 配置
 dumpsys wifi | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>7{exit}'
 

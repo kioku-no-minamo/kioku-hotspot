@@ -220,3 +220,53 @@ Stop-Service -Name "<服务名>" -Force                                 # 只停
 ```
 
 ---
+
+## 11.16 固定 IP：电脑上的安全软件报"网关欺骗"
+
+**现象**：电脑（火绒 / 360 / 卡巴）弹「发现网关欺骗，攻击者正在冒充网关」，
+`arp -a` 里网关 `192.168.1.1` 的 MAC 和上次不一样。停掉模块就不报了。
+
+**判断**：看 AP 接口的 MAC 是不是每次开热点都在变
+
+```bash
+cat /sys/class/net/wlan2/address      # 记下来
+sh /data/adb/modules/auto_hotspot/tools/forceap.sh off && sleep 3
+sh /data/adb/modules/auto_hotspot/tools/forceap.sh on
+cat /sys/class/net/wlan2/address      # 变了 → 就是它
+```
+
+再看框架为什么换：
+
+```bash
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh status
+# SoftAP MacRandomizationSetting : 2  NON_PERSISTENT（每次开热点都换）
+```
+
+**根因**：不是被攻击。Android 13+ 的 SoftAP 默认
+`MacRandomizationSetting = 2`（NON_PERSISTENT），**每次开热点都会重建
+netdev 并掷一枚新的随机 MAC**（连 ifindex 都会变）。而本模块把
+`PHONE_ALIAS_IP`（默认 `192.168.1.1`）钉在这张脸上 —— 对客户端来说就是
+"网关 IP 的 MAC 变了"，ARP 欺骗检测规则必然会响。电脑用的是静态 IP 时更明显：
+它不会重新走 DHCP，缓存里的网关 MAC 一直留着，于是每次开热点都报一次。
+
+**处理**：把随机化改成"持久"（`1`），框架下次开热点就会用
+`PersistentRandomizedMacAddress` 那个固定值。
+
+```bash
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh on     # 改配置，需重启生效
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh off    # 改回系统默认
+sh /data/adb/modules/auto_hotspot/tools/apmac.sh status # 看当前状态
+```
+
+这个开关对应 `config.conf` 的 `PHONE_AP_MAC_STABLE`（默认 `1`）。模块由
+`post-fs-data.sh` 在开机早期改配置，因为 Wi-Fi 服务只在启动时读一次这个文件。
+
+**为什么不直接 `ip link set dev wlan2 address`**：这台 OnePlus 的 QTI 驱动直接
+拒绝（`RTNETLINK answers: Unknown error 524`），而且热点关闭时 `wlan2` 根本不存在，
+没有可改的窗口。daemon 里仍保留 `ap_pin_mac()` 作为运行时兜底（驱动允许改的机型
+会走这条），但主路径是改配置。
+
+**PC 端如果还想兜一层**：火绒 → 防护中心 → 网络防护 → ARP 欺骗防护，
+把这张网卡或这个网关加入信任；或者干脆用 DHCP 而不是静态 IP。
+
+---
