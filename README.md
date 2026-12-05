@@ -16,7 +16,7 @@ A KernelSU-based Android module that turns the hotspot on automatically only whe
 | Condition-based trigger | On when charging, battery > 50 %, temperature within limits and inside the geofence |
 | Anti-flapping | Non-thermal conditions must fail 2 consecutive rounds before the hotspot is closed; thermal failures close it immediately |
 | Manual hotspots untouched | A state flag distinguishes "opened by the script" from "opened by the user" |
-| Fixed gateway | Alias `192.168.1.1` + `local_network` route, maintained automatically together with the hotspot |
+| Fixed gateway | Alias `192.168.1.1` + `local_network` route, maintained automatically together with the hotspot. The AP's MAC is pinned to a persistent value, so client-side ARP-spoofing detectors (火绒 / 360) no longer mistake the gateway for an attacker; a subnet clash with another interface skips the alias instead of fighting over it |
 | SSH allow-list | The hotspot subnet is inserted into the `TERMUX_SSHD` allow-list automatically |
 | Reusable location | `loc` / `loc --raw` returns the current coordinates at any time |
 | Force mode | `ah on` / `ah off` — keep the hotspot on regardless of conditions until you switch it off |
@@ -155,6 +155,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.33 | **Stable gateway MAC**: Android's SoftAP defaults to `MacRandomizationSetting = 2` (NON_PERSISTENT), so every hotspot start rebuilds the netdev with a fresh random MAC (on this device even the ifindex changes). Since the alias `192.168.1.1` is bound to that MAC, a client sees "the gateway IP changed its MAC" and 火绒 / 360 raise an ARP-spoofing alarm ("gateway spoofing"). New `tools/apmac.sh` (status / on / off / apply) switches the value in `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml` to `1` (PERSISTENT), and `post-fs-data.sh` applies it early — Wi-Fi reads that file once at service start. The write goes through "temp file + `cat`" rather than `sed -i` so the owner and the `apex_system_server_data_file` label survive. Runtime fallback `ap_pin_mac()` still tries `ip link set address` for drivers that allow it (this one answers 524). Also: the alias is skipped—with one log line—when another interface already uses the same /24, which would otherwise be real ARP spoofing on a shared LAN. New `PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`, see [11.16](docs/07-troubleshooting.md) |
 | 1.31 | **About card and docs**: the Config tab got an "About" card with the project name `kioku-hotspot`, version, author and repository URL (copy button), and the WebUI `<title>` carries the project name too. The module zip now ships `README.md` (three languages) and `docs/`, so the installed module directory is self-documenting instead of scripts-only |
 | 1.30 | **Theme fixes**: ① `auto` never followed the system — the manager's injected Monet palette is a light set, which overrode the `prefers-color-scheme: dark` fallback. Now auto forces `data-theme=dark` when the system is dark, keeps Monet dynamic colour when it is light, and listens for system changes. ② The top-bar button was a **power icon**, so nobody could tell it was the theme switch — it now shows sun/moon/auto per mode. ③ The Control tab gained an "Appearance" card with Auto / Light / Dark chips |
 | 1.29 | **For fun: a Latin UI** — the language button gained a `la` stop (tabs read Status / Moderatio / Configuratio / Machinae / Acta). It is an overlay only (`src/lib/latin.js`, 114 terms and 12 rules); anything not covered falls back to English as a whole sentence, so it is "Latin beta" but never mixes in Chinese. The smoke test now asserts that switching to Latin leaves no Chinese anywhere, and the Status page is fully Latin — log lines, relative times and badges included |
@@ -207,4 +208,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-04 (v1.31)*
+*Last updated: 2026-12-05 (v1.33)*

@@ -16,7 +16,7 @@
 | 条件触发 | 充电中且电量 > 50% 且 温度安全 且 在围栏内 |
 | 拒绝抖动 | 非温度类条件需连续 2 轮失败才关；温度类立即关 |
 | 不干扰手动热点 | 用状态标记区分"脚本开的"和"用户开的" |
-| 固定入口 | 别名 `192.168.1.1` + `local_network` 路由，随热点自动维护 |
+| 固定入口 | 别名 `192.168.1.1` + `local_network` 路由，随热点自动维护。AP 的 MAC 固定为持久随机值，电脑端 ARP 欺骗检测（火绒 / 360）不会再把这个网关当成攻击者；与别的接口撞网段时跳过别名，而不是硬抢 |
 | 自动放行 SSH | 自动把热点网段插入 `TERMUX_SSHD` 白名单 |
 | 定位可复用 | `loc` / `loc --raw` 随时查当前坐标 |
 | 强制模式 | `ah on` / `ah off` —— 无视所有条件保持热点，直到手动关闭 |
@@ -155,6 +155,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.33 | **固定网关 MAC**：Android 的 SoftAP 默认 `MacRandomizationSetting = 2`（NON_PERSISTENT），每次开热点都会重建 netdev 并掷一枚新的随机 MAC（这台机器连 ifindex 都变）。而别名 `192.168.1.1` 就钉在这张脸上，客户端看到的永远是"网关 IP 的 MAC 变了"，火绒 / 360 于是按 ARP 欺骗报了"网关欺骗"。新增 `tools/apmac.sh`（status / on / off / apply），把 `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml` 里的值改成 `1`（PERSISTENT），由 `post-fs-data.sh` 在开机早期执行 —— Wi-Fi 服务只在启动时读一次这个文件。写入走"临时文件 + `cat` 覆盖"而不是 `sed -i`，为的是保住属主与 `apex_system_server_data_file` 上下文。运行期兜底 `ap_pin_mac()` 仍会试 `ip link set address`（驱动放行的机型直接生效，这台回 524）。另外：别的接口已有同 /24 地址时跳过别名并记一行日志，否则那才是共享局域网里真的 ARP 欺骗。新增 `PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`，详见 [11.16](docs/07-troubleshooting.md) |
 | 1.31 | **关于卡与文档**：「配置」页底部新增「关于」—— 项目名 `kioku-hotspot`、版本、作者、仓库地址（可一键复制），WebUI 的 `<title>` 也带上了项目名；模块包现在随附 `README.md`（三语）与 `docs/`，装完在模块目录里就能翻文档（之前只有脚本，没有任何说明） |
 | 1.30 | **修主题**：①`auto` 之前不跟随系统 —— 管理器注入的 Monet 色是浅色一套，把 `prefers-color-scheme: dark` 的 fallback 盖掉了；现在 auto 在系统深色时强制 `data-theme=dark`，系统浅色则保留 Monet 动态取色，并监听系统切换实时更新。②顶栏那颗按钮原来是**电源图标**，看不出是主题开关——现在按模式显示太阳/月亮/自动。③控制页新增「外观」卡，自动/浅色/深色三档直接点，不用猜按钮 |
 | 1.29 | **玩梗：拉丁语界面** —— 语言按钮多一档 `la`（页签变成 Status / Moderatio / Configuratio / Machinae / Acta）。只做了覆盖层（`src/lib/latin.js`，114 条词 + 12 条规则），没覆盖的整句自动回落到英文，所以是「拉丁语 beta」，但**不会夹中文**；smoke 里加了断言：切到拉丁语后所有页面不得有中文残留。**状态页已做到整页拉丁语**（含日志行、相对时间、徽章） |
@@ -207,4 +208,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-04（v1.31）*
+*最后更新：2026-12-05（v1.33）*

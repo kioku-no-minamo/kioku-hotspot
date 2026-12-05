@@ -16,6 +16,7 @@
 | 热点开不起来，`tether error: 18` | 热点已在运行（重复请求） | 正常现象，模块会先判断 `is_hotspot_on` |
 | 温度判定一直失败 | 把 `cpu-hw-trip` 当成了实时温度 | 已排除 `*trip*`，若自定义请保留此规则 |
 | 反复开关热点 | 温度/功率在阈值附近抖动 | 调大 `MAX_SKIN_TEMP_C` 或 `MIN_CHARGE_POWER_W` |
+| 电脑上的火绒/360 弹「发现网关欺骗」 | Android 的 SoftAP 默认每次开热点换一张随机 MAC，而别名 `192.168.1.1` 钉在这张脸上 | 不是攻击，是误报。`PHONE_AP_MAC_STABLE=1`（默认）+ 重启一次，或在 PC 端把该网卡加白。见 [11.16](07-troubleshooting.md) |
 
 ---
 

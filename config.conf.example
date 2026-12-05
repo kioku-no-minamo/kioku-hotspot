@@ -33,6 +33,10 @@ HOTSPOT_BAND="5"
 PHONE_ALIAS_IP=""
 PHONE_ALIAS_PREFIX=24
 
+# 热点 AP 的 MAC 固定（1 = 固定，0 = 系统默认的每次随机）
+PHONE_AP_MAC_STABLE=1
+PHONE_AP_MAC=""
+
 # 连续多少次判定失败才关闭热点（防止充电状态抖动导致误关）。
 # 温度类条件不受此项影响，始终立即关闭。
 CLOSE_CONFIRM=2

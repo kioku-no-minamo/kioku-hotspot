@@ -4,6 +4,8 @@ MODDIR=${0%/*}
 . "$MODDIR/config.conf"
 # 热点开着但连续 N 分钟没有客户端就自动关闭；0 / 留空 = 不启用
 : "${IDLE_OFF_MIN:=0}"
+: "${PHONE_AP_MAC_STABLE:=1}"
+: "${PHONE_AP_MAC:=}"
 
 LOG=/data/local/tmp/auto_hotspot.log
 OWNED=/data/local/tmp/auto_hotspot.owned          # 存在 => 热点由本脚本开启
@@ -13,6 +15,8 @@ LASTFIX=/data/local/tmp/auto_hotspot.lastfix      # "ts lat lon"
 DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
 TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器（uid 1000）
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
+ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
+AP_MAC_STATE=/data/local/tmp/auto_hotspot.apmac   # 上次钉住的 AP MAC（免得每轮 dumpsys wifi）
 FORCE_FILE=/data/local/tmp/auto_hotspot.force     # 存在 => 强制模式（忽略所有条件）
 IDLE_FILE=/data/local/tmp/auto_hotspot.idle       # 空闲计时起点
 SUSPEND_FILE=/data/local/tmp/auto_hotspot.suspend # 空闲关闭后的挂起标记（拔充电器解除）
@@ -94,11 +98,63 @@ is_hotspot_on() {
 
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
 
+# Android 的 SoftAP 默认是 NON_PERSISTENT 随机 MAC（MacRandomizationSetting=2）：
+# 每开一次热点 AP 接口就换一张脸，而别名地址钉在这张脸上 —— 客户端眼里就是
+# "网关 IP 的 MAC 变了"，火绒 / 360 会按 ARP 欺骗报警（实测复现）。
+# 这里钉回系统自己记住的那个持久随机 MAC（dumpsys wifi 的
+# mPersistentRandomizedMacAddress），PHONE_AP_MAC 可手动指定。
+# 驱动拒绝（部分 MTK / 小米机型返回 EBUSY）只记一行日志，不中断主流程。
+ap_pin_mac() {
+  local ifc="$1" mac cur
+  [ "${PHONE_AP_MAC_STABLE:-1}" = "1" ] || return 0
+  [ -z "$ifc" ] && return 0
+  cur=$(cat "/sys/class/net/$ifc/address" 2>/dev/null)
+  [ -z "$cur" ] && return 0
+
+  mac=${PHONE_AP_MAC:-}
+  if [ -z "$mac" ]; then
+    mac=$(cat "$AP_MAC_STATE" 2>/dev/null)
+    # 接口 MAC 没再变就不用查 dumpsys（热点一重启 MAC 就变，届时自然会重查）
+    [ "$mac" = "$cur" ] && return 0
+    mac=$(dumpsys wifi 2>/dev/null \
+          | sed -n 's/.*mPersistentRandomizedMacAddress *= *//p' | head -1 | tr -d ' \r')
+  fi
+  echo "$mac" | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' || return 0
+  [ "$mac" = "$cur" ] && { echo "$mac" > "$AP_MAC_STATE"; return 0; }
+
+  if ip link set dev "$ifc" address "$mac" 2>/dev/null; then
+    echo "$mac" > "$AP_MAC_STATE"
+    log "✓ AP MAC pinned to $mac (was $cur)"
+  else
+    echo "$cur" > "$AP_MAC_STATE"      # 记下当前值：本轮不再重试，下次开热点再试
+    log "· cannot pin AP MAC on $ifc (driver refused), left as $cur"
+  fi
+  return 0
+}
+
+# 别的接口（上游 WiFi / USB 回传 / 蓝牙）已经有同网段地址时不要加别名：
+# 家用路由器默认网段就是 192.168.1.0/24，撞上等于局域网里出现两个"网关"，
+# 客户端会判 ARP 欺骗；而 Linux 默认 arp_ignore=0，手机在上游也会替别名抢答 ARP。
+# 命中返回 0。
+alias_conflict() {
+  local ifc="$1" net
+  net=$(net24 "$PHONE_ALIAS_IP")
+  ip -4 addr show 2>/dev/null | awk -v me="$ifc" -v n="$net" '
+    /^[0-9]+:/ { cur=$2; sub(/:$/,"",cur); next }
+    /^[[:space:]]*inet / {
+      split($2, a, "/"); split(a[1], q, "."); split(n, p, ".")
+      if (cur != me && p[1]==q[1] && p[2]==q[2] && p[3]==q[3]) { found=1; exit }
+    }
+    END { exit !found }'
+}
+
 # 给 AP 接口加固定别名地址；配置改了地址会先移除旧别名
 apply_alias() {
   local ifc old
   ifc=$(ap_iface)
   [ -z "$ifc" ] && return 1
+
+  ap_pin_mac "$ifc"
 
   old=$(cat "$ALIAS_STATE" 2>/dev/null)
   if [ -n "$old" ] && [ "$old" != "$PHONE_ALIAS_IP" ]; then
@@ -109,6 +165,15 @@ apply_alias() {
   fi
 
   [ -z "$PHONE_ALIAS_IP" ] && return 0
+
+  if alias_conflict "$ifc"; then
+    if [ "$(cat "$ALIAS_SKIP" 2>/dev/null)" != "$PHONE_ALIAS_IP" ]; then
+      echo "$PHONE_ALIAS_IP" > "$ALIAS_SKIP"
+      log "✗ alias $PHONE_ALIAS_IP skipped: another interface already uses that subnet"
+    fi
+    return 0
+  fi
+  rm -f "$ALIAS_SKIP"
 
   if ip addr show dev "$ifc" 2>/dev/null | grep -q "inet ${PHONE_ALIAS_IP}/"; then
     echo "$PHONE_ALIAS_IP" > "$ALIAS_STATE"
