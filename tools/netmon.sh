@@ -185,7 +185,7 @@ dns_start() {
   # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
   /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
       --listen-address="$addr" --bind-interfaces --no-resolv \
-      --server="$up#53" --log-queries --user=root \
+      --server="$up#53" --cache-size=1000 --log-queries --user=root \
       >> "$DNSLOG" 2>&1 &
   echo "$!" > "$DNSPID"
   sleep 1

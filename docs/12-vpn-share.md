@@ -40,7 +40,7 @@ Android 的热点转发路径和 VPN 是完全两套东西：
 | ② | `iptables filter` `tetherctrl_FORWARD` | `-i wlan2 -o tun0 -j ACCEPT` | 放行正向（必须插在链首，否则被末尾的 `-j DROP` 吃掉） |
 | ③ | `tetherctrl_FORWARD` | `-i tun0 -o wlan2 -m state --state RELATED,ESTABLISHED -j ACCEPT` | 只放行回包，挡掉从隧道侧主动发起的连接 |
 | ④ | `iptables nat` `tetherctrl_nat_POSTROUTING` | `-i wlan2 -o tun0 -j MASQUERADE` | 源 NAT。隧道只认自己的地址，不 NAT 对端直接丢 |
-| ⑤ | `nat PREROUTING` | `-i wlan2 -p udp/tcp --dport 53 → DNAT <VPN DNS>` | DNS 劫持，见第 5 节 |
+| ⑤ | `nat PREROUTING` | `-i wlan2 -p udp/tcp --dport 53 → DNAT 本机 dnsmasq（未运行时 → <VPN DNS>）` | DNS 劫持，见第 5 节 |
 | ⑥ | `ip6tables` **`FORWARD`（内建链）** | `-i wlan2 -j REJECT --reject-with icmp6-adm-prohibited` | 掐断客户端的 IPv6。**必须插内建链**，插 `tetherctrl_FORWARD` 实测拦不住（计数恒为 0）；用 REJECT 而非 DROP，客户端立刻收到不可达、秒回落 v4 |
 | ⑦ | `iptables` **`FORWARD`（内建链）** | `-i wlan2 -d <公共 DoH 地址> -p tcp --dport 443 -j REJECT --reject-with tcp-reset` | 拦客户端的 DoH，逼它回落到系统 DNS（见第 5 节「DoH 那半边」） |
 | ⑧ | `ip rule` `pref 20400` | `iif wlan2 to <局域网网段> lookup local_network` | LAN 例外（客户端方向）：客户端互访、访问 `192.168.1.1` 不进隧道 |
@@ -79,16 +79,28 @@ Android 的热点转发路径和 VPN 是完全两套东西：
 
 热点里，客户端拿到的 DNS 是 `192.168.1.1`（手机上的 dnsmasq），dnsmasq 再往上转给**蜂窝的上游 DNS**。也就是说：**流量走了 VPN，DNS 却还在走蜂窝**——这是最典型的泄漏点。
 
-做法是在 `PREROUTING` 阶段就改目的地，查询根本到不了 dnsmasq：
+做法是在 `PREROUTING` 阶段就改目的地，查询根本到不了系统的 dnsmasq：
 
 ```
 客户端 → 192.168.1.1:53（或自己硬编码的 223.5.5.5:53）
-   ├─ DNAT → <VPN DNS>:53
-   ├─ 路由 128.0.0.0/1 覆盖 → 进隧道
+   ├─ DNAT → 192.168.1.1:5353（netmon 的 dnsmasq：带缓存、域名日志）
+   │    └─ 代理没跑时 → 直接 DNAT <VPN DNS>:53
+   ├─ dnsmasq 的上游查询 → 路由 128.0.0.0/1 → 进隧道（本机发起，不会从蜂窝漏出去）
    └─ 回包 conntrack 反 NAT → 源变回 192.168.1.1，客户端毫无感知
 ```
 
 规则**不限目标地址**，所以客户端硬编码公共 DNS 也会被一起劫持。
+
+> **为什么优先给本机代理**：netmon 的 dnsmasq 同时是「域名统计」的采集点。旧版让它
+> 和 VPN 抢 `PREROUTING` 第 1 条，谁后插入谁命中；VPN 重连重下发时经常把 DNS 直接
+> 指去隧道，代理收不到查询、域名榜就一直是空的。现在由 vpnshare 主动判断代理是否
+> 在跑（`ah_net/dns.pid` + `/proc`），并把它写进 STATE 的指纹里；代理启动/退出会让
+> 守护下一轮自动重下发。两条规则（vpnshare 带注释的那条、netmon 自己那条）无论谁
+> 先命中，结果都是同一个代理，不再依赖插入顺序。
+>
+> 实测（Astrill，2026-12-06）：冷解析仍要 300–450 ms —— 那是隧道到上游解析器的
+> 往返，换 DNS 服务商（1.1.1.1 / 8.8.8.8 / 9.9.9.9）没有区别，偶发 1–3 s 尖峰也
+> 在 VPN 侧；缓存命中约 10–25 ms，省的是「同一个域名第二次」的那部分。
 
 VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 

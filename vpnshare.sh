@@ -44,6 +44,11 @@ IPT6="/system/bin/ip6tables -w 5"
 LOG=${LOG:-/data/local/tmp/auto_hotspot.log}
 STATE=/data/local/tmp/auto_hotspot.vpn          # ts|tun|tbl|dns|ifc|cfg
 OFF_FLAG=/data/local/tmp/auto_hotspot.vpn.off   # 存在 => 临时关闭（重启失效）
+NETMON_DIR=/data/local/tmp/ah_net
+DNS_PID="$NETMON_DIR/dns.pid"                   # netmon 的 dnsmasq 进程号
+: "${NETMON:=1}"
+: "${NETMON_DNS:=1}"
+: "${NETMON_DNS_PORT:=5353}"
 
 vs_log() { echo "[$(date '+%m-%d %H:%M:%S')] [vpn] $*" >> "$LOG"; }
 
@@ -170,6 +175,36 @@ vs_dns() {
   esac
 }
 
+# 热点接口上代理要绑的地址：优先用模块固定别名（192.168.1.1），
+# 拿不到再退回首地址 —— 必须和 netmon 的 ap_addr() 选同一个，否则 DNAT 指空。
+vs_proxy_addr() {
+  local ifc="$1" want="${PHONE_ALIAS_IP:-192.168.1.1}" a addrs
+  addrs=$($IP -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+  for a in $addrs; do [ "$a" = "$want" ] && { echo "$a"; return 0; }; done
+  echo "$addrs" | head -1
+}
+
+# 本机 DNS 代理（netmon 的 dnsmasq）在跑就返回它的地址。
+# 为什么优先用它：它有缓存和域名日志；直接走隧道时每个新域名都要付一次
+# 往返（Astrill 实测 300–450ms，且偶发 1–3s 尖峰）。
+vs_dns_proxy() {
+  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 1
+  [ -f "$DNS_PID" ] || return 1
+  local p addr
+  p=$(cat "$DNS_PID" 2>/dev/null)
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$p" 2>/dev/null || return 1
+  addr=$(vs_proxy_addr "$(vs_ap_iface)")
+  [ -n "$addr" ] || return 1
+  echo "$addr"
+}
+
+# 指纹里带上「DNS 交给谁」：代理启动/退出时让守护下一轮重新下发
+vs_dns_mode() {
+  local p
+  if p=$(vs_dns_proxy); then echo "proxy:$p:$NETMON_DNS_PORT"; else echo "direct"; fi
+}
+
 # 热点接口上的全部局域网网段（互访/网关访问要绕过隧道）
 vs_lans() {
   { $IP -4 route show dev "$1" proto kernel 2>/dev/null | awk '$1 ~ /\//{print $1}'
@@ -197,7 +232,7 @@ vs_state() {
   fi
 }
 
-vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH"; }
+vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_dns_mode)"; }
 
 # ---------------- 下发 / 撤销 ----------------
 
@@ -237,7 +272,7 @@ vs_ins() {
 }
 
 vs_apply() {
-  local ifc tun tbl tblid dns net err dohip ndoh lans
+  local ifc tun tbl tblid dns net err dohip ndoh lans prox dnstgt
 
   vs_lock || { vs_log "· lock busy, skipping this apply"; return 0; }
 
@@ -295,12 +330,19 @@ vs_apply() {
       -m comment --comment $TAG -j TCPMSS --set-mss "$VPN_SHARE_MSS"
   fi
 
-  # ④ DNS 劫持：客户端 53 端口直接进隧道里的 DNS，不经过蜂窝上游
+  # ④ DNS 劫持：优先交给本机 DNS 代理（有缓存、有域名日志）；代理没跑时直接进
+  #    隧道里的 DNS。netmon 自己也有一条指向 :5353 的规则，两条无论谁先命中，
+  #    结果不是同一个代理就是同一条直连，不再依赖插入顺序。
   if [ -n "$dns" ]; then
+    if prox=$(vs_dns_proxy); then
+      dnstgt="$prox:$NETMON_DNS_PORT"
+    else
+      dnstgt="$dns:53"
+    fi
     vs_ins nat PREROUTING -i "$ifc" -p udp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dns:53"
+      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
     vs_ins nat PREROUTING -i "$ifc" -p tcp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dns:53"
+      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
   fi
 
   # ⑤ 拦掉客户端到公共 DoH 的 443：DoH 走 HTTPS，劫持不了，只能让它连不上；
@@ -331,10 +373,15 @@ vs_apply() {
     "$(vs_cfgfp)" "$(echo $lans)" > "$STATE"
 
   if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh rules (blocking)"; else doh_txt="$ndoh rules (count only)"; fi
-  vs_log "✓ sharing: $ifc → $tun (table $tbl #$tblid), DNS ${dns:-not hijacked}, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
+  if [ -n "$prox" ]; then dns_txt="local proxy $dnstgt (upstream $dns)"; else dns_txt="${dnstgt:-not hijacked}"; fi
+  vs_log "✓ sharing: $ifc → $tun (table $tbl #$tblid), DNS $dns_txt, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
   echo "ON: $ifc → $tun (table $tbl #$tblid)"
-  if [ -n "$dns" ]; then
-    echo "DNS: 热点客户端的 53 端口 → $dns（走隧道）"
+  if [ -n "$dnstgt" ]; then
+    if [ -n "$prox" ]; then
+      echo "DNS: 热点客户端的 53 → $dnstgt（本机缓存代理，上游 $dns 走隧道）"
+    else
+      echo "DNS: 热点客户端的 53 端口 → $dnstgt（走隧道）"
+    fi
   else
     echo "WARNING: 没拿到 VPN 内 DNS，客户端 DNS 会走蜂窝上游（可能泄漏）"
     echo "         可在 config.conf 里设 VPN_SHARE_DNS=<IPv4> 指定"
@@ -413,7 +460,7 @@ vs_ensure() {
 # ---------------- CLI ----------------
 
 vs_status() {
-  local st tun tbl ifc ndoh nc_doh nself
+  local st tun tbl ifc ndoh nc_doh nself dm
   st=$(vs_state)
   ifc=$(vs_ap_iface)
   tun=$(vs_tun)
@@ -421,6 +468,11 @@ vs_status() {
 
   echo "状态        $st"
   echo "配置        VPN_SHARE=$VPN_SHARE  DNS=$VPN_SHARE_DNS  BLOCK_V6=$VPN_SHARE_BLOCK_V6"
+  dm=$(vs_dns_mode)
+  case "$dm" in
+    proxy:*) echo "DNS 下发    本机缓存代理 ${dm#proxy:}" ;;
+    *)       echo "DNS 下发    直连隧道 DNS（无缓存）" ;;
+  esac
   [ -f "$OFF_FLAG" ] && echo "临时关闭    是（vpn on 或重启解除）" || echo "临时关闭    否"
   echo "热点接口    ${ifc:-未开启}"
   [ -n "$ifc" ] && for n in $(vs_lans "$ifc"); do echo "  子网      $n"; done
