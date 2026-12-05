@@ -383,3 +383,50 @@ Lit 版把文案直接写在模板里，只有少数几处包了 `t()` / `tf()`�
 
 `webui/smoke.mjs` 末尾有断言：英文模式下 5 个页面**不得出现任何中文**，
 出现就把残留原文打出来并以非零码退出。改文案后跑一次就知道有没有漏。
+
+### 7.22 热点 AP 的 MAC 是每次开热点现掷的，而被钉的是别名
+
+**症状**：电脑上（火绒 / 360）弹「发现网关欺骗」，`arp -a` 里网关的 MAC 和上次不一样。
+
+**结论**：不是谁在攻击。Android 13+ 的 SoftAP 默认
+`SoftApConfiguration` 里 `MacRandomizationSetting = 2`（`NON_PERSISTENT`），
+**每次开热点都会重建 netdev 并生成一枚新的随机 MAC**：
+
+```bash
+cat /sys/class/net/wlan2/address      # 5e:ae:5f:d3:0c:9a
+sh tools/forceap.sh off && sleep 3 && sh tools/forceap.sh on
+cat /sys/class/net/wlan2/address      # 7e:fe:61:c7:b8:bf   ← 连 ifindex 都从 34 变 35
+```
+
+而 `PHONE_ALIAS_IP`（默认 `192.168.1.1`）是钉在这张脸上的，所以在客户端看来
+就是「网关 IP 换了一块网卡」。电脑用静态 IP 时最明显：它不走 DHCP，缓存里那条
+网关 MAC 一直留着，于是每开一次热点报一次。
+
+**关键位置**（`/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml`）：
+
+```xml
+<int name="MacRandomizationSetting" value="2" />                       <!-- 2=每次随机 -->
+<string name="PersistentRandomizedMacAddress">66:49:d5:eb:ee:d4</string>
+```
+
+改成 `1`（`PERSISTENT`）后，框架会一直用后面那个值。这个文件**只在 Wi-Fi 服务
+启动时读一次**，所以只能靠 `post-fs-data.sh` 在开机早期改，运行中改要重启。
+
+两个坑：
+
+1. **不能 `sed -i`**。`/data/misc/apexdata` 下的文件带
+   `u:object_r:apex_system_server_data_file:s0`，`sed -i` 会新建 inode，属主和
+   上下文一起丢。用「写临时文件 → `cat tmp > $STORE`」覆盖同一个 inode。
+2. **不能靠 `ip link set dev wlan2 address`**。本机的高通驱动直接拒绝：
+
+   ```
+   RTNETLINK answers: Unknown error 524
+   ```
+
+   而且热点关着时 `wlan2` 根本不存在，没有可改的窗口。所以 `daemon.sh` 的
+   `ap_pin_mac()` 只是兜底（驱动放行的机型当轮就生效），主路径是改配置。
+
+**范围限定**：`arp_ignore=0` 是 Linux 默认值，意味着手机在**任何**接口上都愿意
+替别名地址回 ARP。只有当上游（客户端 WiFi / USB 回传 / 蓝牙共享）与别名同网段
+时才会变成真的抢答 —— 这正是 `alias_conflict()` 存在的理由：撞上就跳过别名并
+记一行日志，而不是让两台设备的网关在同一个广播域里打架。
