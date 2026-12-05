@@ -29,10 +29,12 @@ MODDIR=$(cd "${0%/*}/.." && pwd)
 
 : "${NETMON:=1}"
 : "${NETMON_DNS:=1}"
+: "${NETMON_ACCT:=1}"
 : "${NETMON_KEEP_DAYS:=30}"
 : "${NETMON_DNS_PORT:=5353}"
 
 DIR=/data/local/tmp/ah_net
+ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
 DNSLOG="$DIR/dns.log"
 DNSPID="$DIR/dns.pid"
 DNSOFF="$DIR/dns.off"
@@ -91,6 +93,23 @@ tick_clients() {
       for (m in day_rx) printf "%s\t%s\t%s\n", m, day_rx[m], day_tx[m] > DAY
       close(DAY)
     }'
+}
+
+# conntrack 默认不记 packets/bytes，L1 的 ip-<day>.tsv 就永远是空的。
+# 这里按 NETMON_ACCT 打开它：只写 1、从不写 0（重启后内核自己恢复 ROM 默认），
+# 不替别的工具做决定；写不进去（SELinux）只告警一次，L0 不受影响。
+acct_ensure() {
+  [ "$NETMON" = "1" ] && [ "$NETMON_ACCT" = "1" ] || return 0
+  [ -r "$ACCT" ] || return 0
+  [ "$(cat "$ACCT" 2>/dev/null)" = "1" ] && { rm -f "$DIR/acct.warn" 2>/dev/null; return 0; }
+  if echo 1 > "$ACCT" 2>/dev/null; then
+    rm -f "$DIR/acct.warn" 2>/dev/null
+    log "nf_conntrack_acct enabled (per-flow bytes for domain ranking)"
+  elif [ ! -f "$DIR/acct.warn" ]; then
+    echo 1 > "$DIR/acct.warn" 2>/dev/null
+    log "⚠ cannot enable nf_conntrack_acct (permission/SELinux), domain ranking will lack bytes"
+  fi
+  return 0
 }
 
 # ---------------------------------------------------------------- L1：按 IP 计流
@@ -267,6 +286,7 @@ case "${1:-tick}" in
   tick)
     [ "$NETMON" = "1" ] || exit 0
     dns_start
+    acct_ensure
     tick_clients
     tick_flows
     tick_dns
@@ -279,13 +299,25 @@ case "${1:-tick}" in
       off) dns_stop; echo "dns proxy stopped" ;;
       *)   dns_status ;;
     esac ;;
+  acct)
+    case "${2:-status}" in
+      on)  echo 1 > "$ACCT" 2>/dev/null ;;
+      off) echo 0 > "$ACCT" 2>/dev/null ;;
+    esac
+    echo "nf_conntrack_acct=$(cat "$ACCT" 2>/dev/null || echo '?')"
+    ;;
   status)
     echo "开关      NETMON=$NETMON DNS=$NETMON_DNS 保留 ${NETMON_KEEP_DAYS} 天"
+    if [ "$(cat "$ACCT" 2>/dev/null)" = "1" ]; then
+      echo "按流计费  nf_conntrack_acct=1"
+    else
+      echo "按流计费  nf_conntrack_acct=$(cat "$ACCT" 2>/dev/null)（NETMON_ACCT=$NETMON_ACCT，域名榜会缺流量）"
+    fi
     echo "数据目录  $DIR"
     echo "客户端    $(wc -l < "$DIR/$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 条记录"
     echo "流        $(wc -l < "$DIR/ip-$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 个对端 IP"
     echo "域名映射  $(cut -f2 "$DIR/dns.tsv" 2>/dev/null | sort -u | wc -l) 个域名"
     dns_status ;;
   reset) rm -f "$DIR"/*.tsv "$DIR"/state "$DIR"/ct.state; echo "已清空" ;;
-  *) echo "用法: netmon.sh tick|report [天]|dns on|off|status|status|reset" >&2; exit 2 ;;
+  *) echo "用法: netmon.sh tick|report [天]|dns on|off|status|acct on|off|status|reset" >&2; exit 2 ;;
 esac

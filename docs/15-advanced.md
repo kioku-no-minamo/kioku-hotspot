@@ -284,6 +284,9 @@ CDN 还共享 IP。所以它适合回答「今天谁吃得多」，不适合当�
 ### L1 是怎么接上的
 
 1. `nf_conntrack_acct` 打开后，`/proc/net/nf_conntrack` 每条流都带 `packets= / bytes=`（两个方向各一份）；
+   netmon 在 `tick` 里按 `NETMON_ACCT`（默认 `1`）幂等写入这个 sysctl——只写 `1`、从不写回 `0`，
+   重启后内核恢复 ROM 默认，不替别的工具做决定；写不进去（SELinux）只在日志里告警一次，
+   L0 和域名日志都不受影响；
 2. 起一台**只做记录**的 dnsmasq（`/system/bin/dnsmasq`，端口 5353，监听热点网关地址），
    把客户端的 DNS 用 `iptables -t nat` 的 DNAT 引到它，日志里就有 `query/reply`；
 3. `tick` 解析日志得到「域名 → IP」，把 conntrack 里按 IP 累加的字节归到域名上。
@@ -296,6 +299,7 @@ VPN 共享开着时，代理的上游会自动切到 `auto_hotspot.vpn` 里记�
 sh tools/netmon.sh status        # 开关 / 记录数 / 代理状态
 sh tools/netmon.sh report        # 给 WebUI 的原始输出（#cli / #dom / #sum）
 sh tools/netmon.sh dns on|off    # 手动开关域名统计用的代理
+sh tools/netmon.sh acct on|off   # 手动开关 nf_conntrack_acct（按流计费）
 sh tools/netmon.sh reset         # 清空当天的统计
 ```
 
@@ -305,6 +309,7 @@ sh tools/netmon.sh reset         # 清空当天的统计
 | :--- | :--- | :--- |
 | `NETMON` | `1` | 总开关，关掉就完全不采集 |
 | `NETMON_DNS` | `1` | 是否做域名级统计（会多一个常驻 dnsmasq） |
+| `NETMON_ACCT` | `1` | 是否让 netmon 打开内核 `nf_conntrack_acct`（L1 的字节来源；只写 1，不写 0） |
 | `NETMON_KEEP_DAYS` | `30` | 日文件保留天数 |
 
 ### 数据位置
@@ -319,7 +324,7 @@ sh tools/netmon.sh reset         # 清空当天的统计
 ### 注意
 
 - 客户端开了 DoH / DoT 时，域名统计看不到它的查询，那部分流量会落到「其它」；
-- 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以只留 L0；
+- 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以设 `NETMON_ACCT=0` 只留 L0；
 - 这台 dnsmasq 是**我们自己的**，netd 那台仍然负责正常的网络解析，两者端口不同（5353 vs 53）。
 
 ## 与守护的集成
