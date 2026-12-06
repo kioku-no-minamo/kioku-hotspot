@@ -62,7 +62,13 @@ export const SCHEMA = [
       hint: 'auto / off / 具体 IPv4。off 会有 DNS 泄漏。' },
     { k: 'VPN_SHARE_BLOCK_V6', label: '阻断 IPv6 转发', type: 'bool', def: '1', on: '阻断', off: '放行',
       hint: '防止客户端 v6 绕过 VPN 直接走蜂窝。' },
-    { k: 'VPN_SHARE_IDLE_TEARDOWN', label: '隧道消失后等待', unit: '秒', type: 'int' }
+    { k: 'VPN_SHARE_IDLE_TEARDOWN', label: '隧道消失后等待', unit: '秒', type: 'int' },
+    { k: 'VPN_SHARE_USB', label: 'USB 网络共享', type: 'bool', def: '1',
+      hint: '手机插 USB 给电脑共享网络时，那台电脑的流量和 DNS 也一起走 VPN（rndis0/usb0/ncm0）。' },
+    { k: 'VPN_SHARE_LAN_SELF', label: '手机访问热点设备', type: 'bool', def: '1',
+      hint: '让手机自己也能 ping / ssh / 访问热点里的设备。' },
+    { k: 'VPN_SHARE_BLOCK_DOH', label: '拦截客户端 DoH', type: 'bool', def: '0',
+      hint: 'REJECT 客户端 DoH，逼浏览器回落系统 DNS；把 DoH 钉死的客户端会解析失败，确认能回落再开。' }
   ]},
   { id: 'notify', title: '通知', items: [
     { k: 'NOTIFY', label: '常驻状态通知', type: 'bool', def: '1', on: '开启', off: '关闭',

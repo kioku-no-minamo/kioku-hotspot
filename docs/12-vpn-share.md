@@ -168,6 +168,8 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 
 改完执行 `ah restart`（或重开热点）生效。
 
+WebUI 里不用手改文件：**配置 → 热点走 VPN** 已把 `VPN_SHARE_USB`、`VPN_SHARE_LAN_SELF`、`VPN_SHARE_BLOCK_DOH` 做成开关。
+
 ---
 
 ## 8. 命令行

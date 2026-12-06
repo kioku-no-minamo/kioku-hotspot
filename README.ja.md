@@ -157,6 +157,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.35 | **WebUI に新設定を追加**: 1.26 以降に増えたものの画面に出ていなかった項目を「設定 → ホットスポットを VPN 経由」に追加 —— `VPN_SHARE_USB`（USB テザリングも VPN 経由にする）、`VPN_SHARE_LAN_SELF`（端末からホットスポット内の機器へアクセスできるか）、`VPN_SHARE_BLOCK_DOH`（クライアントの DoH を遮断するか）。スイッチで切り替えられ、config.conf を手で編集する必要はありません。中／日／英＋ラテン語、スモーク済み（中国語の残留なし） |
 | 1.34 | **DNS プロキシの後始末 + 手動ソフト AP フォールバック**：ホットスポット停止時に DNS プロキシ（`DNAT` ルール 2 本と背後の `dnsmasq`）を**宛先ポート**で片付けるようにしました（従来はインターフェース名で探していたため、`wlan2` が消えるともう一致せず、ルールとプロセスが次回起動まで残っていました）。`disable_hotspot` では即座に `netmon dns off` を呼び、`NETMON` を切ったときも整理します。VPN 状態ファイルの上流 DNS は厳格に検証：空／`auto` → `127.0.0.1`、しかし有効な IPv4 でない値（ルートテーブル番号 `1068`、`1.2.3.4:53`、IPv6）は**プロキシしない**うえで重複排除した 1 行ログを残し、存在しないサーバーをクライアントに指しません。`dnsmasq` は起動後に生存を確認してからルールを挿入します（ルールだけ残ってプロキシが死ぬと全クライアントの DNS がブラックホールに）。さらに `tools/diy.sh` を追加：`system_server` を必要としない手動ソフト AP スタック（`iw` + `hostapd` + システム `dnsmasq` + `iptables`）。TetheringManager と `cmd wifi` が同時に使えない場合のためのもので、インターフェース名 `ap0` によりデーモン／許可リスト／ポータル／別名のロジックがそのまま効きます。完全手動で自動起動はしません。詳細は [14](docs/14-portability.md) と [15 §6](docs/15-advanced.md) |
 | 1.33 | **ゲートウェイ MAC の固定**：Android の SoftAP は既定で `MacRandomizationSetting = 2`（NON_PERSISTENT）のため、ホットスポットを起動するたびに netdev が作り直され、新しいランダム MAC が振られます（この端末では ifindex まで変わります）。別名 `192.168.1.1` はその MAC に載っているので、クライアントからは「ゲートウェイ IP の MAC が変わった」ように見え、火绒 / 360 が ARP スプーフィング（ゲートウェイ詐称）として警告します。新規 `tools/apmac.sh`（status / on / off / apply）で `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml` の値を `1`（PERSISTENT）に変更し、`post-fs-data.sh` が起動直後に適用します（Wi-Fi サービスは起動時に一度だけこのファイルを読みます）。書き込みは `sed -i` ではなく「一時ファイル + `cat`」で行い、所有者と `apex_system_server_data_file` ラベルを保ちます。実行時フォールバック `ap_pin_mac()` は `ip link set address` も試します（許可するドライバではその場で効き、この端末は 524 を返します）。さらに、他のインターフェースが同じ /24 を使っている場合は別名をスキップして 1 行ログを残します（それが共有 LAN での本当の ARP スプーフィングになるため）。新規 `PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`、詳細は [11.16](docs/07-troubleshooting.md) |
 | 1.31 | **「このアプリについて」とドキュメント**：「設定」タブ下端に「About」カードを追加 —— プロジェクト名 `kioku-hotspot`、バージョン、作者、リポジトリ URL（コピー可）。WebUI の `<title>` にもプロジェクト名を入れました。モジュール zip に `README.md`（3 言語）と `docs/` を同梱し、インストール後のモジュールディレクトリでドキュメントを読めるように（以前はスクリプトのみ） |
@@ -211,4 +212,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-06（v1.34）*
+*最終更新：2026-12-06（v1.35）*
