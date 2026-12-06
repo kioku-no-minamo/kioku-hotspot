@@ -124,6 +124,7 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | :--- | :--- | :--- |
 | `VPN_SHARE` | `auto` | `auto` = 检测到 VPN（带默认路由的 `tun*/wg*/ppp*/tap*`）就把热点客户端流量塞进它；`off` = 完全不碰 |
 | `VPN_SHARE_IFACE` | 空 | 手动指定接口；留空自动挑。同时装了多个 VPN 时用它锁定 |
+| `VPN_SHARE_USB` | `1` | 同时接管 USB 网络共享（`rndis0` / `usb0` / `ncm0`）；`0` = 只接管 Wi-Fi 热点 |
 | `VPN_SHARE_DNS` | `auto` | 客户端 53 端口被 DNAT 到这个地址。`auto` = 读系统给该 VPN 网络下发的 DNS，取不到再退回 `/30` 对端推导；`off` = 不劫持（会泄漏）；也支持直接写 IPv4 |
 | `VPN_SHARE_BLOCK_V6` | `1` | 阻断热点侧 IPv6 转发。热点会给客户端下发公网 v6，不拦就绕开 VPN 直出 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | VPN 消失后保留规则等待重连的秒数，超时撤销、客户端回落蜂窝 |

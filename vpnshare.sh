@@ -29,6 +29,7 @@ case "$0" in */*) MODDIR=$(cd "${0%/*}" && pwd) ;; *) MODDIR=$(pwd) ;; esac
 : "${VPN_SHARE_BLOCK_V6:=1}"        # 1 = 阻断热点侧 IPv6 转发（防绕过）
 : "${VPN_SHARE_IDLE_TEARDOWN:=120}" # 隧道消失超过这么久就撤销（秒）
 : "${VPN_SHARE_LAN_SELF:=1}"        # 1 = 让手机自己也能访问热点客户端（ping/ssh/pcip）
+: "${VPN_SHARE_USB:=1}"             # 1 = 同时接管 USB 网络共享（rndis0/usb0/ncm0）
 : "${VPN_SHARE_BLOCK_DOH:=0}"       # 1 = 拦掉客户端到公共 DoH 的 443；0 = 只统计不拦
 : "${VPN_SHARE_MSS:=1340}"     # 0=不改；否则把客户端 SYN 的 MSS 压到这个值（隧道路径 MTU ~1400）
 : "${VPN_SHARE_DOH_IPS:=223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12 \
@@ -75,6 +76,31 @@ vs_ap_iface() {
   $IP link 2>/dev/null \
     | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
     | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+}
+
+# USB 网络共享的网卡。Android 常见命名：rndis0（大多数）、usb0/usb1（部分机型）、
+# ncm0（NCM 模式）。只认"UP 且已拿到 IPv4"的，避免把 adb/无线调试的接口算进来。
+vs_usb_ifaces() {
+  $IP link 2>/dev/null \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+):' \
+    | grep 'state UP' | cut -d: -f2 | tr -d ' ' \
+    | while read -r i; do
+        [ -n "$i" ] || continue
+        $IP -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+      done
+}
+
+# 所有要接管的接口（热点 + USB），空格分隔。没有热点时 USB 也能单独工作。
+vs_share_ifaces() {
+  local list="" i
+  i=$(vs_ap_iface)
+  [ -n "$i" ] && list="$i"
+  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
+    for i in $(vs_usb_ifaces); do
+      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
+    done
+  fi
+  echo $list
 }
 
 # 找 VPN 接口：在某个表里拥有 default 或 0.0.0.0/1+128.0.0.0/1 的 tun/wg/ppp/tap
@@ -138,6 +164,15 @@ vs_path_ok() {
   out=$($IP route get 1.1.1.1 from "$src" iif "$1" 2>&1) || return 0
   case "$out" in *"dev $2"*) return 0 ;; esac
   return 1
+}
+
+# 多个共享接口（热点 + USB）时，每一个都要自检
+vs_path_ok_all() {
+  local i
+  for i in $1; do
+    vs_path_ok "$i" "$2" || return 1
+  done
+  return 0
 }
 
 # /30 对端地址（sing-box / NekoBox 这类 172.19.0.1/30 的写法）
@@ -246,14 +281,17 @@ vs_remove() {
   # 12500 只删"我们自己记过的网段"，避免误删别的工具的同优先级规则
   lans=""
   [ -f "$STATE" ] && IFS='|' read -r _ _ _ _ _ _ _ lans < "$STATE"
-  [ -z "$lans" ] && lans=$(vs_lans "$(vs_ap_iface)")
+  if [ -z "$lans" ]; then
+    for i in $(vs_share_ifaces); do lans="$lans $(vs_lans "$i")"; done
+    lans=$(echo $lans | tr ' ' '\n' | sort -u)
+  fi
   for net in $lans; do
     [ "$net" = "-" ] && continue
     while $IP rule del pref $PREF_LAN_SELF to "$net" lookup local_network 2>/dev/null; do :; done
   done
   while $IP -6 rule del pref $PREF_VPN 2>/dev/null; do :; done
   while $IP -6 rule del pref $PREF_LAN 2>/dev/null; do :; done
-  local spec t c line lans
+  local spec t c line i
   # tetherctrl_* 会被系统重建，内建 FORWARD 不会 —— 两处都清
   for spec in "filter tetherctrl_FORWARD" "filter FORWARD" \
               "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING" "mangle FORWARD"; do
@@ -276,12 +314,12 @@ vs_ins() {
 }
 
 vs_apply() {
-  local ifc tun tbl tblid dns net err dohip ndoh lans prox dnstgt
+  local ifcs ifc tun tbl tblid dns net err dohip ndoh lans lans_all prox dnstgt
 
   vs_lock || { vs_log "· lock busy, skipping this apply"; return 0; }
 
-  ifc=$(vs_ap_iface)
-  if [ -z "$ifc" ]; then vs_log "✗ no AP interface (hotspot off), nothing to do"; return 1; fi
+  ifcs=$(vs_share_ifaces)
+  if [ -z "$ifcs" ]; then vs_log "✗ no sharing interface (hotspot/USB off), nothing to do"; return 1; fi
 
   tun=$(vs_tun)
   if [ -z "$tun" ]; then vs_log "· no usable VPN interface, skipping"; return 1; fi
@@ -295,43 +333,54 @@ vs_apply() {
   # 先清干净，保证幂等
   vs_remove
 
-  # ① LAN 例外：客户端互访、访问手机 192.168.1.1 仍走本地
-  lans=$(vs_lans "$ifc")
-  for net in $lans; do
-    $IP rule add pref $PREF_LAN iif "$ifc" to "$net" lookup local_network 2>/dev/null
-  done
-  # ①b 手机自己方向：VPN 应用的全路由规则（pref 13000 iif lo uidrange …）会把手机发往
-  #     热点网段的包也塞进隧道，导致 ping / ssh / pcip 全不通。12500 更小才抢得过。
-  if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
+  # ① LAN 例外：客户端互访、访问手机 192.168.1.1 仍走本地（每个共享接口各自一套）
+  lans_all=""
+  for ifc in $ifcs; do
+    lans=$(vs_lans "$ifc")
     for net in $lans; do
+      $IP rule add pref $PREF_LAN iif "$ifc" to "$net" lookup local_network 2>/dev/null
+      case " $lans_all " in *" $net "*) ;; *) lans_all="$lans_all $net" ;; esac
+    done
+  done
+  lans_all=$(echo $lans_all)
+  # ①b 手机自己方向：VPN 应用的全路由规则（pref 13000 iif lo uidrange …）会把手机发往
+  #     共享网段的包也塞进隧道，导致 ping / ssh / pcip 全不通。12500 更小才抢得过。
+  if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
+    for net in $lans_all; do
       $IP rule add pref $PREF_LAN_SELF to "$net" lookup local_network 2>/dev/null
     done
   fi
 
-  # ② 主规则：来自热点的流量查 VPN 的表
-  err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tblid" 2>&1) || {
-    vs_log "✗ failed to install ip rule: $err"; vs_remove; return 1; }
+  # ② 主规则：来自每个共享接口的流量都查 VPN 的表
+  for ifc in $ifcs; do
+    err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tblid" 2>&1) || {
+      vs_log "✗ failed to install ip rule for $ifc: $err"; vs_remove; return 1; }
+  done
 
-  # ③ 防火墙：放行 + 反向回包 + 源 NAT
+  # ③ 防火墙：放行 + 反向回包 + 源 NAT（每个共享接口各一套）
   if ! $IPT -S tetherctrl_FORWARD >/dev/null 2>&1; then
-    vs_log "✗ tetherctrl_FORWARD not found (hotspot not up yet?)"; vs_remove; return 1
+    vs_log "✗ tetherctrl_FORWARD not found (tethering not up yet?)"; vs_remove; return 1
   fi
-  vs_ins filter tetherctrl_FORWARD -i "$ifc" -o "$tun" \
-    -m comment --comment $TAG -j ACCEPT
-  vs_ins filter tetherctrl_FORWARD -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
-    -m comment --comment $TAG -j ACCEPT
   if ! $IPT -t nat -S tetherctrl_nat_POSTROUTING >/dev/null 2>&1; then
     vs_log "✗ tetherctrl_nat_POSTROUTING not found"; vs_remove; return 1
   fi
-  vs_ins nat tetherctrl_nat_POSTROUTING -i "$ifc" -o "$tun" \
-    -m comment --comment $TAG -j MASQUERADE
+  for ifc in $ifcs; do
+    vs_ins filter tetherctrl_FORWARD -i "$ifc" -o "$tun" \
+      -m comment --comment $TAG -j ACCEPT
+    vs_ins filter tetherctrl_FORWARD -i "$tun" -o "$ifc" -m state --state RELATED,ESTABLISHED \
+      -m comment --comment $TAG -j ACCEPT
+    vs_ins nat tetherctrl_nat_POSTROUTING -i "$ifc" -o "$tun" \
+      -m comment --comment $TAG -j MASQUERADE
+  done
 
   # ③b MSS clamp：隧道里的实际路径 MTU 只有约 1400（tun0 是 1500，底层 rmnet 1400），
   #     客户端按 1500 发出的 1460 字节段会被直接丢掉 —— 现象是 TCP 握手成功、
   #     但 TLS/大响应全部卡死超时。把 SYN 的 MSS 压小即可，用 0 关闭。
   if [ "${VPN_SHARE_MSS:-0}" != "0" ]; then
-    vs_ins mangle FORWARD -i "$ifc" -o "$tun" -p tcp --tcp-flags SYN,RST SYN \
-      -m comment --comment $TAG -j TCPMSS --set-mss "$VPN_SHARE_MSS"
+    for ifc in $ifcs; do
+      vs_ins mangle FORWARD -i "$ifc" -o "$tun" -p tcp --tcp-flags SYN,RST SYN \
+        -m comment --comment $TAG -j TCPMSS --set-mss "$VPN_SHARE_MSS"
+    done
   fi
 
   # ④ DNS 劫持：优先交给本机 DNS 代理（有缓存、有域名日志）；代理没跑时直接进
@@ -343,10 +392,12 @@ vs_apply() {
     else
       dnstgt="$dns:53"
     fi
-    vs_ins nat PREROUTING -i "$ifc" -p udp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
-    vs_ins nat PREROUTING -i "$ifc" -p tcp --dport 53 \
-      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+    for ifc in $ifcs; do
+      vs_ins nat PREROUTING -i "$ifc" -p udp --dport 53 \
+        -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+      vs_ins nat PREROUTING -i "$ifc" -p tcp --dport 53 \
+        -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+    done
   fi
 
   # ⑤ 拦掉客户端到公共 DoH 的 443：DoH 走 HTTPS，劫持不了，只能让它连不上；
@@ -354,39 +405,44 @@ vs_apply() {
   #    否则客户端会拿到被投毒的地址（实测 www.youtube.com → 69.171.235.22 / 2001::1）。
   #    BLOCK_DOH=1 时 REJECT；=0 时只挂计数规则（不拦，但能在 status 里看到客户端还在不在用 DoH）
   ndoh=0
-  for dohip in $VPN_SHARE_DOH_IPS; do
-    if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
-      $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
-        -m comment --comment $TAG -j REJECT --reject-with tcp-reset 2>/dev/null && ndoh=$((ndoh + 1))
-    else
-      $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
-        -m comment --comment $TAG 2>/dev/null && ndoh=$((ndoh + 1))
-    fi
+  for ifc in $ifcs; do
+    for dohip in $VPN_SHARE_DOH_IPS; do
+      if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
+        $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
+          -m comment --comment $TAG -j REJECT --reject-with tcp-reset 2>/dev/null && ndoh=$((ndoh + 1))
+      else
+        $IPT -I FORWARD 1 -i "$ifc" -d "$dohip" -p tcp --dport 443 \
+          -m comment --comment $TAG 2>/dev/null && ndoh=$((ndoh + 1))
+      fi
+    done
   done
 
   # ⑥ 阻断热点侧 IPv6 转发。必须插在【内建 FORWARD】而不是 tetherctrl_FORWARD：
   #    实测客户端 v6 上行报文走不到 tetherctrl_FORWARD（计数一直 0），插内建链才生效。
   #    用 REJECT 而不是 DROP —— 让客户端立刻收到不可达，秒回落 IPv4，而不是干等超时。
   if [ "$VPN_SHARE_BLOCK_V6" = "1" ] && $IPT6 -S FORWARD >/dev/null 2>&1; then
-    $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG \
-      -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null \
-      || $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG -j DROP 2>/dev/null
+    for ifc in $ifcs; do
+      $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG \
+        -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null \
+        || $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG -j DROP 2>/dev/null
+    done
   fi
 
   # 原子写：netmon 每轮都读这个文件决定 dnsmasq 上游，截断+写入的中间态
   # （空行/半行）会被读成「没有 DNS」而触发一次无谓的代理重启。
-  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" \
-    "$(vs_cfgfp)" "$(echo $lans)" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
+  # 第 6 列是共享接口列表（空格分隔），升级后旧记录只有单个接口，会被 ensure 重下发。
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifcs" \
+    "$(vs_cfgfp)" "$lans_all" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
 
   if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh rules (blocking)"; else doh_txt="$ndoh rules (count only)"; fi
   if [ -n "$prox" ]; then dns_txt="local proxy $dnstgt (upstream $dns)"; else dns_txt="${dnstgt:-not hijacked}"; fi
-  vs_log "✓ sharing: $ifc → $tun (table $tbl #$tblid), DNS $dns_txt, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
-  echo "ON: $ifc → $tun (table $tbl #$tblid)"
+  vs_log "✓ sharing: $ifcs → $tun (table $tbl #$tblid), DNS $dns_txt, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH $doh_txt"
+  echo "ON: $ifcs → $tun (table $tbl #$tblid)"
   if [ -n "$dnstgt" ]; then
     if [ -n "$prox" ]; then
-      echo "DNS: 热点客户端的 53 → $dnstgt（本机缓存代理，上游 $dns 走隧道）"
+      echo "DNS: 共享客户端的 53 → $dnstgt（本机缓存代理，上游 $dns 走隧道）"
     else
-      echo "DNS: 热点客户端的 53 端口 → $dnstgt（走隧道）"
+      echo "DNS: 共享客户端的 53 端口 → $dnstgt（走隧道）"
     fi
   else
     echo "WARNING: 没拿到 VPN 内 DNS，客户端 DNS 会走蜂窝上游（可能泄漏）"
@@ -398,7 +454,7 @@ vs_apply() {
 # ---------------- 守护入口：让现状与目标一致 ----------------
 
 vs_ensure() {
-  local ifc tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans now why
+  local ifcs tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans now why
 
   if [ "$VPN_SHARE" = "off" ]; then
     if [ "$(vs_state)" != OFF ]; then
@@ -410,11 +466,11 @@ vs_ensure() {
 
   [ -f "$OFF_FLAG" ] && return 0
 
-  ifc=$(vs_ap_iface)
-  if [ -z "$ifc" ]; then
+  ifcs=$(vs_share_ifaces)
+  if [ -z "$ifcs" ]; then
     if [ "$(vs_state)" != OFF ]; then
       vs_remove; rm -f "$STATE"
-      vs_log "· hotspot is off, clearing sharing rules"
+      vs_log "· no sharing interface (hotspot/USB off), clearing rules"
     fi
     return 0
   fi
@@ -441,9 +497,9 @@ vs_ensure() {
   st=$(vs_state)
   if [ "$st" = ON ] && [ -f "$STATE" ]; then
     IFS='|' read -r cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans < "$STATE"
-    if [ "$cur_tun" = "$tun" ] && [ "$cur_ifc" = "$ifc" ] \
+    if [ "$cur_tun" = "$tun" ] && [ "$cur_ifc" = "$ifcs" ] \
        && [ "$cur_tblid" = "$tblid" ] && [ "$cur_cfg" = "$(vs_cfgfp)" ] \
-       && vs_path_ok "$ifc" "$tun"; then
+       && vs_path_ok_all "$ifcs" "$tun"; then
       # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
       printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" \
         "$cur_dns" "$cur_ifc" "$cur_cfg" "$cur_lans" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
@@ -452,10 +508,10 @@ vs_ensure() {
     why=""
     [ -z "$cur_cfg" ] && why="$why record format upgrade"   # 旧版 6 列 STATE，忽略字段错位
     [ "$cur_tun" != "$tun" ]     && why="$why iface:${cur_tun:-?}→$tun"
-    [ "$cur_ifc" != "$ifc" ]     && why="$why hotspot iface:${cur_ifc:-?}→$ifc"
+    [ "$cur_ifc" != "$ifcs" ]    && why="$why share ifaces:${cur_ifc:-?}→$ifcs"
     [ "$cur_tblid" != "$tblid" ] && why="$why table:${cur_tblid:-?}→$tblid"
     [ "$cur_cfg" != "$(vs_cfgfp)" ] && why="$why config changed"
-    vs_path_ok "$ifc" "$tun" || why="$why path check: not in tunnel"
+    vs_path_ok_all "$ifcs" "$tun" || why="$why path check: not in tunnel"
     vs_log "· re-applying ($tun table $tbl #$tblid, reason:${why:- state not ON})"
   fi
 
@@ -466,31 +522,34 @@ vs_ensure() {
 # ---------------- CLI ----------------
 
 vs_status() {
-  local st tun tbl ifc ndoh nc_doh nself dm
+  local st tun tbl ifc ifcs ndoh nc_doh nself dm
   st=$(vs_state)
+  ifcs=$(vs_share_ifaces)
   ifc=$(vs_ap_iface)
   tun=$(vs_tun)
   tbl=$([ -n "$tun" ] && vs_table "$tun")
 
   echo "状态        $st"
-  echo "配置        VPN_SHARE=$VPN_SHARE  DNS=$VPN_SHARE_DNS  BLOCK_V6=$VPN_SHARE_BLOCK_V6"
+  echo "配置        VPN_SHARE=$VPN_SHARE  DNS=$VPN_SHARE_DNS  BLOCK_V6=$VPN_SHARE_BLOCK_V6  USB=$VPN_SHARE_USB"
   dm=$(vs_dns_mode)
   case "$dm" in
     proxy:*) echo "DNS 下发    本机缓存代理 ${dm#proxy:}" ;;
     *)       echo "DNS 下发    直连隧道 DNS（无缓存）" ;;
   esac
   [ -f "$OFF_FLAG" ] && echo "临时关闭    是（vpn on 或重启解除）" || echo "临时关闭    否"
-  echo "热点接口    ${ifc:-未开启}"
-  [ -n "$ifc" ] && for n in $(vs_lans "$ifc"); do echo "  子网      $n"; done
+  echo "共享接口    ${ifcs:-未开启}"
+  for i in $ifcs; do
+    for n in $(vs_lans "$i"); do echo "  $i 网段   $n"; done
+  done
   echo "VPN 接口    ${tun:-未发现}"
   echo "VPN 路由表  ${tbl:-—}"
   if [ -f "$STATE" ]; then
     IFS='|' read -r s_ts s_tun s_tbl s_tblid s_dns s_ifc s_cfg s_lans < "$STATE"
     echo "上次下发    $(date -r "$STATE" '+%m-%d %H:%M:%S' 2>/dev/null || echo "$s_ts")  接口=$s_ifc 表=$s_tbl(#${s_tblid:-?}) DNS=${s_dns:-未劫持}"
   fi
-  if [ -n "$ifc" ] && [ -n "$tun" ]; then
-    if vs_path_ok "$ifc" "$tun"; then echo "路径自检    通过（热点流量确实进 $tun）"
-    else echo "路径自检    ✗ 异常：热点流量没进 $tun（跑一次 vpn on 修）"; fi
+  if [ -n "$ifcs" ] && [ -n "$tun" ]; then
+    if vs_path_ok_all "$ifcs" "$tun"; then echo "路径自检    通过（共享接口流量确实进 $tun）"
+    else echo "路径自检    ✗ 异常：有共享接口的流量没进 $tun（跑一次 vpn on 修）"; fi
   fi
   if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
     nself=$($IP rule 2>/dev/null | grep -c "^$PREF_LAN_SELF:")
@@ -524,11 +583,16 @@ vs_status() {
 }
 
 vs_detect() {
-  local ifc tun tbl tblid dns src
+  local ifc ifcs tun tbl tblid dns src
   ifc=$(vs_ap_iface)
+  ifcs=$(vs_share_ifaces)
   tun=$(vs_tun)
   echo "AP 接口      : ${ifc:-<无>}"
-  [ -n "$ifc" ] && for n in $(vs_lans "$ifc"); do echo "  子网        : $n"; done
+  echo "USB 接口     : $(vs_usb_ifaces | tr '\n' ' ' | sed 's/ $//')"
+  echo "共享接口     : ${ifcs:-<无>}（VPN_SHARE_USB=$VPN_SHARE_USB）"
+  for ifc in $ifcs; do
+    for n in $(vs_lans "$ifc"); do echo "  $ifc 网段 : $n"; done
+  done
   echo "VPN 接口     : ${tun:-<未发现>}"
   if [ -n "$tun" ]; then
     tbl=$(vs_table "$tun")

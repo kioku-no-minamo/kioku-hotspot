@@ -86,6 +86,28 @@ ap_iface() {
     | tr -d ' '
 }
 
+# USB 网络共享的网卡（rndis0 / usb0 / ncm0），只认 UP 且有 IPv4 的
+usb_ifaces() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+):' \
+    | grep 'state UP' | cut -d: -f2 | tr -d ' ' \
+    | while read -r i; do
+        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+      done
+}
+
+# 需要做 VPN 共享 / 防火墙放行的接口：热点 + USB（VPN_SHARE_USB=0 时只留热点）
+share_ifaces() {
+  local list="" i
+  i=$(ap_iface); [ -n "$i" ] && list="$i"
+  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
+    for i in $(usb_ifaces); do
+      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
+    done
+  fi
+  echo $list
+}
+
 is_hotspot_on() {
   [ -n "$(ap_iface)" ] && return 0
   # 兜底：只解析 "Tether state:" 小节（事件历史里也有 TetheredState，不能全局 grep）
@@ -195,24 +217,25 @@ apply_alias() {
 
 # 放行热点网段访问 SSH(8022)。Termux 的 TERMUX_SSHD 链末尾是"其余全 DROP"。
 ensure_firewall() {
-  local ifc nets n cnt
-  ifc=$(ap_iface)
-  [ -z "$ifc" ] && return 0
+  local ifcs ifc nets n cnt
+  ifcs=$(share_ifaces)
+  [ -z "$ifcs" ] && return 0
   command -v iptables >/dev/null 2>&1 || return 0
   iptables -S TERMUX_SSHD >/dev/null 2>&1 || return 0
 
-  nets=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1)
-  [ -z "$nets" ] && return 0
-
-  for n in $nets; do
-    n=$(net24 "$n")
-    cnt=$(iptables -S TERMUX_SSHD 2>/dev/null | grep -cF -- "-s $n -p tcp -m tcp --dport 8022 -j ACCEPT")
-    [ "${cnt:-0}" -eq 1 ] && continue
-    while iptables -C TERMUX_SSHD -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null; do
-      iptables -D TERMUX_SSHD -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null || break
+  for ifc in $ifcs; do
+    nets=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1)
+    [ -z "$nets" ] && continue
+    for n in $nets; do
+      n=$(net24 "$n")
+      cnt=$(iptables -S TERMUX_SSHD 2>/dev/null | grep -cF -- "-s $n -p tcp -m tcp --dport 8022 -j ACCEPT")
+      [ "${cnt:-0}" -eq 1 ] && continue
+      while iptables -C TERMUX_SSHD -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null; do
+        iptables -D TERMUX_SSHD -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null || break
+      done
+      iptables -I TERMUX_SSHD 1 -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null \
+        && log "✓ firewall allowed $n → 8022"
     done
-    iptables -I TERMUX_SSHD 1 -s "$n" -p tcp --dport 8022 -j ACCEPT 2>/dev/null \
-      && log "✓ firewall allowed $n → 8022"
   done
   return 0
 }

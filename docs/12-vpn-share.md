@@ -257,4 +257,34 @@ udp src=192.168.1.2 dst=223.5.5.5 dport=53      ←→  src=198.19.255.254 dst=1
 
 ---
 
+## 13. 同时接管 USB 网络共享
+
+手机用 USB 给电脑共享网络时，这条链路和 Wi-Fi 热点是**两套独立的 tether 接口**
+（`rndis0` / `usb0` / `ncm0`）。默认 `VPN_SHARE_USB=1`，会把它们和热点一起接管：
+
+- `ip rule 20400/20500` 按接口分别下发（每个接口一条 `iif` 规则）；
+- 每个接口各一组 `FORWARD ACCEPT`、`MASQUERADE`、`MSS clamp`、`DNS DNAT`、
+  `DoH REJECT`、`IPv6 REJECT`；
+- `STATE` 文件第 6 列从「单个接口」变成「空格分隔的接口列表」，代理/守护每轮对账时
+  发现列表变化（插拔 USB、开关热点）会整体重下发；
+- `ensure_firewall` 也按接口逐个放行 SSH(8022)，所以 USB 那侧的电脑也能直接 SSH 进手机。
+
+验证是否生效：
+
+```bash
+ah vpn status        # 「共享接口」应同时列出 wlan2 和 rndis0，下面各自列网段
+ah vpn detect        # 「AP 接口 / USB 接口 / 共享接口」三行分开显示
+```
+
+注意：
+
+| 情况 | 说明 |
+| :--- | :--- |
+| ROM 的 USB 网卡不叫 `rndis*` / `usb*` / `ncm*` | 不在白名单里，不会被接管；先 `ip link` 看名字再补规则 |
+| 只插 USB、没开热点 | 也能工作（共享不再依赖 AP 接口存在） |
+| `VPN_SHARE_USB=0` | 退回旧行为：只接管 Wi-Fi 热点 |
+| USB 和热点同时开 | 两边都走 VPN；`12500` 的「手机→客户端」例外会覆盖两边网段 |
+
+---
+
 *最后更新：2026-11-29（v1.19：新增 VPN_SHARE_LAN_SELF，手机可直连热点客户端）*
