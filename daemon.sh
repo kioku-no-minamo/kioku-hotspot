@@ -257,6 +257,8 @@ portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd
 stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh" ] && sh "$MODDIR/tools/stats.sh" tick >/dev/null 2>&1; }
 # 流量统计：L0 每客户端 / L1 按域名（近似），见 tools/netmon.sh
 netmon_tick()   { [ "${NETMON:-1}" = "1" ] && [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" tick >/dev/null 2>&1; }
+# 关热点时立刻收掉 DNS 代理（DNAT 规则 + dnsmasq）；tick 里也会兜一次，这里是即时版
+netmon_dns_off() { [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" dns off >/dev/null 2>&1; }
 
 # ---------------- 电池 ----------------
 # 输出: level|voltage_mV|current_mA|status|temp_raw
@@ -712,6 +714,7 @@ disable_hotspot() {
     rm -f "$OWNED"
     clear_forced_channel
     vpn_teardown
+    netmon_dns_off
     log "✓ hotspot disabled"
     log_group act "off" "· hotspot state: off"
   fi

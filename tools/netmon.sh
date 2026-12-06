@@ -162,30 +162,48 @@ tick_flows() {
 # ---------------------------------------------------------------- L1：DNS 代理
 dns_upstream() {
   # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
-  if [ -f "$VPNSTATE" ]; then
-    # 格式：ts|tun|tbl|tblid|dns|ifc|cfg|nets —— DNS 在第 5 个字段，
-    # 第 4 个是路由表号（1068 之类），拿错会把 dnsmasq 指到不存在的服务器
-    local d; d=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null)
-    case "$d" in
-      ''|auto|off) ;;
-      *) echo "$d" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' && { echo "$d"; return 0; } ;;
-    esac
-  fi
-  echo "127.0.0.1"
+  # 格式：ts|tun|tbl|tblid|dns|ifc|cfg|nets —— DNS 在第 5 个字段，
+  # 第 4 个是路由表号（1068 之类），拿错会把 dnsmasq 指到不存在的服务器
+  [ -f "$VPNSTATE" ] || { echo 127.0.0.1; return 0; }
+  local d
+  d=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null | tr -d ' \r\t')
+  case "$d" in
+    # 状态文件里没给隧道 DNS → 退回系统解析器（走默认网络，属于已知泄漏面）
+    ''|auto|off|none) echo 127.0.0.1; return 0 ;;
+  esac
+  # 有值就必须是合法 IPv4。写坏了宁可不代理，也不能把客户端指到不存在的服务器
+  echo "$d" | awk -F. 'NF != 4 { exit 1 }
+    { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]{1,3}$/ || $i + 0 > 255) exit 1 }' || return 1
+  echo "$d"
 }
 
-dns_stop() {
-  local p
-  if [ -f "$DNSPID" ]; then p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; fi
-  rm -f "$DNSPID"
-  rm -f "$DNSFIFO" 2>/dev/null
-  local ifc; ifc=$(ap_iface)
-  if [ -n "$ifc" ]; then
-    iptables -t nat -D PREROUTING -i "$ifc" -p udp --dport 53 \
-      -j DNAT --to "$(ap_addr "$ifc"):$NETMON_DNS_PORT" 2>/dev/null
-    iptables -t nat -D PREROUTING -i "$ifc" -p tcp --dport 53 \
-      -j DNAT --to "$(ap_addr "$ifc"):$NETMON_DNS_PORT" 2>/dev/null
-  fi
+
+# 找我们自己的 dnsmasq：用「端口 + 监听地址」两个相邻参数精确匹配，
+# 再把 /proc/<pid>/cmdline 的 argv[0] 复核一遍 —— pgrep -f 会连调用它的
+# shell（命令行里带着同样的字符串）一起命中，直接 kill 会杀掉自己
+dns_procs() {
+  local p cmd
+  command -v pgrep >/dev/null 2>&1 || return 0
+  for p in $(pgrep -f -- "--port=${NETMON_DNS_PORT} --listen-address=" 2>/dev/null); do
+    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+    case "$cmd" in
+      */dnsmasq*"--port=${NETMON_DNS_PORT}"*) echo "$p" ;;
+    esac
+  done
+}
+
+# 按「目标端口」认规则，不依赖当前有没有 wlan2 —— 这正是以前删不掉的原因
+dns_rules() {
+  iptables -t nat -S PREROUTING 2>/dev/null \
+    | grep -E -- "^-A PREROUTING .*--dport 53 .*-j DNAT --to-destination [^ ]+:${NETMON_DNS_PORT}$"
+}
+
+dns_flush_rules() {
+  local l
+  dns_rules | while read -r l; do
+    # -A PREROUTING ... → -D PREROUTING ...
+    iptables -t nat -D PREROUTING ${l#-A PREROUTING } 2>/dev/null
+  done
 }
 
 # pid 活着 ≠ 代理活着：/data/local/tmp 跨重启保留，dns.pid 里的号可能已被
@@ -202,12 +220,42 @@ dns_alive() {
   tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'dnsmasq'
 }
 
+dns_stop() {
+  local p killed=0
+  if [ -f "$DNSPID" ]; then
+    p=$(cat "$DNSPID" 2>/dev/null)
+    [ -n "$p" ] && kill "$p" 2>/dev/null && killed=1
+    rm -f "$DNSPID"
+  fi
+  # pid 文件丢了 / 进程换了 pid，也要能收尸（按端口+监听地址认，不依赖接口名）
+  for p in $(dns_procs); do
+    kill "$p" 2>/dev/null && killed=1
+  done
+  dns_flush_rules
+  rm -f "$DNSFIFO" "$DNSUP"
+  [ "$killed" = "1" ] && log "dns proxy stopped"
+  return 0
+}
+
+
 dns_start() {
-  local ifc addr up want
-  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
-  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
-  addr=$(ap_addr "$ifc"); [ -z "$addr" ] && return 0
-  up=$(dns_upstream)
+  local ifc addr up want bad
+  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
+  ifc=$(ap_iface)
+  if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 热点不在：顺手清理
+  addr=$(ap_addr "$ifc")
+  if [ -z "$addr" ]; then dns_stop; return 0; fi
+  if ! up=$(dns_upstream); then
+    # 状态文件写坏了：宁可不代理，也不能把客户端指到不存在的服务器。日志去重
+    bad=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null)
+    if [ "$bad" != "$(cat "$DIR/dns.err" 2>/dev/null)" ]; then
+      log "dns proxy skipped: bad dns field in $VPNSTATE (dns=[$bad])"
+    fi
+    echo "$bad" > "$DIR/dns.err"
+    dns_stop
+    return 0
+  fi
+  rm -f "$DIR/dns.err"
   [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
   # 上游变了（VPN 开关）→ 重启代理
   if dns_alive; then
@@ -215,7 +263,7 @@ dns_start() {
     kill "$(cat "$DNSPID")" 2>/dev/null
   fi
   rm -f "$DNSPID"
-  [ -x /system/bin/dnsmasq ] || return 0
+  [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
   : > "$DNSLOG"
   echo 0 > "$DNSOFF"
   # dnsmasq 2.51 在前台模式会把 stdin 也放进 select 集：stdin 若是 /dev/null，
@@ -230,13 +278,23 @@ dns_start() {
       0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
   echo "$!" > "$DNSPID"
   sleep 1
+  # 起不来就别插规则：规则在而代理死 = 热点里所有客户端 DNS 全挂
+  if ! dns_alive; then
+    log "dns proxy failed to start (upstream $up), no rules installed"
+    rm -f "$DNSPID" "$DNSUP"
+    dns_flush_rules
+    return 0
+  fi
   echo "$up" > "$DNSUP"
-  iptables -t nat -C PREROUTING -i "$ifc" -p udp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null \
-    || iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
-  iptables -t nat -C PREROUTING -i "$ifc" -p tcp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null \
-    || iptables -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
-  log "dns proxy started (port $NETMON_DNS_PORT, upstream $up)"
+  # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
+  dns_flush_rules
+  iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \
+    -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
+  iptables -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 \
+    -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
+  log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, ap $ifc/$addr)"
 }
+
 
 # 解析 dnsmasq 日志里新增的「域名 → IP」
 tick_dns() {
@@ -297,12 +355,15 @@ prune() {
 }
 
 dns_status() {
+  local n
+  n=$(dns_rules 2>/dev/null | wc -l); : "${n:=0}"
   if dns_alive; then
-    echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=$(cat "$DNSUP" 2>/dev/null)"
+    echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=$(cat "$DNSUP" 2>/dev/null) 规则=${n} 条"
   else
-    echo "DNS 代理 未运行"
+    echo "DNS 代理 未运行 规则=${n} 条"
   fi
 }
+
 
 case "${1:-tick}" in
   tick)
