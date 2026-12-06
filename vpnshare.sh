@@ -190,10 +190,14 @@ vs_proxy_addr() {
 vs_dns_proxy() {
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 1
   [ -f "$DNS_PID" ] || return 1
-  local p addr
+  local p addr cmd
   p=$(cat "$DNS_PID" 2>/dev/null)
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
+  # pid 文件跨重启会保留，里面的号可能已被系统重用给无关进程 —— 光 kill -0
+  # 会误判代理还活着，把客户端 DNS 指到一个没人监听的端口（热点就会「没网」）。
+  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
   addr=$(vs_proxy_addr "$(vs_ap_iface)")
   [ -n "$addr" ] || return 1
   echo "$addr"

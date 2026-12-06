@@ -188,6 +188,20 @@ dns_stop() {
   fi
 }
 
+# pid 活着 ≠ 代理活着：/data/local/tmp 跨重启保留，dns.pid 里的号可能已被
+# 系统重用给别的进程（实测重启后 9685 变成了 com.oplus.pantanal.ums）。
+# 光 kill -0 会误判成「代理还在跑」，于是永远不启动 dnsmasq，而 vpnshare 还
+# 把客户端 DNS DNAT 到这个没人监听的端口 —— 表现就是「热点能连，但没有网」。
+# 用 /proc/<pid>/cmdline 核对它确实是我们的 dnsmasq（root 能读别人的 cmdline）。
+dns_alive() {
+  local p
+  [ -f "$DNSPID" ] || return 1
+  p=$(cat "$DNSPID" 2>/dev/null)
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$p" 2>/dev/null || return 1
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'dnsmasq'
+}
+
 dns_start() {
   local ifc addr up want
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
@@ -196,10 +210,11 @@ dns_start() {
   up=$(dns_upstream)
   [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
   # 上游变了（VPN 开关）→ 重启代理
-  if [ -f "$DNSPID" ] && kill -0 "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null; then
+  if dns_alive; then
     [ "$want" = "$up" ] && return 0
     kill "$(cat "$DNSPID")" 2>/dev/null
   fi
+  rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || return 0
   : > "$DNSLOG"
   echo 0 > "$DNSOFF"
@@ -282,7 +297,7 @@ prune() {
 }
 
 dns_status() {
-  if [ -f "$DNSPID" ] && kill -0 "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null; then
+  if dns_alive; then
     echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=$(cat "$DNSUP" 2>/dev/null)"
   else
     echo "DNS 代理 未运行"
