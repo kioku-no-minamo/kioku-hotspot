@@ -369,8 +369,10 @@ vs_apply() {
       || $IPT6 -I FORWARD 1 -i "$ifc" -m comment --comment $TAG -j DROP 2>/dev/null
   fi
 
+  # 原子写：netmon 每轮都读这个文件决定 dnsmasq 上游，截断+写入的中间态
+  # （空行/半行）会被读成「没有 DNS」而触发一次无谓的代理重启。
   printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifc" \
-    "$(vs_cfgfp)" "$(echo $lans)" > "$STATE"
+    "$(vs_cfgfp)" "$(echo $lans)" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
 
   if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then doh_txt="$ndoh rules (blocking)"; else doh_txt="$ndoh rules (count only)"; fi
   if [ -n "$prox" ]; then dns_txt="local proxy $dnstgt (upstream $dns)"; else dns_txt="${dnstgt:-not hijacked}"; fi
@@ -440,7 +442,7 @@ vs_ensure() {
        && vs_path_ok "$ifc" "$tun"; then
       # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
       printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" \
-        "$cur_dns" "$cur_ifc" "$cur_cfg" "$cur_lans" > "$STATE"
+        "$cur_dns" "$cur_ifc" "$cur_cfg" "$cur_lans" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
       return 0
     fi
     why=""
