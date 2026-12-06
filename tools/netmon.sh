@@ -35,6 +35,7 @@ MODDIR=$(cd "${0%/*}/.." && pwd)
 
 DIR=/data/local/tmp/ah_net
 ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
+DNSFIFO="$DIR/dns.fifo"
 DNSLOG="$DIR/dns.log"
 DNSPID="$DIR/dns.pid"
 DNSOFF="$DIR/dns.off"
@@ -177,6 +178,7 @@ dns_stop() {
   local p
   if [ -f "$DNSPID" ]; then p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null; fi
   rm -f "$DNSPID"
+  rm -f "$DNSFIFO" 2>/dev/null
   local ifc; ifc=$(ap_iface)
   if [ -n "$ifc" ]; then
     iptables -t nat -D PREROUTING -i "$ifc" -p udp --dport 53 \
@@ -201,11 +203,16 @@ dns_start() {
   [ -x /system/bin/dnsmasq ] || return 0
   : > "$DNSLOG"
   echo 0 > "$DNSOFF"
+  # dnsmasq 2.51 在前台模式会把 stdin 也放进 select 集：stdin 若是 /dev/null，
+  # read() 永远返回 0，主循环就变成 100% CPU 的空转（ftrace 实测 pselect6 + read(0)，
+  # 约 100 万次/秒；stdin 换成「写端一直开着、但永远没数据」的 FIFO 后降到 0%）。
+  [ -p "$DNSFIFO" ] || { rm -f "$DNSFIFO"; mkfifo "$DNSFIFO" 2>/dev/null; }
+  chmod 600 "$DNSFIFO" 2>/dev/null
   # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
   /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
       --listen-address="$addr" --bind-interfaces --no-resolv \
       --server="$up#53" --cache-size=1000 --log-queries --user=root \
-      >> "$DNSLOG" 2>&1 &
+      0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
   echo "$!" > "$DNSPID"
   sleep 1
   echo "$up" > "$DNSUP"
