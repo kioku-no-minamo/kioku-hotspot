@@ -312,7 +312,7 @@ sh tools/netmon.sh reset         # 清空当天的统计
 | `NETMON_ACCT` | `1` | 是否让 netmon 打开内核 `nf_conntrack_acct`（L1 的字节来源；只写 1，不写 0） |
 | `NETMON_KEEP_DAYS` | `30` | 日文件保留天数 |
 
-> 这四项也在 WebUI「配置 → 流量统计」里，可直接开关。
+> 这四项也在 WebUI「配置 → 流量统计」里；「设备」页「今日流量」卡右上还有 `NETMON` 总开关，可就地开关。
 
 ### 数据位置
 

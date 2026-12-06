@@ -250,6 +250,15 @@ do_devact() {
         *) echo "ERR 备份文件名不合法" ; exit 2 ;;
       esac ;;
     statsreset) sh "$MOD/tools/stats.sh" reset ;;
+    netmon)
+      case "${1:-}" in 0|1) v="$1" ;; *) echo "ERR 参数需为 0 或 1" ; exit 2 ;; esac
+      f="$MOD/config.conf"; tmp="$f.new.$$"
+      awk -v v="$v" '$0 ~ "^NETMON=" { print "NETMON=" v; d=1; next } { print } END { if (!d) print "NETMON=" v }' "$f" > "$tmp" \
+        || { rm -f "$tmp"; echo "ERR 写入失败" ; exit 1; }
+      cp -f "$f" "$f.bak.$(date +%m%d%H%M%S)" 2>/dev/null
+      cat "$tmp" > "$f"; rm -f "$tmp"
+      [ "$v" = "0" ] && sh "$MOD/tools/netmon.sh" dns off >/dev/null 2>&1
+      echo "OK NETMON=$v" ;;
     *) echo "ERR 未知动作: $a" ; exit 2 ;;
   esac
 }

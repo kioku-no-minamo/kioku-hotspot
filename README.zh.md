@@ -157,6 +157,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.37 | **流量统计总开关搬到设备页**：「设备」页顶部「今日流量」卡右上角新增 `NETMON` 总开关，就地开关流量采集（关闭会立即停 DNS 代理、数字定格），不用再翻到配置页；改动写回 `config.conf` 并自动备份。配置页的「流量统计」卡保留 |
 | 1.36 | **配置页继续补全 + CLI + 修复**：WebUI「配置」新增三张卡 —— **飞行模式守护**（7 项）、**流量统计**（`NETMON` 四个键）、**热点 MAC**（`PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`），并在「热点走 VPN」补上 `VPN_SHARE_DOH_IPS`。CLI 新增 `ah vpn usb on|off`（改 `config.conf` 并立即重下发，不用手改）。**修复**：`netmon dns off` 之前按端口整片删 `DNAT`，会把 vpnshare 带 `-m comment` 的 DNS 劫持规则一并删掉（客户端 DNS 黑洞）；现在只删自己插的、无注释的规则 |
 | 1.35 | **WebUI 补齐新配置**：把 1.26 之后新增、但界面里一直缺的开关补进「配置 → 热点走 VPN」——`VPN_SHARE_USB`（USB 网络共享是否一起走 VPN）、`VPN_SHARE_LAN_SELF`（手机能否访问热点内设备）、`VPN_SHARE_BLOCK_DOH`（是否拦截客户端 DoH）；三档开关直接切，不用再手改 config.conf。三语 + 拉丁语，冒烟无中文残留 |
 | 1.34 | **DNS 代理收尸 + 手工软 AP 兜底**：热点关闭时，DNS 代理（两条 `DNAT` 规则 + 背后的 `dnsmasq`）现在按**目标端口**收掉，而不是按接口名 —— 旧写法先取 `ap_iface`，`wlan2` 一消失就永远匹配不上，规则与进程会残留到下次开机。现在 `disable_hotspot` 当场调 `netmon dns off`，`NETMON` 关掉时也清理。VPN 状态文件里的上游 DNS 改为严格校验：空/`auto` → `127.0.0.1`，但任何非合法 IPv4（路由表号 `1068`、`1.2.3.4:53`、IPv6）都**不代理**并记一行去重日志，而不是把客户端指向一个不存在的服务器；`dnsmasq` 起完复查存活才插规则（规则在而代理死 = 热点里所有客户端 DNS 全挂）。另新增 `tools/diy.sh`：手工软 AP 栈（`iw` + `hostapd` + 系统 `dnsmasq` + `iptables`），不依赖 `system_server`，用于 TetheringManager 与 `cmd wifi` 同时失效的场合；接口名 `ap0`，守护/白名单/门户/别名逻辑原样适用，纯手动、不自启。详见 [14](docs/14-portability.md) 与 [15 §6](docs/15-advanced.md) |
@@ -213,4 +214,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-06（v1.36）*
+*最后更新：2026-12-06（v1.37）*

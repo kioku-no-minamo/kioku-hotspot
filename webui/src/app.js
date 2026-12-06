@@ -849,6 +849,7 @@ function shareCard() {
 function netHero() {
   if (!S.net) return nothing;
   const n = S.net;
+  const mon = (S.netmon !== undefined) ? S.netmon : (String(cfgVal('NETMON', '1')) !== '0');
   return html`
     <div class="card hero">
       <div class="row" style="align-items:flex-start">
@@ -856,6 +857,11 @@ function netHero() {
           <div class="cap">${t('今日流量')}</div>
           <div class="big">${fmtSize(n.sum[0] + n.sum[1])}</div>
           <div class="cap">${t('含热点所有客户端，按天重置')}</div>
+        </div>
+        <div style="flex:0 0 auto;text-align:center">
+          <md-switch ?selected=${mon} aria-label=${t('流量统计')}
+            @change=${(e) => { const on = e.target.selected; S.netmon = on; devAct('netmon', on ? '1' : '0'); }}></md-switch>
+          <div class="cap">${t('流量统计')}</div>
         </div>
       </div>
       <div class="hero-grid two">
