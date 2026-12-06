@@ -157,6 +157,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.41 | **Self-heal for a spinning DNS proxy**: after starting, `dns_start` samples CPU for 1s and, if it is still spinning (the old dnsmasq-treats-stdin-as-readable trap), rebuilds the FIFO and starts it once more, so an occasional 100% CPU does not persist. Spawning is factored into `dns_spawn()` |
 | 1.40 | **Stats drill-down (off by default)**: new `NETMON_DETAIL`. When on, **every row in the per-domain list — including Other — can be tapped** to list the IPs that domain resolved to, or the unmapped public IPs hiding inside Other, with their up/down bytes. Off by default; the switch is in WebUI Config → Traffic stats. Backend adds `netmon detail dom\|other` and `api.sh netdet` |
 | 1.39 | **Fix for runaway Other bucket in traffic stats**: `tick_flows` picked its subnet via `ap_addr()`, which prefers the alias `192.168.1.1`, so client traffic (172.24.x) was dropped while the phone's own traffic was credited to `192.168.1.1` — Other reached 38 GB. It now takes the client subnet from the non-alias AP address and skips local/private peers (alias, AP address, client-to-client); `ct.state` loss no longer re-adds a flow's full counters (first sighting only records a baseline), so long connections cannot inflate the numbers; `report` also skips private peers |
 | 1.38 | **Traffic switch is now fully live**: the daemon no longer caches `NETMON`; it calls `netmon.sh` every round and the script itself reads `config.conf` to decide. So the Devices master switch and the Config Traffic card both take effect **immediately in either direction, with no daemon restart** (before, if the daemon had started with `NETMON=0`, re-enabling needed a manual `ah restart`). Enabling now runs one `netmon tick` right away so the DNS proxy comes back at once |
@@ -217,4 +218,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-06 (v1.40)*
+*Last updated: 2026-12-06 (v1.41)*

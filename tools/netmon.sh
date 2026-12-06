@@ -259,6 +259,31 @@ dns_stop() {
 }
 
 
+# 起一台 dnsmasq（stdin 用「写端常开但没数据」的 FIFO，避免 100% CPU 空转）。
+# dnsmasq 2.51 前台模式会把 stdin 放进 select 集：/dev/null 会立刻 EOF→空转。
+dns_spawn() { # $1=listen addr  $2=upstream
+  : > "$DNSLOG"
+  echo 0 > "$DNSOFF"
+  [ -p "$DNSFIFO" ] || { rm -f "$DNSFIFO"; mkfifo "$DNSFIFO" 2>/dev/null; }
+  chmod 600 "$DNSFIFO" 2>/dev/null
+  # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
+  /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
+      --listen-address="$1" --bind-interfaces --no-resolv \
+      --server="$2#53" --cache-size=1000 --log-queries --user=root \
+      0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
+  echo "$!" > "$DNSPID"
+}
+
+# 1 秒内 CPU 涨超过 ~50 tick 视为空转（100Hz 时钟，50 tick ≈ 半核）
+dns_spinning() {
+  local p a b
+  p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] || return 1
+  a=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$a" ] || return 1
+  sleep 1
+  b=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$b" ] || return 1
+  [ $((b - a)) -gt 50 ]
+}
+
 dns_start() {
   local ifc addr up want bad
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
@@ -285,26 +310,26 @@ dns_start() {
   fi
   rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
-  : > "$DNSLOG"
-  echo 0 > "$DNSOFF"
-  # dnsmasq 2.51 在前台模式会把 stdin 也放进 select 集：stdin 若是 /dev/null，
-  # read() 永远返回 0，主循环就变成 100% CPU 的空转（ftrace 实测 pselect6 + read(0)，
-  # 约 100 万次/秒；stdin 换成「写端一直开着、但永远没数据」的 FIFO 后降到 0%）。
-  [ -p "$DNSFIFO" ] || { rm -f "$DNSFIFO"; mkfifo "$DNSFIFO" 2>/dev/null; }
-  chmod 600 "$DNSFIFO" 2>/dev/null
-  # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
-  /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
-      --listen-address="$addr" --bind-interfaces --no-resolv \
-      --server="$up#53" --cache-size=1000 --log-queries --user=root \
-      0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
-  echo "$!" > "$DNSPID"
-  sleep 1
+  dns_spawn "$addr" "$up"; sleep 1
   # 起不来就别插规则：规则在而代理死 = 热点里所有客户端 DNS 全挂
   if ! dns_alive; then
     log "dns proxy failed to start (upstream $up), no rules installed"
     rm -f "$DNSPID" "$DNSUP"
     dns_flush_rules
     return 0
+  fi
+  # 自愈：个别情况下 stdin 仍会空转（历史坑）。重建 FIFO 再起一次，别让它一直烧 CPU。
+  if dns_spinning; then
+    log "dns proxy spinning on stdin, restarting"
+    kill "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null
+    rm -f "$DNSFIFO" "$DNSPID"
+    dns_spawn "$addr" "$up"; sleep 1
+    if ! dns_alive; then
+      log "dns proxy failed to restart (upstream $up), no rules installed"
+      rm -f "$DNSPID" "$DNSUP"
+      dns_flush_rules
+      return 0
+    fi
   fi
   echo "$up" > "$DNSUP"
   # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
