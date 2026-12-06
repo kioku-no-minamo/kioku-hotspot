@@ -123,6 +123,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 │   ├── restart.sh       restart the daemon
 │   ├── killdaemon.sh    kill every instance precisely
 │   ├── status.sh        state at a glance
+│   ├── smoke.sh         pre/post-deploy smoke test (syntax, files, runtime consistency)
 │   ├── forceap.sh       force mode: keep the hotspot on regardless of conditions (on/off/status)
 │   ├── pcip.sh          look up the current IP of a hotspot client by MAC
 │   ├── clients.sh       client control: allow-list / limit / kick / notice page

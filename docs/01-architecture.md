@@ -42,6 +42,7 @@ service.sh（开机后 20s 执行）
 │   ├── restart.sh       重启守护（TERM→3s→kill -9→起新实例）
 │   ├── killdaemon.sh    精确杀掉所有守护实例
 │   ├── status.sh        一眼看状态（实例/电池/热点/定位/日志）
+│   ├── smoke.sh         部署前后的冒烟测试（语法/文件/配置 + 运行时一致性）
 │   └── vpn.sh           热点走 VPN 的命令行入口
 ├── getloc/
 │   └── classes.dex      定位组件（app_process 加载）

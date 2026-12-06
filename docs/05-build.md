@@ -246,6 +246,32 @@ KernelSU Next 会把包解到 `/data/adb/modules_update/<id>/`、在那里跑 `c
 
 ---
 
+## 12. 部署前后的冒烟测试
+
+任何改动在**正式部署到手机**之前，先跑一遍 `tools/smoke.sh`（只读，不改任何东西）：
+
+```bash
+# 部署前：对暂存目录做静态检查（语法 / 文件完整性 / 配置可解析 / WebUI 资源引用）
+sh tools/smoke.sh --root /data/local/tmp/ah-stage
+
+# 部署后：加上运行时一致性检查
+su -c 'sh /data/adb/modules/auto_hotspot/tools/smoke.sh --live'
+```
+
+退出码 0 = 全过。部署前的检查至少覆盖本次改到的脚本；WebUI 有改动还要
+`cd webui && npm run build:mod && node smoke.mjs`。
+
+`--live` 检查的是「纸面之外」的东西：守护是否在跑、`ah_net/dns.pid` 指向的
+是否真的是 dnsmasq、DNS 劫持目标（`192.168.1.1:5353`）是否真的有监听、
+dnsmasq 有没有在空转、VPN 共享的 `ip rule 20400/20500` 是否齐全。
+
+> 为什么加 `--live`：2026-12-06 的热点断网事故是 `dns.pid` 跨重启被别的进程
+> 复用，netmon 以为代理还活着（永远不启动 dnsmasq），vpnshare 又把客户端 DNS
+> 指向没人监听的 5353 —— `sh -n` 一条都查不出来，但 `--live` 的前三项会直接
+> 报红。改 DNS/守护相关代码时，这一关不能省。
+
+---
+
 ### 10.7 安全区：顶栏被状态栏 / 挖孔遮挡
 
 WebUI 一旦请求 `/internal/insets.css`，管理器就会把 WebView 切成 **edge-to-edge**

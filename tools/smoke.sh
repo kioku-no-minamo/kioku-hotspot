@@ -1,0 +1,168 @@
+#!/system/bin/sh
+# tools/smoke.sh —— 部署前后的冒烟测试（只读，不改任何东西）
+#
+# 用法：
+#   sh tools/smoke.sh                # 静态检查当前模块目录
+#   sh tools/smoke.sh --root DIR     # 静态检查一个暂存目录（部署前）
+#   sh tools/smoke.sh --live         # 静态 + 运行时一致性检查（部署后，需 root）
+#
+# 背景：2026-12-06 的热点断网事故是「dns.pid 跨重启被别的进程复用」导致的，
+# 语法检查完全发现不了；所以除了 sh -n / 文件完整性，--live 还会核对
+# pid ↔ cmdline、DNS 劫持目标 ↔ 实际监听、dnsmasq 是否在空转。
+# 退出码：0 = 全部通过，1 = 有失败项。
+set -u
+
+SELF=${0%/*}
+ROOT=$(cd "$SELF/.." 2>/dev/null && pwd)
+LIVE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) ROOT=${2:-}; shift 2 ;;
+    --live) LIVE=1; shift ;;
+    *) echo "用法: smoke.sh [--root DIR] [--live]" >&2; exit 2 ;;
+  esac
+done
+
+pass=0
+fail=0
+ok()   { pass=$((pass + 1)); printf '  ✓ %s\n' "$*"; }
+bad()  { fail=$((fail + 1)); printf '  ✗ %s\n' "$*"; }
+warn() { printf '  ! %s\n' "$*"; }
+
+[ -n "${ROOT:-}" ] && [ -d "$ROOT" ] || { echo "!! 目录不存在: ${ROOT:-<空>}"; exit 1; }
+
+# ---------------------------------------------------------------- 静态检查
+echo "== 静态检查: $ROOT"
+
+for f in module.prop daemon.sh service.sh post-fs-data.sh vpnshare.sh \
+         customize.sh uninstall.sh config.conf.example; do
+  if [ -f "$ROOT/$f" ]; then ok "$f"; else bad "缺 $f"; fi
+done
+
+for f in webroot/index.html webroot/api.sh portal/index.html \
+         getloc/classes.dex tether/classes.dex; do
+  if [ -f "$ROOT/$f" ]; then ok "$f"; else bad "缺 $f"; fi
+done
+
+for t in ah restart status netmon vpn clients forceap portal stats backup; do
+  if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi
+done
+
+# 所有 shell 脚本过一遍语法（部署前最便宜的一关）
+for f in "$ROOT"/*.sh "$ROOT"/tools/*.sh "$ROOT"/webroot/*.sh; do
+  [ -f "$f" ] || continue
+  name=${f#$ROOT/}
+  if sh -n "$f" 2>/dev/null; then
+    ok "sh -n $name"
+  else
+    bad "sh -n $name（语法错误）"
+  fi
+done
+
+# 配置能被 source（不校验业务值，只看有没有把 shell 写坏）
+for c in config.conf config.conf.example; do
+  [ -f "$ROOT/$c" ] || continue
+  if ( . "$ROOT/$c" ) >/dev/null 2>&1; then
+    ok "$c 可解析"
+  else
+    bad "$c 无法被 sh source"
+  fi
+done
+
+# WebUI 构建产物：index.html 引用的 assets 必须都在
+if [ -f "$ROOT/webroot/index.html" ]; then
+  refs=$(grep -o 'assets/[A-Za-z0-9._-]*' "$ROOT/webroot/index.html" 2>/dev/null | sort -u)
+  if [ -z "$refs" ]; then
+    bad "webroot/index.html 没有 assets/ 引用（可能是旧单文件版）"
+  else
+    missing=0
+    for a in $refs; do
+      [ -f "$ROOT/webroot/$a" ] || { bad "index.html 引用了不存在的 webroot/$a"; missing=1; }
+    done
+    [ "$missing" = 0 ] && ok "webroot 资源引用完整"
+  fi
+fi
+
+for b in /system/bin/iptables /system/bin/ip; do
+  [ -x "$b" ] && ok "$b" || bad "缺 $b（模块运行时依赖）"
+done
+[ -x /system/bin/dnsmasq ] && ok "/system/bin/dnsmasq" \
+  || warn "没有 /system/bin/dnsmasq：域名统计的 DNS 代理起不来（L0/域名日志不受影响）"
+
+# ---------------------------------------------------------------- 运行时检查
+if [ "$LIVE" = "1" ]; then
+  echo "== 运行时检查"
+  if [ "$(id -u 2>/dev/null)" != "0" ]; then
+    warn "非 root，跳过运行时检查（用 su 跑 --live）"
+  else
+    PIDF=/data/local/tmp/auto_hotspot.pid
+    DPID=""
+    if [ -f "$PIDF" ]; then DPID=$(cat "$PIDF" 2>/dev/null); fi
+    if [ -n "$DPID" ] && kill -0 "$DPID" 2>/dev/null \
+       && tr '\0' ' ' < "/proc/$DPID/cmdline" 2>/dev/null | grep -q 'daemon.sh'; then
+      ok "守护运行中 pid=$DPID"
+    else
+      bad "守护没在跑（pid 文件: ${DPID:-空}）"
+    fi
+
+    # DNS 劫持目标 ↔ 实际监听
+    DNSPID=/data/local/tmp/ah_net/dns.pid
+    target=$(iptables -t nat -S PREROUTING 2>/dev/null \
+      | grep -F -- '--comment autohs-vpn' | grep 'dport 53' \
+      | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
+    if [ -z "$target" ]; then
+      warn "PREROUTING 里没有 DNS 劫持规则（VPN 共享可能没下发）"
+    else
+      ok "DNS 劫持目标 $target"
+      case "$target" in
+        *:5353)
+          # 指向本机代理时，代理必须真的活着且真的在监听
+          p=""
+          [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
+          if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
+             && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'dnsmasq'; then
+            ok "dns.pid → dnsmasq (pid=$p)"
+            port_hex=$(printf '%04X' 5353)
+            if command -v ss >/dev/null 2>&1; then
+              ss -lun 2>/dev/null | grep -q ':5353 ' && ok "5353 正在监听" || bad "5353 没有监听（客户端 DNS 会被黑洞）"
+            elif grep -qi ":$port_hex " /proc/net/udp 2>/dev/null; then
+              ok "5353 正在监听"
+            else
+              bad "5353 没有监听（客户端 DNS 会被黑洞）"
+            fi
+            a=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+            sleep 2
+            b=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+            if [ -n "$a" ] && [ -n "$b" ]; then
+              d=$((b - a))
+              if [ "$d" -lt 100 ]; then ok "dnsmasq CPU ${d} ticks/2s"
+              else bad "dnsmasq CPU ${d} ticks/2s（疑似 stdin 空转）"; fi
+            fi
+          else
+            bad "DNS 指向本机代理，但 dns.pid 不是活着的 dnsmasq（${p:-空}）"
+          fi
+          ;;
+        *)
+          warn "DNS 直连模式（$target），本机代理未参与"
+          ;;
+      esac
+    fi
+
+    if iptables -t nat -S PREROUTING 2>/dev/null | grep -qF -- '--comment autohs-vpn'; then
+      ok "VPN 共享规则存在"
+      ip rule 2>/dev/null | grep -q '^20400:' && ok "ip rule 20400（LAN 例外）" || warn "缺 ip rule 20400"
+      ip rule 2>/dev/null | grep -q '^20500:' && ok "ip rule 20500（进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
+    else
+      warn "没有 autohs-vpn 规则（VPN 共享未开启或未下发）"
+    fi
+  fi
+fi
+
+# ---------------------------------------------------------------- 汇总
+echo
+if [ "$fail" -eq 0 ]; then
+  echo "结果: 通过 $pass 项，失败 0 项 ✓"
+  exit 0
+fi
+echo "结果: 通过 $pass 项，失败 $fail 项 ✗"
+exit 1
