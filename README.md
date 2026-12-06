@@ -157,6 +157,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.38 | **Traffic switch is now fully live**: the daemon no longer caches `NETMON`; it calls `netmon.sh` every round and the script itself reads `config.conf` to decide. So the Devices master switch and the Config Traffic card both take effect **immediately in either direction, with no daemon restart** (before, if the daemon had started with `NETMON=0`, re-enabling needed a manual `ah restart`). Enabling now runs one `netmon tick` right away so the DNS proxy comes back at once |
 | 1.37 | **Traffic master switch on the Devices tab**: the Today-traffic card now has a `NETMON` master switch in its corner, so traffic collection can be toggled right there (turning it off stops the DNS proxy at once and freezes the numbers) without opening Config; the change is written back to `config.conf` with a backup. The Config tab Traffic card stays |
 | 1.36 | **More Config coverage + CLI + fix**: the WebUI Config tab gained three cards — **Airplane guard** (7 keys), **Traffic stats** (the four `NETMON` keys) and **Hotspot MAC** (`PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`) — and the VPN card now exposes `VPN_SHARE_DOH_IPS`. CLI gains `ah vpn usb on|off` (rewrites `config.conf` and re-applies immediately). **Fix**: `netmon dns off` used to delete every `DNAT` rule on the port by pattern, wiping vpnshare's `-m comment`-tagged DNS hijack rules too (client DNS black-hole); it now removes only its own untagged rules |
 | 1.35 | **New toggles in the WebUI**: options added after 1.26 that were never surfaced in the UI are now in Config → Hotspot over VPN — `VPN_SHARE_USB` (route USB-tethered traffic through the VPN too), `VPN_SHARE_LAN_SELF` (whether the phone can reach devices inside the hotspot) and `VPN_SHARE_BLOCK_DOH` (reject client DoH). Flip a switch instead of editing config.conf by hand. zh/ja/en + Latin, smoke-clean (no CJK residue) |
@@ -214,4 +215,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-06 (v1.37)*
+*Last updated: 2026-12-06 (v1.38)*

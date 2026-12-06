@@ -257,7 +257,12 @@ do_devact() {
         || { rm -f "$tmp"; echo "ERR 写入失败" ; exit 1; }
       cp -f "$f" "$f.bak.$(date +%m%d%H%M%S)" 2>/dev/null
       cat "$tmp" > "$f"; rm -f "$tmp"
-      [ "$v" = "0" ] && sh "$MOD/tools/netmon.sh" dns off >/dev/null 2>&1
+      if [ "$v" = "0" ]; then
+        sh "$MOD/tools/netmon.sh" dns off >/dev/null 2>&1
+      else
+        # 守护不再缓存 NETMON，这里立刻跑一轮让采集/DNS 代理当场恢复
+        sh "$MOD/tools/netmon.sh" tick >/dev/null 2>&1
+      fi
       echo "OK NETMON=$v" ;;
     *) echo "ERR 未知动作: $a" ; exit 2 ;;
   esac

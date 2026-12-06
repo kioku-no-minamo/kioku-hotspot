@@ -256,7 +256,9 @@ portfwd_apply() { [ "${PORTFWD_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/portfw
 portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1; }
 stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh" ] && sh "$MODDIR/tools/stats.sh" tick >/dev/null 2>&1; }
 # 流量统计：L0 每客户端 / L1 按域名（近似），见 tools/netmon.sh
-netmon_tick()   { [ "${NETMON:-1}" = "1" ] && [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" tick >/dev/null 2>&1; }
+# 不在守护里缓存 NETMON：netmon.sh 每轮自己读 config.conf 决定是否采集，
+# 这样「设备页/配置页」的开关（NETMON=0/1）实时生效，两个方向都不用重启守护。
+netmon_tick()   { [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" tick >/dev/null 2>&1; }
 # 关热点时立刻收掉 DNS 代理（DNAT 规则 + dnsmasq）；tick 里也会兜一次，这里是即时版
 netmon_dns_off() { [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" dns off >/dev/null 2>&1; }
 

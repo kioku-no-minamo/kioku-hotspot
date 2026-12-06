@@ -157,6 +157,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.38 | **流量统计开关改为完全实时**：守护不再缓存 `NETMON`，每轮都调 `netmon.sh`（脚本自己读 `config.conf` 判断是否采集）。于是「设备页总开关」和「配置页流量统计」两个方向都**立即生效、无需重启守护**（之前若守护启动时 `NETMON=0`，重新开启要手动 `ah restart`）。开启时 API 会立刻跑一轮 `netmon tick`，DNS 代理当场恢复 |
 | 1.37 | **流量统计总开关搬到设备页**：「设备」页顶部「今日流量」卡右上角新增 `NETMON` 总开关，就地开关流量采集（关闭会立即停 DNS 代理、数字定格），不用再翻到配置页；改动写回 `config.conf` 并自动备份。配置页的「流量统计」卡保留 |
 | 1.36 | **配置页继续补全 + CLI + 修复**：WebUI「配置」新增三张卡 —— **飞行模式守护**（7 项）、**流量统计**（`NETMON` 四个键）、**热点 MAC**（`PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`），并在「热点走 VPN」补上 `VPN_SHARE_DOH_IPS`。CLI 新增 `ah vpn usb on|off`（改 `config.conf` 并立即重下发，不用手改）。**修复**：`netmon dns off` 之前按端口整片删 `DNAT`，会把 vpnshare 带 `-m comment` 的 DNS 劫持规则一并删掉（客户端 DNS 黑洞）；现在只删自己插的、无注释的规则 |
 | 1.35 | **WebUI 补齐新配置**：把 1.26 之后新增、但界面里一直缺的开关补进「配置 → 热点走 VPN」——`VPN_SHARE_USB`（USB 网络共享是否一起走 VPN）、`VPN_SHARE_LAN_SELF`（手机能否访问热点内设备）、`VPN_SHARE_BLOCK_DOH`（是否拦截客户端 DoH）；三档开关直接切，不用再手改 config.conf。三语 + 拉丁语，冒烟无中文残留 |
@@ -214,4 +215,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-06（v1.37）*
+*最后更新：2026-12-06（v1.38）*
