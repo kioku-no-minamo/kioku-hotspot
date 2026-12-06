@@ -285,8 +285,19 @@ dns_spinning() {
 }
 
 dns_start() {
-  local ifc addr up want bad
+  local ifc addr up want bad alive
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
+  # VPN 共享没开时**不要**劫持客户端 DNS。代理的上游这时只会是 127.0.0.1，
+  # 代理一旦没跑起来/被停掉，客户端 DNS 就被黑洞 —— 这正是「关掉 VPN 共享后
+  # 热点能连、但上不了网」的形态。没有 VPN 时让客户端直接用系统 DNS（原生行为），
+  # 要强制保留代理可手动 `netmon.sh dns on`（NETMON_FORCE=1）。
+  if [ ! -f "$VPNSTATE" ] && [ "${NETMON_FORCE:-0}" != "1" ]; then
+    alive=0
+    dns_alive && alive=1
+    dns_stop
+    [ "$alive" = "1" ] && log "· no VPN sharing, DNS proxy + hijack withdrawn"
+    return 0
+  fi
   ifc=$(ap_iface)
   if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 热点不在：顺手清理
   addr=$(ap_addr "$ifc")
@@ -450,7 +461,7 @@ case "${1:-tick}" in
   report)  shift; report "${1:-1}" ;;
   dns)
     case "${2:-status}" in
-      on)  NETMON_DNS=1 dns_start; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
+      on)  NETMON_DNS=1 NETMON_FORCE=1; dns_start; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
       off) dns_stop; echo "dns proxy stopped" ;;
       *)   dns_status ;;
     esac ;;
