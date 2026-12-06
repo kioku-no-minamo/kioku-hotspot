@@ -115,15 +115,24 @@ acct_ensure() {
 
 # ---------------------------------------------------------------- L1：按 IP 计流
 tick_flows() {
-  local ifc addr pre day
+  local ifc addrs alias addr pre day
   ifc=$(ap_iface); [ -z "$ifc" ] && return 0
-  addr=$(ap_addr "$ifc"); [ -z "$addr" ] && return 0
+  # 客户端网段 ≠ 别名网段：ap_addr() 会优先返回别名 192.168.1.1，
+  # 但 DHCP 发给客户端的是 ROM tethering 的 172.x/192.x。这里挑「非别名」那个，
+  # 否则只认别名网段 → 客户端流量全漏、手机侧流量反被算成「其它」。
+  addrs=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+  alias=${PHONE_ALIAS_IP:-192.168.1.1}
+  addr=""
+  for a in $addrs; do [ "$a" != "$alias" ] && { addr=$a; break; }; done
+  [ -z "$addr" ] && addr=$(echo "$addrs" | head -1)
+  [ -z "$addr" ] && return 0
   pre=$(subnet_of "$addr")
   day=$(date +%Y-%m-%d)
   [ -r /proc/net/nf_conntrack ] || return 0
-  awk -v ST="$DIR/ct.state" -v DAY="$DIR/ip-$day.tsv" -v PRE="$pre" '
+  awk -v ST="$DIR/ct.state" -v DAY="$DIR/ip-$day.tsv" -v PRE="$pre" \
+      -v AIP="$addr" -v ALIAS="$alias" -v KEEP=40 '
     BEGIN {
-      while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3] }
+      while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3]; last_a[a[1]] = a[4] + 0 }
       close(ST)
       while ((getline l < DAY) > 0) { split(l, a, "\t"); dtx[a[1]] = a[2]; drx[a[1]] = a[3] }
       close(DAY)
@@ -132,26 +141,34 @@ tick_flows() {
       n = 0; delete f
       for (i = 1; i <= NF; i++) {
         if ($i ~ /^src=/)   { n++; f[n, "src"] = substr($i, 5) }
-        if ($i ~ /^sport=/) f[n, "sp"] = substr($i, 7)
+        if ($i ~ /^sport=/) f[n, "sp"]  = substr($i, 7)
         if ($i ~ /^dst=/)   f[n, "dst"] = substr($i, 5)
-        if ($i ~ /^dport=/) f[n, "dp"] = substr($i, 7)
-        if ($i ~ /^bytes=/) f[n, "b"]  = substr($i, 7) + 0
+        if ($i ~ /^dport=/) f[n, "dp"]  = substr($i, 7)
+        if ($i ~ /^bytes=/) f[n, "b"]   = substr($i, 7) + 0
       }
       if (n < 2) next
-      if (index(f[1, "src"], PRE) != 1) next      # 只算热点侧发起的
+      if (index(f[1, "src"], PRE) != 1) next          # 只算热点客户端发起的
+      peer = f[1, "dst"]
+      # 本地/私网对端不是域名流量：别把手机自己（别名、AP 地址）或客户端互访
+      # 算进「其它」，否则一个错网段就能把榜刷成几十 GB
+      if (peer == AIP || peer == ALIAS || index(peer, PRE) == 1) next
       key = $3 ":" f[1, "src"] ":" f[1, "sp"] "-" f[1, "dst"] ":" f[1, "dp"]
       ob = f[1, "b"]; rb = f[2, "b"]
+      dt = 0; dr = 0
       if (key in last_t) {
         if (ob >= last_t[key] && rb >= last_r[key]) { dt = ob - last_t[key]; dr = rb - last_r[key] }
-        else { dt = ob; dr = rb }
-      } else { dt = ob; dr = rb }
-      cur_t[key] = ob; cur_r[key] = rb
-      peer = f[1, "dst"]
+        else { dt = ob; dr = rb }                     # conntrack 重建 → 计数归零，按新流算
+      }
+      # 第一次见到某条流：只落基线、不计增量。之前 state 一丢就把整量重加一遍，
+      # 长连接能把「其它」刷到几十 GB。
+      cur_t[key] = ob; cur_r[key] = rb; seen[key] = 1
       dtx[peer] += dt; drx[peer] += dr
     }
     END {
       printf "" > ST
-      for (k in cur_t) printf "%s %s %s\n", k, cur_t[k], cur_r[k] > ST
+      for (k in cur_t) printf "%s %s %s 0\n", k, cur_t[k], cur_r[k] > ST
+      # 暂时没出现的流保留基线（最多 KEEP 轮），避免一次抖动就重置增量
+      for (k in last_t) if (!(k in seen)) { ag = last_a[k] + 1; if (ag <= KEEP) printf "%s %s %s %d\n", k, last_t[k], last_r[k], ag > ST }
       close(ST)
       printf "" > DAY
       for (p in dtx) printf "%s\t%s\t%s\n", p, dtx[p], drx[p] > DAY
@@ -339,6 +356,7 @@ report() {
   if [ -f "$DIR/ip-$day.tsv" ] && [ -f "$DIR/dns.tsv" ]; then
     awk -F'\t' '
       FNR == NR { ip2dom[$1] = $2; next }
+      $1 ~ /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ { next }
       { dom = ($1 in ip2dom) ? ip2dom[$1] : "其它"; up[dom] += $2; down[dom] += $3 }
       END { for (d in up) printf "dom|%s|%s|%s\n", d, up[d], down[d] }
     ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -30
