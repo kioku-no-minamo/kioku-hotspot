@@ -131,6 +131,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 │   ├── portfwd.sh       port forwarding (nat DNAT + FORWARD accept)
 │   ├── stats.sh         per-day totals: duration / sessions / peak / power / max temperature
 │   ├── netmon.sh        traffic stats: per-client bytes + approximate per-domain ranking
+│   ├── diy.sh           manual soft-AP stack (no system_server); `ah diy`
 │   ├── backup.sh        config backup / restore
 │   ├── notify.sh        persistent notification (broadcast to the app) + suppress the system hotspot notification
 │   ├── ui.sh            open the WebUI (equivalent to tapping the launcher icon)
@@ -156,6 +157,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.34 | **DNS proxy teardown + DIY soft-AP fallback**: when the hotspot goes down the DNS proxy (its two `DNAT` rules and the `dnsmasq` behind them) is now torn down by *destination port* instead of by interface name — the old path asked for `ap_iface` first, and once `wlan2` was gone it could never match, so the rules and the process survived until the next reboot. The proxy is also dropped the moment `disable_hotspot` runs (`netmon dns off`), and when `NETMON` is turned off. The upstream DNS read from the VPN state file is strictly validated now: empty/`auto` → `127.0.0.1`, but anything that is not a valid IPv4 (a route-table number like `1068`, `1.2.3.4:53`, IPv6) means *no proxying* plus one de-duplicated log line, instead of pointing clients at a server that does not exist; and `dnsmasq` is checked alive after start before any rule is installed (a rule with a dead proxy black-holes every client's DNS). Also new: `tools/diy.sh` — a manual soft-AP stack (`iw` + `hostapd` + system `dnsmasq` + `iptables`) that needs no `system_server`, for when TetheringManager and `cmd wifi` are both dead; the interface is `ap0` so the daemon, allow-list, portal and alias logic apply unchanged. Manual-only, never auto-started. See [14](docs/14-portability.md), [15 §6](docs/15-advanced.md) |
 | 1.33 | **Stable gateway MAC**: Android's SoftAP defaults to `MacRandomizationSetting = 2` (NON_PERSISTENT), so every hotspot start rebuilds the netdev with a fresh random MAC (on this device even the ifindex changes). Since the alias `192.168.1.1` is bound to that MAC, a client sees "the gateway IP changed its MAC" and 火绒 / 360 raise an ARP-spoofing alarm ("gateway spoofing"). New `tools/apmac.sh` (status / on / off / apply) switches the value in `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml` to `1` (PERSISTENT), and `post-fs-data.sh` applies it early — Wi-Fi reads that file once at service start. The write goes through "temp file + `cat`" rather than `sed -i` so the owner and the `apex_system_server_data_file` label survive. Runtime fallback `ap_pin_mac()` still tries `ip link set address` for drivers that allow it (this one answers 524). Also: the alias is skipped—with one log line—when another interface already uses the same /24, which would otherwise be real ARP spoofing on a shared LAN. New `PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`, see [11.16](docs/07-troubleshooting.md) |
 | 1.31 | **About card and docs**: the Config tab got an "About" card with the project name `kioku-hotspot`, version, author and repository URL (copy button), and the WebUI `<title>` carries the project name too. The module zip now ships `README.md` (three languages) and `docs/`, so the installed module directory is self-documenting instead of scripts-only |
 | 1.30 | **Theme fixes**: ① `auto` never followed the system — the manager's injected Monet palette is a light set, which overrode the `prefers-color-scheme: dark` fallback. Now auto forces `data-theme=dark` when the system is dark, keeps Monet dynamic colour when it is light, and listens for system changes. ② The top-bar button was a **power icon**, so nobody could tell it was the theme switch — it now shows sun/moon/auto per mode. ③ The Control tab gained an "Appearance" card with Auto / Light / Dark chips |
@@ -209,4 +211,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-05 (v1.33)*
+*Last updated: 2026-12-06 (v1.34)*

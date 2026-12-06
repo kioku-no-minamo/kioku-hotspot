@@ -131,6 +131,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 │   ├── portfwd.sh       端口转发（nat DNAT + FORWARD 放行）
 │   ├── stats.sh         按天累计：时长 / 会话 / 峰值 / 耗电 / 最高温
 │   ├── netmon.sh        流量统计：每客户端字节 + 按域名近似排行
+│   ├── diy.sh           手工软 AP 兜底栈（不需要 system_server）；`ah diy`
 │   ├── backup.sh        配置备份 / 恢复
 │   ├── notify.sh        常驻通知（广播给 App 画）+ 压掉系统热点通知
 │   ├── ui.sh            打开 WebUI（等价于点桌面图标）
@@ -156,6 +157,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.34 | **DNS 代理收尸 + 手工软 AP 兜底**：热点关闭时，DNS 代理（两条 `DNAT` 规则 + 背后的 `dnsmasq`）现在按**目标端口**收掉，而不是按接口名 —— 旧写法先取 `ap_iface`，`wlan2` 一消失就永远匹配不上，规则与进程会残留到下次开机。现在 `disable_hotspot` 当场调 `netmon dns off`，`NETMON` 关掉时也清理。VPN 状态文件里的上游 DNS 改为严格校验：空/`auto` → `127.0.0.1`，但任何非合法 IPv4（路由表号 `1068`、`1.2.3.4:53`、IPv6）都**不代理**并记一行去重日志，而不是把客户端指向一个不存在的服务器；`dnsmasq` 起完复查存活才插规则（规则在而代理死 = 热点里所有客户端 DNS 全挂）。另新增 `tools/diy.sh`：手工软 AP 栈（`iw` + `hostapd` + 系统 `dnsmasq` + `iptables`），不依赖 `system_server`，用于 TetheringManager 与 `cmd wifi` 同时失效的场合；接口名 `ap0`，守护/白名单/门户/别名逻辑原样适用，纯手动、不自启。详见 [14](docs/14-portability.md) 与 [15 §6](docs/15-advanced.md) |
 | 1.33 | **固定网关 MAC**：Android 的 SoftAP 默认 `MacRandomizationSetting = 2`（NON_PERSISTENT），每次开热点都会重建 netdev 并掷一枚新的随机 MAC（这台机器连 ifindex 都变）。而别名 `192.168.1.1` 就钉在这张脸上，客户端看到的永远是"网关 IP 的 MAC 变了"，火绒 / 360 于是按 ARP 欺骗报了"网关欺骗"。新增 `tools/apmac.sh`（status / on / off / apply），把 `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml` 里的值改成 `1`（PERSISTENT），由 `post-fs-data.sh` 在开机早期执行 —— Wi-Fi 服务只在启动时读一次这个文件。写入走"临时文件 + `cat` 覆盖"而不是 `sed -i`，为的是保住属主与 `apex_system_server_data_file` 上下文。运行期兜底 `ap_pin_mac()` 仍会试 `ip link set address`（驱动放行的机型直接生效，这台回 524）。另外：别的接口已有同 /24 地址时跳过别名并记一行日志，否则那才是共享局域网里真的 ARP 欺骗。新增 `PHONE_AP_MAC_STABLE` / `PHONE_AP_MAC`，详见 [11.16](docs/07-troubleshooting.md) |
 | 1.31 | **关于卡与文档**：「配置」页底部新增「关于」—— 项目名 `kioku-hotspot`、版本、作者、仓库地址（可一键复制），WebUI 的 `<title>` 也带上了项目名；模块包现在随附 `README.md`（三语）与 `docs/`，装完在模块目录里就能翻文档（之前只有脚本，没有任何说明） |
 | 1.30 | **修主题**：①`auto` 之前不跟随系统 —— 管理器注入的 Monet 色是浅色一套，把 `prefers-color-scheme: dark` 的 fallback 盖掉了；现在 auto 在系统深色时强制 `data-theme=dark`，系统浅色则保留 Monet 动态取色，并监听系统切换实时更新。②顶栏那颗按钮原来是**电源图标**，看不出是主题开关——现在按模式显示太阳/月亮/自动。③控制页新增「外观」卡，自动/浅色/深色三档直接点，不用猜按钮 |
@@ -209,4 +211,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-05（v1.33）*
+*最后更新：2026-12-06（v1.34）*

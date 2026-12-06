@@ -83,6 +83,19 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/forceap.sh on'   # ⑤ 手动开�
 
 前 4 条正常、第 5 条能开热点 → 基本可跑；再用 `ah status` 看实际温度读数，据此调整 `MAX_BATTERY_TEMP_C` / `MAX_SKIN_TEMP_C` / `MAX_DIE_TEMP_C`。
 
+## 手工软 AP 兜底（system_server 失效时）
+
+framework 的两条开热点路径（`TetheringManager`、`cmd wifi start-softap`）最终都落在 `system_server` 里。`system_server` 挂掉时它们同时失效，但热点"活着"其实不需要它 —— `hostapd`、`dnsmasq`、内核转发都是独立进程，缺的只是"开"这个动作。
+
+`tools/diy.sh`（`ah diy status|on|off`）用系统自带二进制补上这个动作：`iw` 建 `ap0` + `/vendor/bin/hw/hostapd` + 系统 `dnsmasq` + `iptables` 转发/NAT，零外部依赖。
+
+- 接口刻意命名 `ap0`：`daemon.sh` / `clients.sh` / `portal.sh` 的 `ap_iface()` 匹配 `ap[0-9]+` 且要求 `state UP`，因此守护会认为热点已在跑、不再拉第二套，白名单、受限提示页、固定别名全部自动适用，`daemon.sh` 一行未改；
+- 与框架热点互斥：框架 AP 在跑时 `on` 直接拒绝（两个 AP 会抢 `192.168.1.1` 别名和客户端列表），`--force` 为测试模式；
+- 清理按特征而非按记忆：`off` 用 `while iptables -C ...; do -D; done` 逐条拆除，被 `kill -9` 打断或状态文件丢失也能自愈；
+- **纯手动**：不参与温度/电量/位置判定，不设开机自启，不下发 IPv6（客户端仅 v4）。
+
+已知限制：`--force` 测试模式下 `dnsmasq` 可能绑不上 `udp/67`（framework tethering 的 DHCP 仍占用该端口）；依赖 KernelSU/APatch 的 `su` 域为 permissive（实测 `avc denied { ioctl }` 但放行），策略收紧后 `hostapd` 可能起不来。
+
 ## 已知不可移植项
 
 | 功能 | 依赖 | 说明 |

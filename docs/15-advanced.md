@@ -325,14 +325,15 @@ sh tools/netmon.sh reset         # 清空当天的统计
 
 - 客户端开了 DoH / DoT 时，域名统计看不到它的查询，那部分流量会落到「其它」；
 - 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以设 `NETMON_ACCT=0` 只留 L0；
-- 这台 dnsmasq 是**我们自己的**，netd 那台仍然负责正常的网络解析，两者端口不同（5353 vs 53）。
+- 这台 dnsmasq 是**我们自己的**，netd 那台仍然负责正常的网络解析，两者端口不同（5353 vs 53）；
+- 热点关闭时按**目标端口 5353** 收掉两条 `DNAT` 规则与 `dnsmasq`（不依赖接口名），`dnsmasq` 起完复查存活才插规则，上游 DNS 不是合法 IPv4 时宁可不代理（详见 1.34 变更）。
 
 ## 与守护的集成
 
 | 时机 | 动作 |
 | :--- | :--- |
 | 每轮循环（热点在跑） | `clients apply`、`portfwd apply`（幂等，规则不变则不动） |
-| 热点关闭 | `clients clear`、`portfwd clear` |
+| 热点关闭 | `clients clear`、`portfwd clear`、`netmon dns off`（按端口收掉 DNS 代理） |
 | 每轮 | `stats tick` |
 | 白名单开 + 有被拒设备 | 下 `AH_PORTAL` nat 链并 `portal.sh start`；条件不成立时整条链拆掉 |
 | 强制模式分支 | 同上（同样保证策略与统计生效） |

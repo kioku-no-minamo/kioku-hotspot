@@ -17,6 +17,7 @@ ah loc [raw|map]      # 定位
 ah clients            # 已连客户端（MAC/信号）+ 邻居 IP
 ah ap                 # AP 配置
 ah pcip [MAC]         # 查某设备当前 IP
+ah diy status|on|off  # 手工软 AP 栈（不需要 system_server）
 ah help
 ```
 
@@ -29,6 +30,7 @@ ah help
 | `ah pcip` | `su -c 'sh tools/pcip.sh'` |
 | `ah loc` | `su 1000 -c /data/local/tmp/getloc.sh` |
 | `ah status` | `tools/status.sh` 的扩展版（多了客户端数量/机身温度/定位摘要） |
+| `ah diy status\|on\|off` | `su -c 'sh tools/diy.sh status\|on\|off'`（手工软 AP，见 [14](14-portability.md)） |
 
 ## 6.0 强制模式（忽略所有条件）
 
