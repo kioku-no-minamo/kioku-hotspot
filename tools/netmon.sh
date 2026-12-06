@@ -285,19 +285,14 @@ dns_spinning() {
 }
 
 dns_start() {
-  local ifc addr up want bad alive
+  local ifc addr up want bad
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
-  # VPN 共享没开时**不要**劫持客户端 DNS。代理的上游这时只会是 127.0.0.1，
-  # 代理一旦没跑起来/被停掉，客户端 DNS 就被黑洞 —— 这正是「关掉 VPN 共享后
-  # 热点能连、但上不了网」的形态。没有 VPN 时让客户端直接用系统 DNS（原生行为），
-  # 要强制保留代理可手动 `netmon.sh dns on`（NETMON_FORCE=1）。
-  if [ ! -f "$VPNSTATE" ] && [ "${NETMON_FORCE:-0}" != "1" ]; then
-    alive=0
-    dns_alive && alive=1
-    dns_stop
-    [ "$alive" = "1" ] && log "· no VPN sharing, DNS proxy + hijack withdrawn"
-    return 0
-  fi
+  # 注意：**不能**因为没有 VPN 就撤掉代理。Android 的 dns_tether 只监听
+  # 127.0.0.1 和 AP 的主地址（每次热点重启都会变的 10.x/172.x），**不监听**
+  # 模块自己加的固定别名 192.168.1.1。客户端只要拿的是别名网段（静态 IP，
+  # 或热点重启后没续租的旧 DHCP 地址），它的 DNS 就只能由这个代理应答；
+  # 撤掉代理 = 这些客户端 DNS 直接超时（2026-12-06 23:07 实测）。
+  # 没有 VPN 时代理的上游是 127.0.0.1（dns_tether），不经过隧道但照常解析。
   ifc=$(ap_iface)
   if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 热点不在：顺手清理
   addr=$(ap_addr "$ifc")
