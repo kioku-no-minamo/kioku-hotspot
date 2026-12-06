@@ -67,6 +67,11 @@ cat <<'HELP'
     vpn off           立即撤销共享，并临时禁用自动模式（重启失效）
     vpn log [N]       只看 [vpn] 日志（默认 20 行）
 
+  兜底（没有 system_server 时）
+    diy status        手工软 AP 栈状态（不需要 system_server）
+    diy on            启用手工软 AP（框架热点在跑时会拒绝，--force 为测试模式）
+    diy off           关闭手工软 AP（幂等清理，跑两次也安全）
+
   ah help             本帮助
 HELP
 }
@@ -227,6 +232,7 @@ EOF
     echo
     echo "  $_m"
     ;;
+  diy)      shift; su -c "sh $MOD/tools/diy.sh $*" ;;
   help|-h|--help|"") usage ;;
   *) echo "未知命令: $1" >&2; echo; usage; exit 2 ;;
 esac
