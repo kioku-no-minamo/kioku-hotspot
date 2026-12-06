@@ -327,6 +327,7 @@ case "$1" in
   vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
+  netdet)   shift; sh "$MOD/tools/netmon.sh" detail "$@" ;;
   wifi)     do_wifi ;;
   about)    do_about ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;

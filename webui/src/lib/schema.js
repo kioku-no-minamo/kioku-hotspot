@@ -97,6 +97,8 @@ export const SCHEMA = [
       hint: '让 netmon 打开 nf_conntrack_acct；关掉域名排行只剩域名没有流量。' },
     { k: 'NETMON_KEEP_DAYS', label: '记录保留天数', unit: '天', type: 'int',
       hint: '流量记录保留天数。' },
+    { k: 'NETMON_DETAIL', label: '行明细（点击查看）', type: 'bool', def: '0',
+      hint: '开启后，域名行和「其它」可以点开看 IP 明细（默认关）。' },
   ]},
   { id: 'apmac', title: '热点 MAC', items: [
     { k: 'PHONE_AP_MAC_STABLE', label: '固定 AP MAC', type: 'bool', def: '1',

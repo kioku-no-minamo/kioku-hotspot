@@ -873,11 +873,43 @@ function netHero() {
 
 const DOM_TOP = 10;      // 默认只展开这么多条，其余点开再看
 
+async function toggleDomDet(d) {
+  if (S.domDetKey === d) { S.domDetKey = null; S.domDetRows = []; paint(); return; }
+  S.domDetKey = d; S.domDetRows = []; S.domDetLoading = true; paint();
+  const kind = d === '其它' ? 'other' : 'dom';
+  try {
+    const out = await A.netdet(kind, kind === 'dom' ? d : '');
+    S.domDetRows = String(out).split('\n').filter(Boolean).map((l) => {
+      const p = l.split('|');
+      return p[0] === 'ip' ? [p[1], +p[2] || 0, +p[3] || 0] : null;
+    }).filter(Boolean);
+  } catch { S.domDetRows = []; }
+  S.domDetLoading = false; paint();
+}
+
+function domDetail(d) {
+  const cap = d === '其它' ? t('未映射的 IP') : t('解析到的 IP');
+  const rows = S.domDetRows || [];
+  return html`<div style="padding:2px 0 10px 12px">
+    <div class="small muted" style="margin-bottom:4px">${cap}</div>
+    ${S.domDetLoading
+      ? html`<div class="small muted">${t('读取中…')}</div>`
+      : (rows.length
+        ? rows.map(([ip, up, down]) => html`
+            <div class="row" style="justify-content:space-between;gap:10px;padding:2px 0">
+              <span class="mono small">${ip}</span>
+              <span class="small muted">${t(`下行 ${fmtSize(down)} · 上行 ${fmtSize(up)}`)}</span>
+            </div>`)
+        : html`<div class="small muted">${t('无明细')}</div>`)}
+  </div>`;
+}
+
 function netDomains() {
   if (!S.net) return nothing;
   const n = S.net;
   const shown = S.domAll ? n.dom : n.dom.slice(0, DOM_TOP);
   const more = n.dom.length > DOM_TOP;
+  const detailOn = String(cfgVal('NETMON_DETAIL', '0')) === '1';
   return html`
     <div class="card">
       <div class="card-head">
@@ -886,10 +918,12 @@ function netDomains() {
       </div>
       ${n.dom.length
         ? shown.map(([d, up, down]) => html`
-            <div class="kv net-row">
-              <span class="k mono">${d}</span>
+            <div class="kv net-row ${detailOn ? 'clickable' : ''}"
+              @click=${detailOn ? () => toggleDomDet(d) : undefined}>
+              <span class="k mono">${d}${detailOn ? (S.domDetKey === d ? ' ▾' : ' ▸') : ''}</span>
               <span class="v">${t(`下行 ${fmtSize(down)} · 上行 ${fmtSize(up)}`)}</span>
-            </div>`)
+            </div>
+            ${detailOn && S.domDetKey === d ? domDetail(d) : nothing}`)
         : html`<p class="small muted" style="margin:0">${t('还没有数据。')}</p>`}
       ${more
         ? html`<md-text-button @click=${() => { S.domAll = !S.domAll; paint(); }}>

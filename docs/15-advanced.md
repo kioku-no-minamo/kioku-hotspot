@@ -311,6 +311,7 @@ sh tools/netmon.sh reset         # 清空当天的统计
 | `NETMON_DNS` | `1` | 是否做域名级统计（会多一个常驻 dnsmasq） |
 | `NETMON_ACCT` | `1` | 是否让 netmon 打开内核 `nf_conntrack_acct`（L1 的字节来源；只写 1，不写 0） |
 | `NETMON_KEEP_DAYS` | `30` | 日文件保留天数 |
+| `NETMON_DETAIL` | `0` | `1` = 域名/「其它」行可点开看 IP 明细 |
 
 > 这四项也在 WebUI「配置 → 流量统计」里；「设备」页「今日流量」卡右上还有 `NETMON` 总开关，可就地开关；守护不缓存该值，**两个方向都即时生效、无需重启**。
 

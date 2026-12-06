@@ -20,6 +20,9 @@ export async function api(sub, arg) {
 export const lastLine = (txt) =>
   String(String(txt || '').trim().split('\n').filter(Boolean).pop() || '').replace(/^ERR\s+/, '');
 
+/** 域名/其它 明细（kind=dom|other, arg=域名） */
+export const netdet = (kind, arg) => api('netdet', [kind, arg].filter(Boolean).join(' '));
+
 /** devact 动作 */
 export const devact = (...parts) => apiRaw('devact', parts.filter(Boolean).join(' '));
 

@@ -387,6 +387,31 @@ dns_status() {
 }
 
 
+# 明细钻取：某域名解析到的 IP / 「其它」里未映射的公网 IP，各自 up/down
+detail() {
+  local day kind arg dn
+  day=$(date +%Y-%m-%d)
+  kind="${1:-}"; arg="${2:-}"
+  [ -f "$DIR/ip-$day.tsv" ] || return 0
+  dn="$DIR/dns.tsv"; [ -f "$dn" ] || dn=/dev/null
+  case "$kind" in
+    dom)
+      [ -f "$DIR/dns.tsv" ] || return 0
+      awk -F'\t' -v want="$arg" '
+        FNR == NR { ip2dom[$1] = $2; next }
+        { if (($1 in ip2dom) && ip2dom[$1] == want) printf "ip|%s|%s|%s\n", $1, $2, $3 }
+      ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
+      ;;
+    other)
+      awk -F'\t' '
+        FNR == NR { known[$1] = 1; next }
+        $1 ~ /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ { next }
+        !($1 in known) { printf "ip|%s|%s|%s\n", $1, $2, $3 }
+      ' "$dn" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
+      ;;
+  esac
+}
+
 case "${1:-tick}" in
   tick)
     [ "$NETMON" = "1" ] || exit 0
@@ -423,6 +448,7 @@ case "${1:-tick}" in
     echo "流        $(wc -l < "$DIR/ip-$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 个对端 IP"
     echo "域名映射  $(cut -f2 "$DIR/dns.tsv" 2>/dev/null | sort -u | wc -l) 个域名"
     dns_status ;;
+  detail)  shift; detail "$@" ;;
   reset) rm -f "$DIR"/*.tsv "$DIR"/state "$DIR"/ct.state; echo "已清空" ;;
   *) echo "用法: netmon.sh tick|report [天]|dns on|off|status|acct on|off|status|reset" >&2; exit 2 ;;
 esac

@@ -249,3 +249,5 @@ md-icon svg { width: 24px; height: 24px; display: block; fill: currentColor; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+.net-row.clickable{cursor:pointer}
+.net-row.clickable:hover{background:var(--md-sys-color-surface-container-high)}
