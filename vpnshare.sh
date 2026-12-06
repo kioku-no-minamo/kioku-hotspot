@@ -271,7 +271,7 @@ vs_state() {
   fi
 }
 
-vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_dns_mode)"; }
+vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_dns_mode)/$VPN_SHARE_USB/$VPN_SHARE_LAN_SELF"; }
 
 # ---------------- 下发 / 撤销 ----------------
 
@@ -609,6 +609,21 @@ vs_detect() {
   echo "IPv6 链      : $($IPT6 -S tetherctrl_FORWARD >/dev/null 2>&1 && echo 存在 || echo 不存在)"
 }
 
+# 改 config.conf 里的单个键（保注释/顺序；存在则替换，不存在则追加）。
+# 用临时文件 + cat 覆盖，保住 inode / 属主 / SELinux 上下文。
+vs_setkey() {
+  local k="$1" v="$2" f="$MODDIR/config.conf" tmp
+  [ -f "$f" ] || { echo "找不到 $f" >&2; return 1; }
+  tmp="$f.new.$$"
+  awk -v k="$k" -v v="$v" '
+    $0 ~ ("^" k "=") { print k "=" v; done=1; next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' "$f" > "$tmp" || { rm -f "$tmp"; return 1; }
+  cp -f "$f" "$f.bak.$(date +%m%d%H%M%S)" 2>/dev/null
+  cat "$tmp" > "$f" && rm -f "$tmp"
+}
+
 case "${1:-status}" in
   on)
     rm -f "$OFF_FLAG"
@@ -640,8 +655,21 @@ case "${1:-status}" in
   log)
     grep -F '[vpn]' "$LOG" 2>/dev/null | tail -n "${2:-20}"
     ;;
+  usb)
+    case "${2:-}" in
+      on|1|enable)   nv=1 ;;
+      off|0|disable) nv=0 ;;
+      *) echo "用法: ah vpn usb on|off"; exit 2 ;;
+    esac
+    vs_setkey VPN_SHARE_USB "$nv" || { echo "写入 config.conf 失败"; exit 1; }
+    VPN_SHARE_USB=$nv
+    rm -f "$OFF_FLAG"
+    vs_log "· VPN_SHARE_USB set to $nv via CLI"
+    if vs_apply; then echo "VPN_SHARE_USB=$nv  状态: $(vs_state)"
+    else echo "VPN_SHARE_USB=$nv（当前未下发规则，见日志 / ah vpn detect）"; fi
+    ;;
   *)
-    echo "用法: sh vpnshare.sh on|off|toggle|status|detect|ensure|teardown|log [N]"
+    echo "用法: sh vpnshare.sh on|off|toggle|usb on|off|status|detect|ensure|teardown|log [N]"
     exit 2
     ;;
 esac

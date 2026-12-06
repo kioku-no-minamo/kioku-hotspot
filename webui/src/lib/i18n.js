@@ -333,6 +333,37 @@ const DICT = {
      '本日の通信記録だけを削除します（config.conf とログはそのまま）。'],
   '正在清空…': ['Clearing…','消去中…'], '其它': ['Other','その他'],
 
+  '飞行模式守护': ['Airplane guard','機内モードガード'],
+  '接管飞行模式': ['Handle airplane mode','機内モードを引き継ぐ'],
+  '打开飞行模式时接管：关热点并关 Wi-Fi/蓝牙/移动数据，优先级高于强制模式。': ['Takes over when airplane mode turns on: closes the hotspot and turns off Wi-Fi/Bluetooth/mobile data. Higher priority than force mode.','機内モードがオンになると引き継ぎます：ホットスポットを閉じ、Wi-Fi／Bluetooth／モバイルデータをオフにします。強制モードより優先。'],
+  '飞行模式时关热点': ['Close hotspot in airplane mode','機内モード時にホットスポットを停止'],
+  '飞行模式时关掉热点（含手动打开的）。关 = 只关射频、不碰热点。': ['Close the hotspot in airplane mode, including a manually opened one. Off = only radios, do not touch the hotspot.','機内モード時にホットスポットを停止（手動起動も含む）。オフ＝無線のみ、ホットスポットは触らない。'],
+  '飞行模式时关 Wi-Fi': ['Close Wi-Fi in airplane mode','機内モード時に Wi-Fi を停止'],
+  '飞行模式时关闭 Wi-Fi 射频（否则守护为了定位会自己打开）。': ['Turn the Wi-Fi radio off in airplane mode, otherwise the daemon may re-enable it for location.','機内モード時に Wi-Fi 無線を停止（さもないと測位のためデーモンが再度オンにします）。'],
+  '飞行模式时关蓝牙': ['Close Bluetooth in airplane mode','機内モード時に Bluetooth を停止'],
+  '飞行模式时关闭蓝牙。': ['Turn Bluetooth off in airplane mode.','機内モード時に Bluetooth を停止。'],
+  '飞行模式时关移动数据': ['Close mobile data in airplane mode','機内モード時にモバイルデータを停止'],
+  '飞行模式时关闭移动数据。': ['Turn mobile data off in airplane mode.','機内モード時にモバイルデータを停止。'],
+  '离开后恢复射频': ['Restore radios on exit','解除時に無線を復元'],
+  '离开飞行模式后，按进入前的快照恢复 Wi-Fi/蓝牙/移动数据。': ['After leaving airplane mode, restore Wi-Fi/Bluetooth/mobile data to the state before entering.','機内モード解除後、入る前のスナップショットに従って Wi-Fi／Bluetooth／モバイルデータを復元。'],
+  '离开后恢复手动热点': ['Restore manual hotspot on exit','解除時に手動ホットスポットを復元'],
+  '进入前是你手动开的热点，离开后自动帮你重新打开。': ['If you opened the hotspot manually before entering, reopen it after leaving.','入る前に手動で起動していたホットスポットを、解除後に自動で再度オンにします。'],
+  '流量统计': ['Traffic stats','通信量統計'],
+  '统计客户端流量': ['Count client traffic','クライアント通信量を計測'],
+  '统计热点客户端的流量（「设备」页的流量）。0 = 完全不采集。': ['Count client traffic, shown on the Devices tab. 0 = do not collect at all.','クライアントの通信量を計測（「デバイス」タブの通信量）。0＝一切収集しない。'],
+  '按域名统计': ['Per-domain stats','ドメイン別統計'],
+  '额外做按域名的近似统计（多一台只做记录的 dnsmasq）。': ['Also approximate per-domain stats, using one extra dnsmasq that only records.','ドメイン別の概算統計も行う（記録専用の dnsmasq を 1 台追加）。'],
+  '内核 conntrack 计费': ['conntrack accounting','conntrack 会計'],
+  '让 netmon 打开 nf_conntrack_acct；关掉域名排行只剩域名没有流量。': ['Have netmon enable nf_conntrack_acct. Without it the domain list has names but no bytes.','netmon に nf_conntrack_acct を有効化させます。オフだとドメイン一覧に通信量が付きません。'],
+  '记录保留天数': ['Keep days','保持日数'],
+  '流量记录保留天数。': ['How many days of traffic records to keep.','通信記録を保持する日数。'],
+  '热点 MAC': ['Hotspot MAC','ホットスポット MAC'],
+  '固定 AP MAC': ['Stable AP MAC','AP MAC を固定'],
+  '固定热点 AP 的 MAC；关掉则每次开热点随机（电脑可能把网关当 ARP 欺骗）。': ['Keep the AP MAC stable. Off = random each start, so a PC may flag the gateway as ARP spoofing.','AP の MAC を固定します。オフ＝起動ごとにランダム（PC がゲートウェイを ARP 詐称と誤検知することがあります）。'],
+  '指定 MAC': ['Fixed MAC','固定 MAC'],
+  '留空 = 自动持久化随机。指定则用它（形如 aa:bb:cc:dd:ee:ff）。': ['Empty = persistent random. Otherwise use this value, e.g. aa:bb:cc:dd:ee:ff.','空＝永続ランダム。指定するとその値を使います（例 aa:bb:cc:dd:ee:ff）。'],
+  'DoH 地址列表': ['DoH addresses','DoH アドレス'],
+  '需要关注的公共 DoH 地址，空格分隔；BLOCK_DOH=1 时这些 443 会被 REJECT。': ['Public DoH addresses to watch, space-separated. With BLOCK_DOH=1 their 443 is rejected.','監視する公開 DoH アドレス（空白区切り）。BLOCK_DOH=1 でこれらの 443 を拒否します。'],
 };
 
 const RULES = [
@@ -435,7 +466,7 @@ const LOG_RULES = [
    不能放进 DICT —— DICT 是子串替换，单字键（秒/米/个）会把别的词也改掉。 */
 const UNITS = {
   '%': ['%', '%'], '℃': ['℃', '℃'], '秒': ['s', '秒'], '分钟': ['min', '分'], '个': ['', '個'],
-  '米': ['m', 'm'], '轮': ['rounds', '回'], 'MHz': ['MHz', 'MHz'], 'dBm': ['dBm', 'dBm'],
+  '米': ['m', 'm'], '轮': ['rounds', '回'], '天': ['days', '日'], 'MHz': ['MHz', 'MHz'], 'dBm': ['dBm', 'dBm'],
 };
 /** 单位翻译；en 下没有对应单位时返回空串（调用方据此省掉括号） */
 export function unit(u) {

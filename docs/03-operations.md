@@ -18,6 +18,7 @@ ah clients            # 已连客户端（MAC/信号）+ 邻居 IP
 ah ap                 # AP 配置
 ah pcip [MAC]         # 查某设备当前 IP
 ah diy status|on|off  # 手工软 AP 栈（不需要 system_server）
+ah vpn usb on|off     # USB 网络共享是否也走 VPN（改 config 并立即应用）
 ah help
 ```
 
@@ -31,6 +32,7 @@ ah help
 | `ah loc` | `su 1000 -c /data/local/tmp/getloc.sh` |
 | `ah status` | `tools/status.sh` 的扩展版（多了客户端数量/机身温度/定位摘要） |
 | `ah diy status\|on\|off` | `su -c 'sh tools/diy.sh status\|on\|off'`（手工软 AP，见 [14](14-portability.md)） |
+| `ah vpn usb on\|off` | 改 `VPN_SHARE_USB` 并立即 `vpn ensure` 重下发 |
 
 ## 6.0 强制模式（忽略所有条件）
 

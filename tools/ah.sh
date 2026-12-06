@@ -65,6 +65,7 @@ cat <<'HELP'
     vpn detect        环境探测：AP 接口、子网、VPN 接口与路由表、DNS 来源
     vpn on            立即把热点流量切到 VPN（并解除临时禁用）
     vpn off           立即撤销共享，并临时禁用自动模式（重启失效）
+    vpn usb on|off    切换「USB 网络共享也走 VPN」(VPN_SHARE_USB)，写回 config.conf 并立即应用
     vpn log [N]       只看 [vpn] 日志（默认 20 行）
 
   兜底（没有 system_server 时）

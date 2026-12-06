@@ -194,8 +194,12 @@ dns_procs() {
 
 # 按「目标端口」认规则，不依赖当前有没有 wlan2 —— 这正是以前删不掉的原因
 dns_rules() {
+  # 只认「自己插的、无 -m comment 的」规则。vpnshare 的 DNAT 都带
+  # `-m comment --comment autohs-vpn`，共用同一个 5353 —— 不能把它一起删掉，
+  # 否则 netmon dns off 会把 VPN 共享的 DNS 劫持规则误删（客户端 DNS 黑洞）。
   iptables -t nat -S PREROUTING 2>/dev/null \
-    | grep -E -- "^-A PREROUTING .*--dport 53 .*-j DNAT --to-destination [^ ]+:${NETMON_DNS_PORT}$"
+    | grep -E -- "^-A PREROUTING .*--dport 53 .*-j DNAT --to-destination [^ ]+:${NETMON_DNS_PORT}$" \
+    | grep -v -- '--comment'
 }
 
 dns_flush_rules() {
