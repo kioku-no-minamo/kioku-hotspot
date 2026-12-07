@@ -8,7 +8,7 @@ import { icon, mountIcons } from './icons.js';
 import { inManager } from './ksu.js';
 import * as A from './api.js';
 import { t, tf, unit, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
-import { SCHEMA } from './lib/schema.js';
+import { SCHEMA, BASIC_KEYS } from './lib/schema.js';
 import { qrSvg, wifiPayload } from './lib/qr.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
@@ -566,6 +566,9 @@ function cfgView() {
   SCHEMA.forEach((g) => g.items.forEach((it) => { known[it.k] = 1; }));
   const extra = Object.keys(S.cfg.map).filter((k) => !known[k]);
   const nEdits = Object.keys(S.edits).length;
+  const tab = S.cfgTab || 'basic';
+  const basicItems = [];
+  SCHEMA.forEach((g) => g.items.forEach((it) => { if (BASIC_KEYS.includes(it.k)) basicItems.push(it); }));
 
   return html`
     <div class="card outlined">
@@ -573,11 +576,28 @@ function cfgView() {
       <p class="small muted" style="margin:0">只改你动过的键，注释与顺序原样保留。保存前会做 <span class="mono">sh -n</span> 语法校验，并自动备份。</p>
     </div>
 
-    ${SCHEMA.map((g) => html`
-      ${sect(tf(g.title))}
-      <div class="card">${g.items.map(field)}</div>`)}
+    <div class="row" style="gap:8px;margin-bottom:12px">
+      <md-filter-chip label=${t('基本')} ?selected=${tab === 'basic'}
+        @click=${() => { S.cfgTab = 'basic'; paint(); }}></md-filter-chip>
+      <md-filter-chip label=${t('高级')} ?selected=${tab === 'adv'}
+        @click=${() => { S.cfgTab = 'adv'; paint(); }}></md-filter-chip>
+    </div>
 
-    ${extra.length
+    ${tab === 'basic'
+      ? html`<div class="card">${basicItems.map(field)}</div>`
+      : SCHEMA
+          .map((g) => ({ g, items: g.items.filter((it) => !BASIC_KEYS.includes(it.k)) }))
+          .filter((x) => x.items.length)
+          .map(({ g, items }) => html`
+            <details class="card adv">
+              <summary class="card-head">
+                <h2>${tf(g.title)}</h2>
+                <span class="sub">${t(`${items.length} 项`)}</span>
+              </summary>
+              ${items.map(field)}
+            </details>`)}
+
+    ${tab === 'adv' && extra.length
       ? html`${sect('其它（原样保留）')}
         <div class="card">
           ${extra.map((k) => kvRow(k, S.cfg.map[k].val || '（空）'))}
@@ -589,8 +609,7 @@ function cfgView() {
       ? html`<p class="small muted" style="text-align:center;margin:8px 0 0">还没有改动</p>`
       : nothing}
 
-    ${backupCard()}
-    ${aboutCard()}`;
+    ${backupCard()}`;
 }
 
 /* ================================================================ 视图：设备 -- */

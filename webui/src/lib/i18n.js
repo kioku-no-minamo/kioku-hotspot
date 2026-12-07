@@ -372,6 +372,12 @@ const DICT = {
 };
 
 Object.assign(DICT, {
+  '基本': ['Basic', '基本'],
+  '高级': ['Advanced', '詳細'],
+  '项': ['items', '項目'],
+});
+
+Object.assign(DICT, {
   '隧道': ['Tunnel', 'トンネル'],
 });
 

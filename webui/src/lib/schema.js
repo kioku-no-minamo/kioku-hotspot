@@ -121,3 +121,11 @@ export const SCHEMA = [
       hint: '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。' }
   ]},
 ];
+
+/** 基本页展示的键：其余全部归入高级（按组折叠） */
+export const BASIC_KEYS = [
+  'MIN_BATTERY_LEVEL',
+  'HOTSPOT_SSID', 'HOTSPOT_PASSWORD', 'HOTSPOT_BAND',
+  'VPN_SHARE',
+  'SB_UID', 'SB_REQUIRE_VPN', 'SB_PATH_CHECK',
+];

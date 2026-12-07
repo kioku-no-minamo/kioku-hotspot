@@ -287,7 +287,7 @@ details.cond > summary.cond-row::-webkit-details-marker { display: none; }
 /* 「更多」卡：一卡多行可展开，行间用分隔线 */
 details.more { border-top: 1px solid var(--hairline); }
 details.more:first-of-type { border-top: 0; }
-details.more > summary.more-row { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; list-style: none; }
+details.more > summary.more-row { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
 details.more > summary.more-row::-webkit-details-marker { display: none; }
 details.more > summary.more-row h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-body); font-weight: 500; }
 details.more > summary.more-row::after { content: "▾"; font-size: 12px; opacity: .6; }
@@ -304,3 +304,8 @@ details.more[open] { padding-bottom: var(--space-3); }
 .cond-chip md-icon svg { fill: currentColor; }
 .cond-chip.ok { color: var(--md-sys-color-tertiary); background: color-mix(in srgb, var(--md-sys-color-tertiary) 14%, transparent); }
 .cond-chip.bad { color: var(--md-sys-color-error); background: color-mix(in srgb, var(--md-sys-color-error) 14%, transparent); }
+
+/* 配置页：高级分组折叠行 */
+details.card.adv > summary.card-head { min-height: 48px; }
+details.card.adv > summary.card-head h2 { font-size: var(--fs-title); }
+details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
