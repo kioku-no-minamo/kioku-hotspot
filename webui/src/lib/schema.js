@@ -75,6 +75,8 @@ export const SCHEMA = [
   { id: 'tunshare', title: '热点中转（sing-box）', items: [
     { k: 'SB_UID', label: 'sing-box 运行 uid', type: 'int', def: '0',
       hint: '0 = 以 root 运行（默认，最省事）。填非 0 会通过 bin/sbwrap 降权运行，好处是能出现在上游 VPN 的分应用列表里直接勾选；但该 uid 必须在其放行列表内，否则客户端会静默直连（由下面的自检兜住）。' },
+    { k: 'SB_REQUIRE_VPN', label: '必须走 VPN', type: 'bool', def: '0', on: '是', off: '否',
+      hint: '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。' },
     { k: 'SB_PATH_CHECK', label: '出口自检', type: 'bool', def: '1', on: '开启', off: '关闭',
       hint: '每轮检查上面那个 uid 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。上游 VPN 未连接时不干预。' },
   ]},

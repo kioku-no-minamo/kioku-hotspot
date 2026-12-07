@@ -94,7 +94,10 @@ ip route get 1.1.1.1 uid 10100    # 期望 dev tun0
 **告警并暂停共享**（fail-closed），避免"客户端静默直连"；改回来会自动恢复。
 上游 VPN 根本没连的时候不干预。
 
-WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 出口自检**。
+`SB_REQUIRE_VPN=0`（默认）：上游 VPN 未连接时**不干预**，客户端照旧走蜂窝。
+改成 `1` 则改为 fail-closed —— VPN 不在就暂停共享，宁可断网也不静默泄直连。
+
+WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 必须走 VPN / 出口自检**。
 
 ## 5. 运维
 

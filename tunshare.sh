@@ -41,6 +41,7 @@ load_cfg() {
   case "${SB_UID:-0}" in ''|*[!0-9]*) SB_UID=0 ;; esac
   [ "$SB_UID" -gt 99999 ] 2>/dev/null && SB_UID=0
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
+  SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
   VIF=${VPN_SHARE_IFACE:-tun0}
   [ -n "$VIF" ] || VIF=tun0
 }
@@ -135,12 +136,21 @@ clear_rules() {
 }
 
 # 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
+# 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
+#   返回 0 = 正常；返回 1 = 需要暂停共享，原因写在 PAUSE_WHY
 path_gate() {
+  PAUSE_WHY=""
   [ "${SB_PATH_CHECK:-1}" = 1 ] || return 0
-  ip link show "$VIF" >/dev/null 2>&1 || return 0      # 上游 VPN 未连接 → 不干预
+  if ! ip link show "$VIF" >/dev/null 2>&1; then
+    if [ "${SB_REQUIRE_VPN:-0}" = 1 ]; then
+      PAUSE_WHY="上游 VPN $VIF 未连接（SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
+      return 1
+    fi
+    return 0          # 默认：VPN 不在时客户端照旧走蜂窝
+  fi
   out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
   case "$out" in *"dev $VIF"*) return 0 ;; esac
-  log "⚠ uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：$out"
+  PAUSE_WHY="uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：$out"
   return 1
 }
 
@@ -164,7 +174,8 @@ while true; do
       else
         if [ "$state" != paused ]; then
           clear_rules
-          log "⚠ 已暂停共享（fail-closed），修好后自动恢复"
+          log "⚠ 已暂停共享：$PAUSE_WHY"
+          log "  修好后自动恢复"
           state=paused
         fi
       fi
