@@ -74,7 +74,7 @@ body {
       font-variant-numeric: tabular-nums; }
 .kv + .kv { border-top: 1px solid var(--hairline); }
 .kv .k { color: var(--md-sys-color-on-surface-variant); font-size: var(--fs-label); flex: 0 0 auto; }
-.kv .v { text-align: right; word-break: break-word; font-weight: 500; }
+.kv .v { text-align: right; word-break: break-word; font-weight: 500; flex: 1 1 auto; min-width: 0; }
 .sect-title { margin: var(--space-5) var(--space-1) var(--space-2); font-size: var(--fs-caption); font-weight: 500; letter-spacing: .5px;
               color: var(--md-sys-color-primary); }
 
@@ -252,5 +252,15 @@ md-icon svg { width: 24px; height: 24px; display: block; fill: currentColor; }
 .net-row.clickable{cursor:pointer}
 .net-row.clickable:hover{background:var(--md-sys-color-surface-container-high)}
 
-.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ellipsis { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 .kv .v .ellipsis { display: inline-block; }
+
+/* 折叠卡：summary 当卡片标题用，默认收起省空间 */
+details.card > summary.card-head { cursor: pointer; list-style: none; align-items: center; }
+details.card > summary.card-head::-webkit-details-marker { display: none; }
+details.card > summary.card-head::after { content: "▾"; font-size: 12px; opacity: .6; }
+details.card[open] > summary.card-head::after { content: "▴"; }
+
+/* details 不能用 flex，否则 Chrome 下折叠失效；改用块级 + 子项间距 */
+details.card { display: block; }
+details.card > * + * { margin-top: var(--space-3); }

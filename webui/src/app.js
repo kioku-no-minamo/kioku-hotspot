@@ -416,7 +416,7 @@ function statusView() {
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
       ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
       ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
-      ${kvRow('最近动作', html`<span class="ellipsis" style="display:inline-block;max-width:100%">${(st.last_act || '—').replace(/^\[[^\]]*\]\s*/, '')}</span>`)}
+      ${kvRow('最近动作', html`<span class="ellipsis" style="display:inline-block;max-width:100%">${(st.last_act || '—').replace(/^\[[^\]]*\]\s*/, '').replace(/^·\s*/, '')}</span>`)}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
@@ -472,8 +472,8 @@ function ctrlCards() {
       ${S.vpnDetail ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${S.vpnDetail}</pre>` : nothing}
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</div>
+    <details class="card">
+      <summary class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</summary>
       ${kvRow('最近坐标', fix ? `${fix.lat.toFixed(6)}, ${fix.lon.toFixed(6)}` : '—')}
       ${kvRow('距圆心', html`${dist === null ? '—' : t(`${Math.round(dist)} 米 / 半径 ${radius} 米`)} <span class="small muted">· ${fix ? fmtClock(fix.ts) : '—'}</span>`)}
       <div class="row" style="flex-wrap:wrap">
@@ -482,17 +482,17 @@ function ctrlCards() {
         ${fix ? html`<md-text-button @click=${() => useGeo(fix)}>设为围栏圆心</md-text-button>` : nothing}
       </div>
       <p class="small muted" style="margin:0">${t('立即定位最多要等 30~40 秒。')}</p>
-    </div>
+    </details>
 
-    <div class="card">
-      <div class="card-head"><h2>客户端与 AP</h2></div>
+    <details class="card">
+      <summary class="card-head"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}读取客户端</md-filled-tonal-button>
         <md-outlined-button @click=${doReadAp}>读取 AP 配置</md-outlined-button>
       </div>
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
       ${S.apText ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${S.apText}</pre>` : nothing}
-    </div>`;
+    </details>`;
 }
 
 async function copyMap(fix) {
