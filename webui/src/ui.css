@@ -37,7 +37,7 @@ body {
 .page-scroller {
   flex: 1; overflow-y: auto; overflow-x: hidden;
   width: 100%; max-width: 800px; margin: 0 auto;
-  padding: 8px calc(16px + var(--right-inset)) calc(24px + var(--bottom-nav-height) + var(--bottom-inset)) calc(16px + var(--left-inset));
+  padding: 4px calc(16px + var(--right-inset)) calc(24px + var(--bottom-nav-height) + var(--bottom-inset)) calc(16px + var(--left-inset));
   scrollbar-width: none;
 }
 .page-scroller::-webkit-scrollbar { display: none; }
@@ -50,7 +50,7 @@ body {
 /* ---------- 卡片 ---------- */
 .card {
   display: flex; flex-direction: column; gap: var(--space-3);
-  padding: var(--space-5); margin-bottom: var(--space-3);
+  padding: var(--space-4); margin-bottom: var(--space-3);
   background: var(--md-sys-color-surface-container);
   border: 0;                                   /* 已靠色阶分层，再描边显脏 */
   border-radius: var(--radius-lg);
@@ -70,7 +70,7 @@ body {
 
 /* ---------- 键值 ---------- */
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4);
-      padding: 11px 0; font-size: var(--fs-body); line-height: var(--lh-body);
+      padding: 8px 0; font-size: var(--fs-body); line-height: var(--lh-body);
       font-variant-numeric: tabular-nums; }
 .kv + .kv { border-top: 1px solid var(--hairline); }
 .kv .k { color: var(--md-sys-color-on-surface-variant); font-size: var(--fs-label); flex: 0 0 auto; }

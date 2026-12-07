@@ -371,16 +371,25 @@ function statusView() {
     <div class="card hero">
       <div class="row" style="align-items:flex-start">
         <div style="flex:1;min-width:0">
-          <div class="cap">${force ? '强制模式' : '自动判定'}</div>
-          <div class="big">${force ? '忽略条件' : (apUp ? '热点已开' : '待命中')}</div>
+          <div class="cap">${force ? t('强制模式') : t('自动判定')}</div>
+          <div class="big">${force ? t('忽略条件') : t(apUp ? '热点已开' : '待命中')}</div>
           <div class="cap">${force ? t('守护只负责保持热点') : t('充电 + 电量 + 温度 + 围栏 全满足才开')}</div>
         </div>
-        ${badge(alive ? 'ok' : 'bad', alive ? '守护运行中' : '守护未运行')}
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+          ${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))}
+          <md-switch ?selected=${force} @change=${(e) => doForce(e.target.selected)}></md-switch>
+        </div>
       </div>
       <div class="hero-grid">
-        <div class="hero-cell"><div class="k">${ic('battery', 14)}电量</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
-        <div class="hero-cell"><div class="k">${ic('tethering', 14)}热点</div><div class="v">${apUp ? (st.ap || '开启') : '关闭'}</div></div>
-        <div class="hero-cell"><div class="k">${ic('devices', 14)}客户端</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
+        <div class="hero-cell"><div class="k">${ic('battery', 14)}${t('电量')}</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
+        <div class="hero-cell"><div class="k">${ic('devices', 14)}${t('客户端')}</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
+        <div class="hero-cell"><div class="k">${ic('shield', 14)}${t('隧道')}</div><div class="v">${v.text || '—'}</div></div>
+      </div>
+      <div class="row" style="flex-wrap:wrap">
+        ${force
+          ? html`<md-filled-button @click=${() => doForce(false)}>${ic('power', 18, 'icon')}${t('退出强制模式')}</md-filled-button>`
+          : html`<md-filled-button @click=${() => doForce(true)}>${ic('power', 18, 'icon')}${t('强制开热点')}</md-filled-button>`}
+        <md-outlined-button @click=${doRestart}>${ic('refresh', 18, 'icon')}${t('重启守护')}</md-outlined-button>
       </div>
     </div>
 
@@ -409,6 +418,7 @@ function statusView() {
       ${kvRow('手机地址', (String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—')}
       ${kvRow('固定入口', cfgVal('PHONE_ALIAS_IP') ? `${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}` : '未设置')}
       ${kvRow('热点所有权', st.owned === '1' ? '模块开启' : (apUp ? '手动开启' : '—'))}
+      ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
       ${kvRow('VPN 共享', html`${badge(v.cls, v.text)} <span class="small muted">${v.note}</span>`)}
       ${kvRow('最近动作', (st.last_act || '—').replace(/^\[[^\]]*\]\s*/, ''))}
       <div class="row" style="flex-wrap:wrap">
@@ -418,16 +428,7 @@ function statusView() {
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
     </div>
 
-    <div class="card outlined">
-      <div class="card-head"><h2>快捷操作</h2></div>
-      <div class="row" style="flex-wrap:wrap">
-        ${force
-          ? html`<md-filled-button @click=${() => doForce(false)}>${ic('power', 18, 'icon')}退出强制模式</md-filled-button>`
-          : html`<md-filled-button @click=${() => doForce(true)}>${ic('power', 18, 'icon')}强制开热点</md-filled-button>`}
-        <md-outlined-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-outlined-button>
-      </div>
-      <p class="small muted" style="margin:0">强制模式 = <span class="mono">ah on</span>；退出 = <span class="mono">ah off</span>，会同时关闭热点。</p>
-    </div>
+
 
     ${ctrlCards()}`;
 }
@@ -463,26 +464,6 @@ function ctrlCards() {
     num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
 
   return html`
-    <div class="card">
-      <div class="card-head"><h2>强制模式</h2>${badge(force ? 'ok' : '', force ? '开启中' : '关闭')}</div>
-      <div class="row">
-        <p class="small muted" style="flex:1;margin:0">${t('无视充电 / 温度 / 位置条件，保持热点开启，直到手动退出。')}</p>
-        <md-switch ?selected=${force} @change=${(e) => doForce(e.target.selected)}></md-switch>
-      </div>
-      <p class="small muted" style="margin:0">退出强制模式会同时关闭热点，之后由守护按条件重新判定。</p>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h2>守护进程</h2>${badge(alive ? 'ok' : 'bad', alive ? '运行中' : '未运行')}</div>
-      ${kvRow('PID', alive ? st.pid : '—')}
-      ${kvRow('轮询间隔', t(`${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒`))}
-      ${kvRow('配置修改于', fmtClock(st.cfg_mtime))}
-      <div class="row" style="flex-wrap:wrap">
-        <md-filled-tonal-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-filled-tonal-button>
-        <md-text-button @click=${() => switchTab('cfg')}>${ic('dns', 18, 'icon')}修改配置</md-text-button>
-      </div>
-    </div>
-
     <div class="card">
       <div class="card-head"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</div>
       ${kvRow('接口 / 规则', v.note)}
