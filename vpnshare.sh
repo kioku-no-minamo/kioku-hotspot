@@ -162,7 +162,8 @@ vs_path_ok() {
   src=$(vs_probe_src "$1")
   [ -z "$src" ] && return 0
   out=$($IP route get 1.1.1.1 from "$src" iif "$1" 2>&1) || return 0
-  case "$out" in *"dev $2"*) return 0 ;; esac
+  # tunshare 中转时客户端先进 sb0、再由本机 socket 出网，同样算"在隧道里"
+  case "$out" in *"dev $2"*|*"dev sb0"*) return 0 ;; esac
   return 1
 }
 
