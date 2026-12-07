@@ -37,14 +37,14 @@ console.log('状态大字:', document.querySelector('.big')?.textContent);
 console.log('顶栏副标题:', document.querySelector('.top-bar .sub')?.textContent);
 console.log('值行数:', document.querySelectorAll('.kv').length);
 
-// 切到控制页
+// 切到配置页
 const tabs = document.querySelectorAll('.nav-tab');
 tabs[1].click();
 await new Promise((r) => setTimeout(r, 300));
-console.log('控制页卡片:', document.querySelectorAll('.card').length, '| 开关:', document.querySelectorAll('md-switch').length, '| 按钮:', document.querySelectorAll('md-filled-button,md-filled-tonal-button,md-outlined-button').length);
+console.log('配置页卡片:', document.querySelectorAll('.card').length, '| 开关:', document.querySelectorAll('md-switch').length, '| 按钮:', document.querySelectorAll('md-filled-button,md-filled-tonal-button,md-outlined-button').length);
 tabs[tabs.length - 1].click();
 await new Promise((r) => setTimeout(r, 300));
-console.log('切到日志后卡片数:', document.querySelectorAll('.card').length);
+console.log('切到关于页后卡片数:', document.querySelectorAll('.card').length);
 console.log('active tab:', document.querySelector('.nav-tab.active .label')?.textContent);
 
 // ---- 安全区回归（1.22 踩过） -------------------------------------------
@@ -70,7 +70,7 @@ console.log('保存栏收起:', barGuard ? '✓ 不遮挡底栏' : '✗ 收起�
 if (!barGuard) process.exitCode = 1;
 
 // ---- 本地化回归 -----------------------------------------------------------
-// 英文模式下 5 个页面都不该出现中文（示例数据已统一成线上那种英文日志）
+// 英文模式下每个页面都不该出现中文（示例数据已统一成线上那种英文日志）
 const CJK = /[\u4e00-\u9fff]/;
 const ATTRS = ['label', 'placeholder', 'aria-label', 'supporting-text', 'title'];
 function cjkNodes() {
@@ -117,7 +117,7 @@ await new Promise((r) => setTimeout(r, 300));
 const zhOk = /[\u4e00-\u9fff]/.test(document.getElementById('app').textContent);
 // 日志行是英文源文，中文界面下必须被 LOG_RULES 翻回来
 const logTab = document.querySelectorAll('.nav-tab');
-logTab[logTab.length - 1].click();
+logTab[logTab.length - 1].click(); // 1.46 起日志卡在「关于」页（最后一个 tab）
 await new Promise((r) => setTimeout(r, 300));
 const zhLog = document.querySelector('.log-box')?.textContent || '';
 const zhLogOk = /[\u4e00-\u9fff]/.test(zhLog);
@@ -128,7 +128,8 @@ console.log('中文日志:', zhLogOk ? '✓ 日志行已译成中文' : '✗ 日
 if (!zhOk || !zhLogOk) process.exitCode = 1;
 
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
-tabBtns[2].click();
+// 1.46 的 tab 顺序：状态 / 配置 / 设备 / 关于
+tabBtns[1].click();
 await new Promise((r) => setTimeout(r, 400));
 const flds = () => document.querySelectorAll('md-filled-text-field, md-outlined-text-field');
 const barBtns = () => [...document.querySelectorAll('.savebar md-text-button, .savebar md-outlined-button, .savebar md-filled-button')];
@@ -158,7 +159,7 @@ if (!flds().length) {
   if (!(saveBlocked && discardStill)) process.exitCode = 1;
 }
 
-// ---- 日志页：每行必须是独立 <span>（join 成字符串会变成 [object Object]）----
+// ---- 日志：1.46 起在「关于」页底部的运行日志卡 ----
 tabBtns[tabBtns.length - 1].click();
 await new Promise((r) => setTimeout(r, 300));
 const logText = document.querySelector('.log-box')?.textContent ?? '';
@@ -176,20 +177,13 @@ const geoOk = dist >= 0 && dist < 5000;
 console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读到配置，按 (0,0) 算了）`);
 if (!geoOk) process.exitCode = 1;
 
-// ---- 流量卡（已并入「设备」页）：总量口径 ----
+// ---- 关于页：耗电统计（1.46 起流量卡拆到「设备 / 关于」，旧 hero 卡已移除）----
 tabBtns[3].click();
 await new Promise((r) => setTimeout(r, 350));
-const heroCells = [...document.querySelectorAll('.hero-cell')].map((c) => c.textContent.replace(/\s+/g, ' ').trim());
-const bytesOf = (txt) => {
-  const m = String(txt).match(/([\d.]+)\s*(B|KB|MB|GB)/);
-  if (!m) return 0;
-  const u = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824 };
-  return parseFloat(m[1]) * u[m[2]];
-};
-const downB = bytesOf(heroCells[0]), upB = bytesOf(heroCells[1]);
-const sumOk = downB > 0 && downB > upB;
-console.log('流量总量:', sumOk ? `✓ Down ${heroCells[0]} / Up ${heroCells[1]}` : `✗ ${JSON.stringify(heroCells)}（Down/Up 可能颠倒）`);
-if (!sumOk) process.exitCode = 1;
+const aboutText = document.getElementById('app').textContent;
+const statsOk = /Power stats|耗电统计/.test(aboutText) && /mAh/.test(aboutText);
+console.log('耗电统计:', statsOk ? '✓ 有数据' : '✗ 没有耗电统计卡或没有数据');
+if (!statsOk) process.exitCode = 1;
 
 // ---- 域名列表默认折叠成 Top10 ----
 const domRows = () => document.querySelectorAll('.net-row').length;
@@ -219,7 +213,7 @@ let laOk = false;
 for (let i = 0; i < 6; i++) {
   langBtn().click();
   await new Promise((r) => setTimeout(r, 200));
-  if ([...document.querySelectorAll('.nav-tab')].some((b) => b.textContent.trim() === 'Moderatio')) { laOk = true; break; }
+  if ([...document.querySelectorAll('.nav-tab')].some((b) => b.textContent.trim() === 'Configuratio')) { laOk = true; break; }
 }
 const laLeaks = laOk ? cjkNodes() : ['<没切到拉丁语>'];
 console.log('拉丁语:', laOk && laLeaks.length === 0 ? '✓ 页签为拉丁语且无中文残留' : `✗ ${JSON.stringify(laLeaks).slice(0, 80)}`);
