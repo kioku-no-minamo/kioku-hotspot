@@ -267,3 +267,15 @@ details.card[open] { padding-bottom: var(--space-4); }
 details.card > summary.card-head { min-height: 56px; }
 details.card[open] > summary.card-head { margin-bottom: var(--space-2); }
 details.card > * + * { margin-top: var(--space-3); }
+
+/* 条件判定：每行都是可展开的，默认只占 48dp */
+details.cond { border-top: 1px solid var(--hairline); }
+details.cond:first-of-type { border-top: 0; }
+details.cond > summary.cond-row {
+  display: flex; align-items: center; gap: 8px; min-height: 48px;
+  cursor: pointer; list-style: none; font-size: var(--fs-body); font-weight: 500;
+}
+details.cond > summary.cond-row::-webkit-details-marker { display: none; }
+.cond-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cond-tail { flex: 0 0 auto; }
+.cond-sub { padding: 0 0 8px 32px; line-height: var(--lh-body); word-break: break-word; }

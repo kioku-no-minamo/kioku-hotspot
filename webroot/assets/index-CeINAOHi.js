@@ -481,16 +481,14 @@
         <md-text-button value="cancel">${Ea(V(`取消`))}</md-text-button>
         <md-text-button value="ok">${Ea(V(`确定`))}</md-text-button>
       </div>`,document.body.appendChild(r),r.addEventListener(`closed`,()=>{let e=r.returnValue===`ok`;r.remove(),n(e)}),r.show()})}function fo(){let e=q.st;if(!e)return ja();let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=K(e.batt_level,NaN),a=K(Y(`MIN_BATTERY_LEVEL`,`50`),50),o=K(Y(`GEO_RADIUS_M`,`200`),200),s=ga(e.lastfix),c=s?ma(s.lat,s.lon,K(Y(`GEO_CENTER_LAT`,`0`),0),K(Y(`GEO_CENTER_LON`,`0`),0)):null,l=_a(e),u=(e,t,n,r)=>v`
-      <div class="row" style="align-items:flex-start">
-        <span class="status-dot ${e===`ok`?`ok`:e===`bad`?`bad`:`info`}">${G(e===`ok`?`check`:e===`bad`?`close`:`info`,16)}</span>
-        <div style="flex:1;min-width:0">
-          <div class="kv kv-stack">
-            <div class="t">${t}</div>
-            <div class="s small muted ellipsis">${n}</div>
-          </div>
-        </div>
-        <div class="small muted mono" style="flex:0 0 auto">${r}</div>
-      </div>`;return v`
+      <details class="cond">
+        <summary class="cond-row">
+          <span class="status-dot ${e===`ok`?`ok`:e===`bad`?`bad`:`info`}">${G(e===`ok`?`check`:e===`bad`?`close`:`info`,16)}</span>
+          <span class="cond-t">${t}</span>
+          <span class="small muted mono cond-tail">${r}</span>
+        </summary>
+        <div class="cond-sub small muted">${n}</div>
+      </details>`;return v`
     ${I?b:v`<div class="note warn">${G(`warn`,20)}<div>${V(`预览模式：数据是示例，操作不会执行。`)}</div></div>`}
 
     <div class="card hero">

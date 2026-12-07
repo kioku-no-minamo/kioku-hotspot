@@ -349,20 +349,19 @@ function statusView() {
     num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
   const v = vpnSummary(st);
 
+  // 判定行：默认只显示「图标 + 标题 + 右侧数值」，daemon 原句收进折叠里
   const condRow = (verdict, title, sub, tail) => {
     const cls = verdict === 'ok' ? 'ok' : verdict === 'bad' ? 'bad' : 'info';
     const ico = verdict === 'ok' ? 'check' : verdict === 'bad' ? 'close' : 'info';
     return html`
-      <div class="row" style="align-items:flex-start">
-        <span class="status-dot ${cls}">${ic(ico, 16)}</span>
-        <div style="flex:1;min-width:0">
-          <div class="kv kv-stack">
-            <div class="t">${title}</div>
-            <div class="s small muted ellipsis">${sub}</div>
-          </div>
-        </div>
-        <div class="small muted mono" style="flex:0 0 auto">${tail}</div>
-      </div>`;
+      <details class="cond">
+        <summary class="cond-row">
+          <span class="status-dot ${cls}">${ic(ico, 16)}</span>
+          <span class="cond-t">${title}</span>
+          <span class="small muted mono cond-tail">${tail}</span>
+        </summary>
+        <div class="cond-sub small muted">${sub}</div>
+      </details>`;
   };
 
   return html`
