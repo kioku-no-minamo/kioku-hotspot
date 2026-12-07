@@ -20,11 +20,10 @@ const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
 
 /* ------------------------------------------------------------------ 状态 -- */
 const TABS = [
-  { id: 'status', icon: 'bolt',     label: '状态' },
-  { id: 'ctrl',   icon: 'tune',     label: '控制' },
-  { id: 'cfg',    icon: 'dns',      label: '配置' },
-  { id: 'dev',    icon: 'memory',   label: '设备' },
-  { id: 'log',    icon: 'terminal', label: '日志' },
+  { id: 'status', icon: 'bolt',   label: '状态' },
+  { id: 'cfg',    icon: 'dns',    label: '配置' },
+  { id: 'dev',    icon: 'memory', label: '设备' },
+  { id: 'about',  icon: 'info',   label: '关于' },
 ];
 
 const S = {
@@ -194,12 +193,14 @@ async function switchTab(id) {
   S.tab = id;
   paint();
   if (id === 'status' && !S.st) refreshStatus();
-  if (id === 'ctrl' && !S.st) refreshStatus();
-  if (id === 'dev' && (!S.dev || !S.net)) refreshDev();   // 配置页可能只拉了 dev，流量还得补
+  if (id === 'dev' && (!S.dev || !S.net)) refreshDev();
   if (id === 'cfg' && !S.cfg) loadCfg();
   if (id === 'cfg' && !S.dev) refreshDev(false);   // 备份列表的数据在 dev 里，不用拉流量
-  if (id === 'cfg' && !S.about) refreshAbout();    // 「关于」要版本/作者/仓库
-  if (id === 'log') refreshLog();
+  if (id === 'about') {
+    if (!S.about) refreshAbout();                  // 版本 / 作者 / 仓库
+    if (!S.dev || !S.net) refreshDev(true);        // 耗电统计 + 按域名统计
+    if (!S.logText) refreshLog();
+  }
 }
 
 /* ------------------------------------------------------------------ 动作 -- */
@@ -412,7 +413,7 @@ function statusView() {
       ${kvRow('最近动作', (st.last_act || '—').replace(/^\[[^\]]*\]\s*/, ''))}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
-        <md-text-button @click=${() => switchTab('log')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
+        <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
       </div>
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
     </div>
@@ -426,7 +427,9 @@ function statusView() {
         <md-outlined-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-outlined-button>
       </div>
       <p class="small muted" style="margin:0">强制模式 = <span class="mono">ah on</span>；退出 = <span class="mono">ah off</span>，会同时关闭热点。</p>
-    </div>`;
+    </div>
+
+    ${ctrlCards()}`;
 }
 
 function clientsBlock(raw) {
@@ -449,7 +452,7 @@ function clientsBlock(raw) {
 }
 
 /* ================================================================ 视图：控制 -- */
-function ctrlView() {
+function ctrlCards() {
   const st = S.st || {};
   const force = st.force === '1', alive = st.alive === '1';
   const v = vpnSummary(st);
@@ -478,18 +481,6 @@ function ctrlView() {
         <md-filled-tonal-button @click=${doRestart}>${ic('refresh', 18, 'icon')}重启守护</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('cfg')}>${ic('dns', 18, 'icon')}修改配置</md-text-button>
       </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h2>${t('外观')}</h2>
-        <span class="sub">${t(S.theme === 'auto' ? '自动' : S.theme === 'light' ? '浅色' : '深色')}</span>
-      </div>
-      <div class="row row-wrap" style="gap:8px">
-        ${[['auto', '自动'], ['light', '浅色'], ['dark', '深色']].map(([v2, l]) => html`
-          <md-filter-chip label=${t(l)} ?selected=${S.theme === v2}
-            @click=${() => setTheme(v2)}></md-filter-chip>`)}
-      </div>
-      <p class="small muted" style="margin:0">${t('自动：跟随系统深浅色。')}</p>
     </div>
 
     <div class="card">
@@ -770,19 +761,6 @@ function devView() {
       <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
     </div>
 
-    ${netDomains()}
-
-    <div class="card">
-      <div class="card-head"><h2>${t('耗电统计')}</h2><span class="sub">${t(`最近 ${d.stats.length} 天`)}</span></div>
-      ${d.stats.length
-        ? d.stats.slice().sort((a, b) => (a[0] < b[0] ? 1 : -1)).map((r) => html`
-            ${kvRow(html`<span class="mono">${r[0]}</span>`,
-              html`${t(`${fmtDur(r[1])} · ${num(r[2], 0)} 次 · 峰值 ${num(r[3], 0)} 台`)}<br>
-                   <span class="small muted">${t(`${num(r[4], 0).toFixed(1)} mAh · 最高 ${num(r[5], 0).toFixed(1)}℃`)}</span>`)}`)
-        : html`<p class="small muted" style="margin:0">还没有数据。</p>`}
-      <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
-        @click=${() => devAct('statsreset')}>清空统计</md-text-button>
-    </div>
 
     `;
 }
@@ -981,6 +959,72 @@ function demoNet() {
 }
 
 /* ================================================================ 视图：日志 -- */
+/* ================================================================ 视图：关于 -- */
+function statsCard() {
+  const d = S.dev;
+  if (!d) return nothing;
+  const rows = (d.stats || []).slice().sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>${ic('memory', 20)}${t('耗电统计')}</h2><span class="sub">${t(`最近 ${rows.length} 天`)}</span></div>
+      ${rows.length
+        ? rows.map((r) => html`
+            ${kvRow(html`<span class="mono">${r[0]}</span>`,
+              html`${t(`${fmtDur(r[1])} · ${num(r[2], 0)} 次 · 峰值 ${num(r[3], 0)} 台`)}<br>
+                   <span class="small muted">${t(`${num(r[4], 0).toFixed(1)} mAh · 最高 ${num(r[5], 0).toFixed(1)}℃`)}</span>`)}`)
+        : html`<p class="small muted" style="margin:0">还没有数据。</p>`}
+      <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
+        @click=${() => devAct('statsreset')}>清空统计</md-text-button>
+    </div>`;
+}
+
+function aboutView() {
+  const a = S.about || {};
+  const lines = String(S.logText || '').split('\n').filter((x) => x !== '');
+  const tail = lines.slice(-20);
+  const short = repoShort(a);
+  const repo = a.repo || '';
+  const ext = (url, icon, label) => html`
+    <md-text-button href=${url} target="_blank" rel="noopener">${ic(icon, 18, 'icon')}${t(label)}</md-text-button>`;
+
+  return html`
+    <div class="card hero">
+      <div class="card-head"><h2>${ic('info', 20)}${t('关于')}</h2>${badge(a.version ? 'ok' : '', a.version || '')}</div>
+      <div class="big">${a.name || 'Auto Hotspot Trigger'}</div>
+      <p class="small muted" style="margin:0">${t('充电 + 电量 + 温度 + 围栏全满足才开热点；热点流量可选走 VPN 或 sing-box 中转。')}</p>
+      ${kvRow(t('作者'), html`<span class="mono">${a.author || '—'}</span>`)}
+      ${kvRow(t('版本'), html`<span class="mono">${a.version || '—'}</span>`)}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>${t('链接')}</h2><span class="sub">${short || ''}</span></div>
+      ${repo
+        ? html`<div class="row row-wrap" style="gap:8px">
+            ${ext(repo, 'info', '项目主页')}
+            ${ext(repo + '/tree/main/docs', 'terminal', '文档')}
+            ${ext(repo + '/blob/main/LICENSE', 'shield', '许可证')}
+          </div>
+          <p class="small muted" style="margin:0;word-break:break-all;user-select:text">${repo}</p>`
+        : html`<p class="small muted" style="margin:0">未读到仓库地址。</p>`}
+    </div>
+
+    ${statsCard()}
+    ${netDomains()}
+
+    ${S.logFull ? logView() : html`
+      <div class="card">
+        <div class="card-head"><h2>${ic('terminal', 20)}${t('运行日志')}</h2><span class="sub">${t('最近 20 行')}</span></div>
+        <div class="log-box"><pre>${tail.length
+          ? tail.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)
+          : html`<span class="small muted">${t('暂无日志')}</span>`}</pre></div>
+        <div class="row" style="flex-wrap:wrap">
+          <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}${t('刷新')}</md-filled-tonal-button>
+          <md-text-button @click=${() => { S.logFull = true; if (!S.logText) refreshLog(); paint(); }}>${t('查看全部')}</md-text-button>
+          <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
+        </div>
+      </div>`}`;
+}
+
 function logView() {
   const lines = String(S.logText || '').split('\n');
   const n = lines.filter((x) => x !== '').length;
@@ -1003,6 +1047,7 @@ function logView() {
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}刷新</md-filled-tonal-button>
         <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
+        <md-text-button @click=${() => { S.logFull = false; paint(); }}>${t('收起')}</md-text-button>
       </div>
       <p class="small muted" style="margin:0">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span></p>
     </div>`;
@@ -1116,10 +1161,10 @@ function topBar() {
 }
 
 function onRefresh() {
-  if (S.tab === 'status' || S.tab === 'ctrl') refreshStatus();
+  if (S.tab === 'status') refreshStatus();
   else if (S.tab === 'dev') refreshDev();
   else if (S.tab === 'cfg') loadCfg();
-  else refreshLog();
+  else { refreshAbout(); refreshLog(); refreshDev(false); }
 }
 
 function bottomNav() {
@@ -1180,7 +1225,7 @@ function snackBar() {
 const a0 = (a) => (typeof a === 'string' ? a : a.label);
 
 /* ================================================================ 渲染 -- */
-const VIEWS = { status: statusView, ctrl: ctrlView, cfg: cfgView, dev: devView, log: logView };
+const VIEWS = { status: statusView, cfg: cfgView, dev: devView, about: aboutView };
 
 function paint() {
   const root = document.getElementById('app');

@@ -371,6 +371,17 @@ const DICT = {
   '无明细': ['No detail','明細なし'],
 };
 
+Object.assign(DICT, {
+  '链接': ['Links', 'リンク'],
+  '项目主页': ['Project page', 'プロジェクトページ'],
+  '文档': ['Docs', 'ドキュメント'],
+  '许可证': ['License', 'ライセンス'],
+  '查看全部': ['Show all', 'すべて表示'],
+  '最近 20 行': ['Last 20 lines', '最新 20 行'],
+  '暂无日志': ['No entries', 'ログなし'],
+  '充电 + 电量 + 温度 + 围栏全满足才开热点；热点流量可选走 VPN 或 sing-box 中转。': ['Opens the hotspot only when charging, battery, temperature and geofence all pass. Hotspot traffic can optionally go through a VPN or the sing-box relay.', '充電・バッテリー・温度・ジオフェンスが全て満たされたときだけホットスポットを開きます。ホットスポットの通信は VPN または sing-box 中継を経由できます。'],
+});
+
 /* 热点中转（sing-box）配置组 —— 整套放进 DICT，避免被逐词机翻 */
 Object.assign(DICT, {
   '热点中转（sing-box）': ['Hotspot relay (sing-box)', 'ホットスポット中継（sing-box）'],
