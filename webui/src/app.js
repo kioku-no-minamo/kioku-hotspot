@@ -358,7 +358,7 @@ function statusView() {
         <div style="flex:1;min-width:0">
           <div class="kv kv-stack">
             <div class="t">${title}</div>
-            <div class="s small muted">${sub}</div>
+            <div class="s small muted ellipsis">${sub}</div>
           </div>
         </div>
         <div class="small muted mono" style="flex:0 0 auto">${tail}</div>
@@ -395,7 +395,6 @@ function statusView() {
 
     <div class="card">
       <div class="card-head"><h2>${ic('shield', 20)}条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
-      ${force ? html`<div class="note">${ic('info', 20)}<div>${t('强制模式中：下面是最近一次进入强制模式前的判定，仅供参考。')}</div></div>` : nothing}
       ${condRow(verdictOf(st.last_charge), '充电 + 电量',
         st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
         isFinite(lvl) ? (minB > 0 ? `${lvl}% > ${minB}%` : `${lvl}%`) : '—')}
@@ -415,12 +414,9 @@ function statusView() {
     <div class="card">
       <div class="card-head"><h2>${ic('tethering', 20)}网络与热点</h2>${badge(apUp ? 'ok' : '', apUp ? 'UP' : 'DOWN')}</div>
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
-      ${kvRow('手机地址', (String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—')}
-      ${kvRow('固定入口', cfgVal('PHONE_ALIAS_IP') ? `${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}` : '未设置')}
-      ${kvRow('热点所有权', st.owned === '1' ? '模块开启' : (apUp ? '手动开启' : '—'))}
-      ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
-      ${kvRow('VPN 共享', html`${badge(v.cls, v.text)} <span class="small muted">${v.note}</span>`)}
-      ${kvRow('最近动作', (st.last_act || '—').replace(/^\[[^\]]*\]\s*/, ''))}
+      ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
+      ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
+      ${kvRow('最近动作', html`<span class="ellipsis" style="display:inline-block;max-width:100%">${(st.last_act || '—').replace(/^\[[^\]]*\]\s*/, '')}</span>`)}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
@@ -479,8 +475,7 @@ function ctrlCards() {
     <div class="card">
       <div class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</div>
       ${kvRow('最近坐标', fix ? `${fix.lat.toFixed(6)}, ${fix.lon.toFixed(6)}` : '—')}
-      ${kvRow('距圆心', dist === null ? '—' : t(`${Math.round(dist)} 米 / 半径 ${radius} 米`))}
-      ${kvRow('缓存时间', fix ? fmtClock(fix.ts) : '—')}
+      ${kvRow('距圆心', html`${dist === null ? '—' : t(`${Math.round(dist)} 米 / 半径 ${radius} 米`)} <span class="small muted">· ${fix ? fmtClock(fix.ts) : '—'}</span>`)}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doLoc}>${ic('globe', 18, 'icon')}立即定位</md-filled-tonal-button>
         <md-outlined-button @click=${() => copyMap(fix)}>复制地图链接</md-outlined-button>

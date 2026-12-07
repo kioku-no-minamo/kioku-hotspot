@@ -372,6 +372,10 @@ const DICT = {
 };
 
 Object.assign(DICT, {
+  '隧道': ['Tunnel', 'トンネル'],
+});
+
+Object.assign(DICT, {
   '链接': ['Links', 'リンク'],
   '项目主页': ['Project page', 'プロジェクトページ'],
   '文档': ['Docs', 'ドキュメント'],

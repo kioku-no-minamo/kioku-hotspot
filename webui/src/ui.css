@@ -251,3 +251,6 @@ md-icon svg { width: 24px; height: 24px; display: block; fill: currentColor; }
 }
 .net-row.clickable{cursor:pointer}
 .net-row.clickable:hover{background:var(--md-sys-color-surface-container-high)}
+
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.kv .v .ellipsis { display: inline-block; }
