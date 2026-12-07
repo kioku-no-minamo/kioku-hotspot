@@ -258,9 +258,11 @@ do_devact() {
       cp -f "$f" "$f.bak.$(date +%m%d%H%M%S)" 2>/dev/null
       cat "$tmp" > "$f"; rm -f "$tmp"
       if [ "$v" = "0" ]; then
-        sh "$MOD/tools/netmon.sh" dns off >/dev/null 2>&1
+        # 只停采集，**不倒掉 DNS 代理**：别名网段客户端（如电脑 192.168.1.2）
+        # 的 DNS 只有这个代理能应答，停掉就是「电脑没 DNS」。
+        :
       else
-        # 守护不再缓存 NETMON，这里立刻跑一轮让采集/DNS 代理当场恢复
+        # 守护不再缓存 NETMON，这里立刻跑一轮让采集当场恢复
         sh "$MOD/tools/netmon.sh" tick >/dev/null 2>&1
       fi
       echo "OK NETMON=$v" ;;

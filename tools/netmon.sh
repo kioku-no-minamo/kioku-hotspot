@@ -457,7 +457,15 @@ case "${1:-tick}" in
   dns)
     case "${2:-status}" in
       on)  NETMON_DNS=1 NETMON_FORCE=1; dns_start; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
-      off) dns_stop; echo "dns proxy stopped" ;;
+      off)
+        # 热点还在时别手动停：Android 的 dns_tether 不监听模块别名 192.168.1.1，
+        # 别名网段客户端（电脑）的 DNS 只能由这个代理应答，停了就超时。
+        if [ -n "$(ap_iface)" ] && [ "${NETMON_FORCE_STOP:-0}" != "1" ]; then
+          echo "refused: AP is up; DNS proxy is the only resolver for alias-subnet clients"
+          echo "        (set NETMON_FORCE_STOP=1 to force)"
+        else
+          dns_stop; echo "dns proxy stopped"
+        fi ;;
       *)   dns_status ;;
     esac ;;
   acct)

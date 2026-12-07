@@ -157,6 +157,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.42 | **Fix "the PC / alias-subnet client has no DNS"**: Android's `dns_tether` only listens on `127.0.0.1` and the AP primary address and **does not listen on the module alias `192.168.1.1`**, so alias-subnet clients (e.g. a PC at `192.168.1.2`) can only resolve through this module's proxy. Hence: ① the DNS proxy + DNAT are kept whether or not VPN sharing is on (the earlier "withdraw when no VPN" logic is reverted); ② turning the Devices traffic switch off now **only stops collection, never kills the proxy**; ③ manual `netmon dns off` is refused while the AP is up (`NETMON_FORCE_STOP=1` to force) |
 | 1.41 | **Self-heal for a spinning DNS proxy**: after starting, `dns_start` samples CPU for 1s and, if it is still spinning (the old dnsmasq-treats-stdin-as-readable trap), rebuilds the FIFO and starts it once more, so an occasional 100% CPU does not persist. Spawning is factored into `dns_spawn()` |
 | 1.40 | **Stats drill-down (off by default)**: new `NETMON_DETAIL`. When on, **every row in the per-domain list — including Other — can be tapped** to list the IPs that domain resolved to, or the unmapped public IPs hiding inside Other, with their up/down bytes. Off by default; the switch is in WebUI Config → Traffic stats. Backend adds `netmon detail dom\|other` and `api.sh netdet` |
 | 1.39 | **Fix for runaway Other bucket in traffic stats**: `tick_flows` picked its subnet via `ap_addr()`, which prefers the alias `192.168.1.1`, so client traffic (172.24.x) was dropped while the phone's own traffic was credited to `192.168.1.1` — Other reached 38 GB. It now takes the client subnet from the non-alias AP address and skips local/private peers (alias, AP address, client-to-client); `ct.state` loss no longer re-adds a flow's full counters (first sighting only records a baseline), so long connections cannot inflate the numbers; `report` also skips private peers |
@@ -218,4 +219,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-06 (v1.41)*
+*Last updated: 2026-12-07 (v1.42)*
