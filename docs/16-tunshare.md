@@ -69,6 +69,33 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | `interface_name` | `sb0` | 避开上游 VPN 的 `tun0` |
 | `outbounds` | `direct` | 出口不自己选，交给内核 uid 规则落进上游 VPN |
 
+### 4.1 运行身份与出口自检（`SB_UID` / `SB_PATH_CHECK`）
+
+默认以 **root（uid 0）** 运行，最省事。若想让它出现在上游 VPN 的「分应用」列表里直接勾选，
+可把 `SB_UID` 改成某个已安装应用的 uid，此时由 `bin/sbwrap` 降权运行。
+
+两个踩出来的硬约束：
+
+1. `/dev/tun` 是 `crw-rw---- system:vpn` —— 带上 `vpn` 组就能 `open()`，但真正的
+   **`TUNSETIFF` 需要 `CAP_NET_ADMIN`**（非 root 实测直接 `EPERM`）。`sbwrap` 的做法：
+   `PR_SET_KEEPCAPS` → `setgid(vpn)` / `setuid(N)` → `capset` 只留 `CAP_NET_ADMIN`
+   → ambient 能力带过 `exec`。
+2. `/data/adb` 是 `700 root`，降权后**读不到模块目录**。所以降权模式会把 `sing-box`、
+   `sbwrap`、配置硬链接/复制到 `/data/local/tmp/tunshare/`（`755`）再执行。
+
+选 uid 之前先确认它真的落在隧道里：
+
+```sh
+ip route get 1.1.1.1 uid 10100    # 期望 dev tun0
+                                  # 若是 dev rmnet_dataX，说明该 uid 被上游 VPN 排除了
+```
+
+`SB_PATH_CHECK=1`（默认开）每 10 秒做一次同样的检查，出口一旦不在 VPN 接口上就
+**告警并暂停共享**（fail-closed），避免"客户端静默直连"；改回来会自动恢复。
+上游 VPN 根本没连的时候不干预。
+
+WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 出口自检**。
+
 ## 5. 运维
 
 ```sh

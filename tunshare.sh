@@ -1,14 +1,28 @@
 #!/system/bin/sh
-# 热点透明共享（内嵌 auto_hotspot）：客户端 -> sb0 -> 本机 socket(uid 0) -> 上游 VPN
+# 热点透明共享（内嵌 auto_hotspot）：客户端 -> sb0 -> 本机 socket -> 上游 VPN
+#
+# 为什么要中转：上游 VPN 的引擎按"流的归属 uid"过滤，热点转发的包没有 uid 会被丢弃。
+# 所以客户端流量先进 sb0（sing-box），由 sing-box 以本机 socket 重新发起。
+#
+# 可配置项（config.conf，WebUI 的「热点中转」页可直接改）：
+#   SB_UID=0          sing-box 运行 uid。0 = root（默认）；非 0 会用 bin/sbwrap 降权，
+#                     便于在上游 VPN 的分应用列表里勾选，但要求该 uid 在其放行列表内。
+#   SB_PATH_CHECK=1   每轮自检该 uid 的出口是否真的落在上游 VPN 接口上；不在就告警并
+#                     暂停共享（fail-closed），避免"静默直连"。
 MODDIR=$(cd "$(dirname "$0")" && pwd)
 CONF="$MODDIR/conf/singbox.json"
 BIN="$MODDIR/bin/sing-box"
+WRAP="$MODDIR/bin/sbwrap"
 BAK=/data/adb/tunshare.bak
 LOG=/data/local/tmp/tunshare.log
 PIDF=/data/local/tmp/tunshare.pid
+STAGE=/data/local/tmp/tunshare
 IFACE=wlan2
 TABLE=2001
 PREF=20450
+SB_UID=0
+SB_PATH_CHECK=1
+VIF=tun0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
@@ -21,13 +35,23 @@ if [ -f "$PIDF" ]; then
 fi
 echo $$ > "$PIDF"
 
+# ---- 读配置（每轮重读，WebUI 改完最多 10 秒生效）----
+load_cfg() {
+  [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+  case "${SB_UID:-0}" in ''|*[!0-9]*) SB_UID=0 ;; esac
+  [ "$SB_UID" -gt 99999 ] 2>/dev/null && SB_UID=0
+  SB_PATH_CHECK=${SB_PATH_CHECK:-1}
+  VIF=${VPN_SHARE_IFACE:-tun0}
+  [ -n "$VIF" ] || VIF=tun0
+}
+
 # ---- 开机钩子（service.sh 的 exec 之前插入）----
 hook_service() {
   S="$MODDIR/service.sh"
   [ -f "$S" ] || return 0
   grep -q "tunshare-hook" "$S" 2>/dev/null && return 0
   line='[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook'
-  awk -v L="$line" '/tunshare-hook/{next} /^exec .*daemon\\.sh/ && !d {print L; d=1} {print}' "$S" > "$S.new" 2>/dev/null \
+  awk -v L="$line" '/tunshare-hook/{next} /^exec .*daemon\.sh/ && !d {print L; d=1} {print}' "$S" > "$S.new" 2>/dev/null \
     && mv -f "$S.new" "$S" && chmod 755 "$S" && log "已写入 service.sh 启动钩子"
 }
 
@@ -36,27 +60,60 @@ heal() {
   [ -d "$MODDIR/bin" ]  || mkdir -p "$MODDIR/bin"  2>/dev/null
   [ -d "$MODDIR/conf" ] || mkdir -p "$MODDIR/conf" 2>/dev/null
   if [ ! -s "$BIN" ]; then
-    if ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null; then
-      chmod 755 "$BIN"; log "已恢复 sing-box 二进制"
-    fi
+    ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null && {
+      chmod 755 "$BIN"; log "已恢复 sing-box 二进制"; }
   fi
-  [ -s "$CONF" ] || { cp -f "$BAK/singbox.json" "$CONF" 2>/dev/null && log "已恢复配置"; }
+  [ -s "$WRAP" ] || { ln -f "$BAK/sbwrap" "$WRAP" 2>/dev/null || cp -f "$BAK/sbwrap" "$WRAP" 2>/dev/null; chmod 755 "$WRAP" 2>/dev/null; }
+  [ -s "$CONF" ] || cp -f "$BAK/singbox.json" "$CONF" 2>/dev/null
   [ -s "$MODDIR/tunshare.sh" ] || { cp -f "$BAK/tunshare.sh" "$MODDIR/tunshare.sh" 2>/dev/null; chmod 755 "$MODDIR/tunshare.sh"; log "已恢复脚本"; }
   hook_service
 }
 
 hotspot_up() { ip -4 addr show "$IFACE" 2>/dev/null | grep -q "inet 192.168.1.1/"; }
 sb_up()      { pidof sing-box >/dev/null 2>&1; }
+cur_uid()    { cat "$STAGE/sb.uid" 2>/dev/null || echo 0; }
+
+# 降权运行需要一份目标 uid 能读到的副本：/data/adb 是 root 专属，进不去
+stage_for_uid() {
+  mkdir -p "$STAGE" 2>/dev/null || return 1
+  chmod 755 "$STAGE" 2>/dev/null
+  # /data/adb 与 /data/local/tmp 常是不同挂载点，硬链接会失败；83 MB 不能每次重启都拷，
+  # 所以用「大小+mtime」做签名，源没变就复用已有副本。
+  sig=$(ls -l "$BIN" 2>/dev/null | awk '{print $5"_"$6"_"$7"_"$8}')
+  if [ -x "$STAGE/sing-box" ] && [ "$(cat "$STAGE/.sig" 2>/dev/null)" = "$sig" ]; then
+    :
+  else
+    cp -f "$BIN" "$STAGE/sing-box" 2>/dev/null || return 1
+    echo "$sig" > "$STAGE/.sig" 2>/dev/null
+  fi
+  cp -f "$WRAP" "$STAGE/sbwrap" 2>/dev/null || return 1
+  cp -f "$CONF" "$STAGE/singbox.json" 2>/dev/null || return 1
+  chmod 755 "$STAGE/sing-box" "$STAGE/sbwrap"
+  chmod 644 "$STAGE/singbox.json"
+  : > /data/local/tmp/singbox.log 2>/dev/null; chmod 666 /data/local/tmp/singbox.log 2>/dev/null
+  return 0
+}
 
 start_sb() {
   sb_up && return 0
-  setsid "$BIN" run -c "$CONF" >/dev/null 2>&1 &
+  if [ "$SB_UID" != 0 ]; then
+    [ -x "$WRAP" ] || { log "! 缺 bin/sbwrap，回落 root 运行"; SB_UID=0; }
+  fi
+  if [ "$SB_UID" != 0 ]; then
+    if ! stage_for_uid; then log "! 降权暂存失败，回落 root 运行"; SB_UID=0; fi
+  fi
+  if [ "$SB_UID" != 0 ]; then
+    setsid "$STAGE/sbwrap" "$SB_UID" "$STAGE/sing-box" run -c "$STAGE/singbox.json" >/dev/null 2>&1 &
+  else
+    setsid "$BIN" run -c "$CONF" >/dev/null 2>&1 &
+  fi
+  echo "$SB_UID" > "$STAGE/sb.uid" 2>/dev/null
   local i=0
   while [ $i -lt 15 ]; do
     sleep 1; i=$((i+1))
-    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box 已启动 (pid $(pidof sing-box))"; return 0; }
+    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box 已启动 (uid $SB_UID, pid $(pidof sing-box))"; return 0; }
   done
-  log "sing-box 启动失败"
+  log "sing-box 启动失败 (uid $SB_UID)"
   return 1
 }
 
@@ -77,14 +134,40 @@ clear_rules() {
   iptables -w 5 -D FORWARD -i sb0 -o "$IFACE" -j ACCEPT 2>/dev/null
 }
 
+# 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
+path_gate() {
+  [ "${SB_PATH_CHECK:-1}" = 1 ] || return 0
+  ip link show "$VIF" >/dev/null 2>&1 || return 0      # 上游 VPN 未连接 → 不干预
+  out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
+  case "$out" in *"dev $VIF"*) return 0 ;; esac
+  log "⚠ uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：$out"
+  return 1
+}
+
 log "tunshare 启动（内嵌模式, MODDIR=$MODDIR）"
+load_cfg
 heal
 state=""
 while true; do
+  load_cfg
   heal
   if hotspot_up; then
-    if start_sb && apply_rules; then
-      [ "$state" != up ] && { log "共享已生效"; state=up; }
+    if [ "$(cur_uid)" != "$SB_UID" ]; then
+      log "· 运行 uid 变更（$(cur_uid) → $SB_UID），重启 sing-box"
+      killall sing-box 2>/dev/null; sleep 2
+    fi
+    if start_sb; then
+      if path_gate; then
+        if apply_rules; then
+          [ "$state" != up ] && { log "共享已生效"; state=up; }
+        fi
+      else
+        if [ "$state" != paused ]; then
+          clear_rules
+          log "⚠ 已暂停共享（fail-closed），修好后自动恢复"
+          state=paused
+        fi
+      fi
     fi
   else
     if [ "$state" != down ]; then
