@@ -49,4 +49,5 @@ rm -f /data/local/tmp/auto_hotspot.diehist
 # 让模块卡片描述跟随系统语言（zh/ja/en）
 [ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
+[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook
 exec "$MODDIR/daemon.sh"

@@ -1,0 +1,17 @@
+{
+  "log": { "level": "warn", "output": "/data/local/tmp/singbox.log", "timestamp": true },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "sb0",
+      "address": ["172.19.0.1/30"],
+      "mtu": 1340,
+      "auto_route": false,
+      "strict_route": false,
+      "stack": "gvisor"
+    }
+  ],
+  "outbounds": [ { "type": "direct", "tag": "direct" } ],
+  "route": { "auto_detect_interface": false, "rules": [ { "action": "sniff" } ], "final": "direct" }
+}

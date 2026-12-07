@@ -1,0 +1,98 @@
+# 热点流量经 sing-box 中转（绕开 VPN 的 uid 过滤）
+
+> [← 返回 README](../README.md) [← 热点流量走 VPN](12-vpn-share.md)
+
+---
+
+## 1. 要解决什么
+
+某些商业 VPN（实测 Astrill 4.5.0）的引擎在转发时会按 **流的归属 uid** 做过滤：
+本机应用发起的连接有 uid，能正常建中继；而 `12-vpn-share.md` 那种"把热点进来的包直接送进 tun0"的做法，
+包在 tun 里**没有归属 uid**，引擎读到后直接丢弃——表现为客户端 DNS 正常（本机代理应答）、
+但任何 TCP/UDP 都超时，且 `nf_conntrack` 里全是 `[UNREPLIED]`。
+
+```
+旧：客户端 → wlan2 → tun0 → VPN 引擎 → 查 uid：无 → 丢弃 ✗
+新：客户端 → wlan2 → sb0 → sing-box 重建 socket(uid 0) → tun0 → VPN 引擎 → 放行 ✓
+```
+
+**要点：uid 不是包的属性，无法"贴"到转发包上；只能让流量换一个带 uid 的源头重新发起。**
+
+## 2. 架构
+
+```
+客户端 → wlan2
+  └─[ip rule 20450: iif wlan2 → table 2001]→ sb0 (sing-box tun, gvisor, MTU 1340)
+      └→ sing-box 以 uid 0 建真实 socket
+          └─[系统规则 13000: uidrange 0-10108 → table tun0]→ tun0 (商业 VPN)
+              └→ 隧道 → 公网
+回程：公网 → 隧道 → tun0 → VPN 写入 socket → sing-box → sb0
+     └─[ip rule 12500: to 192.168.1.0/24 → local_network]→ wlan2 → 客户端
+```
+
+DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1.1` 走隧道
+（因此 `VPN_SHARE=auto` 必须保留，否则上游会退回蜂窝的 `dns_tether`）。
+
+优先级刻意选在 **20450**：在局域网例外（20400）之后、本模块的 tun0 共享（20500）之前，
+所以客户端访问 `192.168.1.1` 和互访仍然是本地转发。
+
+## 3. 文件
+
+| 文件 | 作用 |
+| :-- | :-- |
+| `tunshare.sh` | 守护：每 10 秒巡检，幂等下发/撤销规则，崩溃自愈，模块升级后从备份恢复 |
+| `conf/singbox.json` | sing-box 配置（仅 tun 入站 + direct 出站，不做分流） |
+| `bin/sing-box` | 静态二进制，**不入库**，用 `tools/fetch-singbox.sh` 下载 |
+| `tools/fetch-singbox.sh` | `curl` 下载对应架构的官方 release 并解压到 `bin/` |
+
+启动两条通道（互为备份，`tunshare.sh` 内有 pidfile 单实例守卫）：
+
+1. `/data/adb/service.d/tunshare-boot.sh`（模块外，升级不受影响）
+2. `service.sh` 中 `exec daemon.sh` **之前**的一行钩子（安装脚本写入）
+
+> `service.sh` 末尾是 `exec`，钩子必须插在它前面，写在结尾不会执行。
+
+## 4. sing-box 配置的关键点
+
+| 配置 | 值 | 原因 |
+| :-- | :-- | :-- |
+| `auto_route` | `false` | **必须**。为 true 会抢系统默认路由，把手机自己和上游 VPN 一起搞乱 |
+| `route.auto_detect_interface` | `false` | 同上 |
+| `stack` | `gvisor` | 用户态协议栈，不依赖内核 TPROXY |
+| `mtu` | `1340` | 与 `VPN_SHARE_MSS` 对齐，双层 tun 下避免 UDP 分片异常 |
+| `interface_name` | `sb0` | 避开上游 VPN 的 `tun0` |
+| `outbounds` | `direct` | 出口不自己选，交给内核 uid 规则落进上游 VPN |
+
+## 5. 运维
+
+```sh
+# 状态
+ip rule | grep 20450
+ip route show table 2001
+pidof sing-box; cat /data/local/tmp/tunshare.log | tail
+
+# 自愈（模块升级后会自动执行，也可手动）
+sh /data/adb/modules/auto_hotspot/tunshare.sh
+
+# 停用（立即，不断手机自身网络）
+kill $(cat /data/local/tmp/tunshare.pid); killall sing-box
+ip rule del pref 20450; ip route flush table 2001
+```
+
+## 6. 已知限制
+
+- 依赖上游 VPN 的 uid 白名单**包含 uid 0**（Astrill 实测包含）。若对方收紧到排除 root，本方案失效。
+- 双层用户态栈多两次拷贝，吞吐低于直连；手机持续大流量时注意温度和功耗。
+- 模块升级会覆盖 `tunshare.sh` / `conf/` / `service.sh` 钩子
+  （`customize.sh` 的 `PRESERVE` 只保留 `config.conf`、`clients.allow`、`portfwd.conf`），
+  所以守护会把这三样从 `/data/adb/tunshare.bak/` 自动补回来。
+- 热点接口名或别名网段若不是 `wlan2` / `192.168.1.1`，脚本不会动作，需要改 `tunshare.sh` 顶部变量。
+
+## 7. DoH 建议
+
+客户端流量已经走隧道后，**国外** DoH（Cloudflare/Google/AdGuard）是通的且答案干净；
+**国内** DoH（阿里 `223.5.5.5`、DNSPod `119.29.29.29` 等）会返回被污染的答案，应继续留在拦截名单里。
+
+```ini
+VPN_SHARE_DOH_IPS="223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12"
+```
