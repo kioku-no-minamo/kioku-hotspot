@@ -349,16 +349,11 @@ function statusView() {
     num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
   const v = vpnSummary(st);
 
-  // 判定行：默认只显示「图标 + 标题 + 右侧数值」，daemon 原句收进折叠里
-  const condRow = (verdict, title, sub, tail) => {
+  // 条件收成一行 chip：值都很短，正好吃掉横向空间
+  const cond = (verdict, text) => {
     const cls = verdict === 'ok' ? 'ok' : verdict === 'bad' ? 'bad' : 'info';
     const ico = verdict === 'ok' ? 'check' : verdict === 'bad' ? 'close' : 'info';
-    return html`
-      <div class="cond-row">
-        <span class="status-dot ${cls}">${ic(ico, 16)}</span>
-        <span class="cond-t">${title}</span>
-        <span class="small muted mono cond-tail">${tail}</span>
-      </div>`;
+    return html`<span class="cond-chip ${cls}">${ic(ico, 14)}${text}</span>`;
   };
 
   return html`
@@ -389,26 +384,14 @@ function statusView() {
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>${ic('shield', 20)}条件判定</h2><span class="sub">${t(`每 ${st.poll || cfgVal('POLL_INTERVAL', '30')} 秒一轮`)}</span></div>
-      ${condRow(verdictOf(st.last_charge), '充电 + 电量',
-        st.last_charge ? st.last_charge.replace(/^\[[^\]]*\]\s*/, '') : `当前 ${st.batt_status || '?'} · ${isFinite(lvl) ? lvl + '%' : '?'}`,
-        isFinite(lvl) ? (minB > 0 ? `${lvl}% > ${minB}%` : `${lvl}%`) : '—')}
-      ${condRow(verdictOf(st.last_temp), '温度三源',
-        st.last_temp ? st.last_temp.replace(/^\[[^\]]*\]\s*/, '')
-          : (num(cfgVal('MAX_BATTERY_TEMP_C', '45'), 45) > 0
-             || num(cfgVal('MAX_SKIN_TEMP_C', '55'), 55) > 0
-             || num(cfgVal('MAX_DIE_TEMP_C', '90'), 90) > 0
-              ? t(`阈值 电池 ${cfgVal('MAX_BATTERY_TEMP_C', '45')}℃ / 机身 ${cfgVal('MAX_SKIN_TEMP_C', '55')}℃ / 芯片 ${cfgVal('MAX_DIE_TEMP_C', '90')}℃`)
-              : t('温度不限')),
-        (st.batt_temp || '?') + '℃')}
-      ${condRow(verdictOf(st.last_geo), '地理围栏',
-        st.last_geo ? st.last_geo.replace(/^\[[^\]]*\]\s*/, '') : (fix ? t(`缓存坐标 · ${fmtAge(num(st.now, Date.now() / 1000) - fix.ts)}`) : t('暂无可用定位')),
-        radius > 0 ? (dist === null ? '—' : `${Math.round(dist)} / ${radius} m`) : t('不限制'))}
-    </div>
 
     <div class="card">
       <div class="card-head"><h2>${ic('tethering', 20)}网络与热点</h2>${badge(apUp ? 'ok' : '', apUp ? 'UP' : 'DOWN')}</div>
+      <div class="cond-chips">
+        ${cond(verdictOf(st.last_charge), isFinite(lvl) ? (minB > 0 ? `${lvl}% > ${minB}%` : `${lvl}%`) : '—')}
+        ${cond(verdictOf(st.last_temp), (st.batt_temp || '?') + '℃')}
+        ${cond(verdictOf(st.last_geo), radius > 0 ? (dist === null ? '—' : t(`${Math.round(dist)} / ${radius} m`)) : t('不限制'))}
+      </div>
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
       ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
       ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
