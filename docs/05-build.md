@@ -176,7 +176,7 @@ node smoke.mjs
 ```
 
 正常输出应包含 `根节点: app-root`、`底部导航项: 5`、`卡片数: 4`、`状态大字: …`，
-以及切页后的 `控制页卡片: 5 | 开关: 1 | 按钮: 7`。
+以及切页后的 `配置页卡片: 3 | 开关: 2 | 按钮: 3`。
 
 > 过程中刷屏的 `REJECT: Failed to execute 'dispatchEvent' … parameter 1 is not of type 'Event'`
 > 是 happy-dom 对 `@material/web` 自定义事件派发的兼容性噪音，**不是**本项目的 bug，忽略即可。
@@ -304,3 +304,43 @@ WebUI 一旦请求 `/internal/insets.css`，管理器就会把 WebView 切成 **
 
 `smoke.mjs` 末尾加了断言：`--top-inset` / `--bottom-inset` 一旦不再引用
 `--safe-area-inset-*`，或者退化成直接依赖 `env()`，冒烟测试会报 `✗` 并以非零码退出。
+
+## 13. sing-box 二进制（热点中转用）
+
+`bin/sing-box` **不入库**（`.gitignore`），打包或本机调试前先下载：
+
+```sh
+sh tools/fetch-singbox.sh            # 默认 1.14.8
+sh tools/fetch-singbox.sh 1.14.8
+```
+
+- 必须用 **musl 静态版**：官方 `linux-arm64` 普通包是 glibc 动态链接，Android 的 Bionic
+  没有 `/lib/ld-linux-aarch64.so.1`，解出来直接 `not found`。
+- 脚本会 `strip`（约 83 MB → 47 MB）并执行 `sing-box version` 自检；跑不起来会报错退出。
+- 想更小可以从 Termux 复制 `$PREFIX/bin/sing-box`（`-s -w` 编译，约 47 MB）。
+- 设备上装在 `/data/adb/modules/auto_hotspot/bin/sing-box`；升级会覆盖，
+  `tunshare.sh` 的 `heal()` 会从 `/data/adb/tunshare.bak/` 恢复。
+
+## 14. 编译 sbwrap（降权启动器）
+
+`bin/sbwrap` 只有 8 KB，源码是 `src/sbwrap.c`；仅在 `SB_UID != 0` 时用到：
+
+```sh
+sh tools/build-sbwrap.sh             # 自动找 cc / clang / gcc
+CC=clang sh tools/build-sbwrap.sh
+```
+
+Termux 里先 `pkg install clang`。脚本会 strip 并打印 usage 自检。
+它做的三件事：`PR_SET_KEEPCAPS` → `setgid(vpn)` / `setuid(N)` → `capset` 只留
+`CAP_NET_ADMIN` + ambient，让降权后的 sing-box 仍能 `TUNSETIFF`。
+
+## 15. 发布包（tools/build-release.sh）
+
+```sh
+sh tools/build-release.sh 1.14.8
+```
+
+四步：① 确保 `bin/sing-box` 就位（缺则下载）；② 调 `tools/package.sh` 按白名单打包；
+③ 校验 zip 里有 `bin/sing-box`、`tunshare.sh`、`conf/singbox.json`、`LICENSES/*`、
+`THIRD-PARTY.md`，且**不含** `config.conf` / `clients.allow` / 签名密钥；
+④ 生成 `dist/SHA256SUMS`。产物在 `dist/`，可直接发布。

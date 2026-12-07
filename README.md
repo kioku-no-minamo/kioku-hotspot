@@ -23,6 +23,7 @@ A KernelSU-based Android module that turns the hotspot on automatically only whe
 | Airplane-mode guard | Turning airplane mode on overrides force mode: the hotspot is closed and Wi-Fi / Bluetooth / mobile data are switched off. The previous state (hotspot owner, force mode, Wi-Fi / Bluetooth / mobile data) is snapshotted first and restored when airplane mode goes off, surviving daemon restarts |
 | Single entry point | `ah` subcommands: status / on / off / restart / log / loc / clients / ap / pcip / vpn |
 | Hotspot over VPN | When a VPN is detected, hotspot clients' **traffic and DNS** are pushed into the tunnel, with optional IPv6 blocking to prevent leaks; controlled at any time with `ah vpn`; USB-tethered clients are covered too |
+| Hotspot relay (sing-box) | Some commercial VPNs (Astrill 4.5.0) drop **forwarded** packets because they have no owning uid inside the tunnel. Optional relay: client traffic enters a bundled sing-box tun (`sb0`), sing-box re-originates the sockets as uid 0, and the upstream VPN accepts them. Covers Wi-Fi + USB, configurable run uid (`SB_UID`), exit self-check (`SB_PATH_CHECK`) and fail-closed (`SB_REQUIRE_VPN`). Requires `VPN_SHARE=auto` so DNS keeps going through the tunnel |
 | Client control | Allow-list / client limit / kick, all implemented with `iptables -m mac`; **off by default** (anyone with the password can join) — turn it on when you want "my devices only" |
 | Captive notice page | With the allow-list enabled, unauthorised devices requesting any web page (HTTP) are redirected to a local notice page shipped with the module instead of being silently cut off; it is served by the system's own `nc`, with zero extra dependencies |
 | Web UI | Module WebUI (Material 3): status, control, config, logs, plus a "Devices" tab (client control, live clients with per-client traffic, port forwarding, power stats) and backups on the "Config" tab (client control / port forwarding / stats / backup); everything reuses the same scripts, there is no second copy of the decision logic |
@@ -78,7 +79,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 | [02 Configuration and decision logic](docs/02-config.md) | Every option, charging/temperature/location algorithms, hotspot ownership |
 | [03 Operations](docs/03-operations.md) | Restart, status, testing location, uninstall, WebUI usage and troubleshooting |
 | [04 Internals and pitfalls](docs/04-internals.md) | 21 implementation notes (redaction, uid 1000, routing tables, thermal-zone units …) |
-| [05 Rebuilding the components](docs/05-build.md) | `GetLoc` / `StartTether` sources and build steps |
+| [05 Rebuilding the components](docs/05-build.md) | `GetLoc` / `StartTether` sources and build steps; sing-box download, `sbwrap`, release zip |
 | [06 FAQ / privacy / compatibility](docs/06-faq.md) | Fault table, privacy notes, version compatibility |
 | [07 Troubleshooting](docs/07-troubleshooting.md) | 15 real-world faults: symptom → diagnosis → fix |
 | [08 Diagnostic commands](docs/08-commands.md) | Common commands, phone side and PC side |
@@ -86,6 +87,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 | [12 Hotspot traffic over VPN](docs/12-vpn-share.md) | How it works, configuration, `ah vpn`, measured evidence, troubleshooting |
 | [14 Cross-ROM / cross-device portability](docs/14-portability.md) | Dependency layering, compatibility matrix, porting checklist |
 | [15 Client control / captive page / port forwarding / stats / backup](docs/15-advanced.md) | Allow-list/limit/kick, redirect page for unauthorised devices, DNAT port forwarding, power stats, config backup, WebUI Devices tab |
+| [16 Hotspot relay (sing-box)](docs/16-tunshare.md) | Why Astrill drops forwarded packets, `sb0` relay architecture, `SB_UID` / path self-check / fail-closed, licensing |
 
 **Additional documents** (original investigation notes)
 
@@ -104,6 +106,10 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 ├── config.conf.example  configuration template
 ├── daemon.sh            main loop: evaluate conditions + toggle the hotspot
 ├── vpnshare.sh          route hotspot traffic through the VPN (apply / revoke / status / probe)
+├── tunshare.sh          relay client traffic through sing-box (sb0) so the upstream VPN accepts it
+├── conf/singbox.json    sing-box config (tun in, direct out, no auto_route)
+├── bin/                 sing-box (not in git; fetched) + sbwrap (built from src/sbwrap.c)
+├── LICENSES/ THIRD-PARTY.md  third-party notices for the bundled sing-box
 ├── service.sh           boot entry point: prepare the runtime and start the daemon
 ├── customize.sh         install hook: install the icon/notification app + pre-grant notification permission
 ├── uninstall.sh         uninstall hook: drop the notification + remove the companion app
@@ -115,7 +121,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 │   ├── index.html       shell page; loads the bundle below
 │   ├── assets/          index-<hash>.js + style-<hash>.css — build output of webui/
 │   └── api.sh           backend: read-only state + forwards actions to the existing scripts (no re-implementation)
-├── docs/                documentation (01–15 in this directory)
+├── docs/                documentation (01–16 in this directory)
 ├── portal/
 │   └── index.html       captive notice page (what unauthorised devices see)
 ├── tools/
@@ -138,6 +144,9 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 │   ├── pin.sh           add a home-screen icon manually
 │   ├── l10n.sh          language detection / make the module card description follow the system language
 │   ├── vpn.sh           CLI entry point for hotspot-over-VPN
+│   ├── build-sbwrap.sh  compile bin/sbwrap from src/sbwrap.c (Termux / device)
+│   ├── fetch-singbox.sh download the official static sing-box into bin/
+│   ├── build-release.sh release zip: fetch + package + verify + SHA256SUMS
 │   └── package.sh       build a flashable zip from a whitelist (dev-side; see 05 §11)
 ├── getloc/classes.dex   location component
 └── tether/classes.dex   hotspot toggle component (TetheringManager)
@@ -148,7 +157,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 | Path | Contents |
 | :--- | :--- |
 | `webui/` | WebUI sources (Vite + Lit + `@material/web`); `npm run build:mod` regenerates `webroot/` |
-| `src/` | Java sources of `getloc/` and `tether/` |
+| `src/` | Java sources of `getloc/` and `tether/`, plus `sbwrap.c` (privilege-drop launcher for sing-box) |
 | `legacy/` | The pre-1.22 single-file WebUI, kept for reference only |
 
 `webroot/` is a **build artifact**: edit the UI in `webui/src/`, never in `webroot/assets/*.js`. See [05 Rebuilding the components](docs/05-build.md) §10.
@@ -157,6 +166,9 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.46 | **WebUI refactor**: 5 tabs collapsed to 4 (Status / Config / Devices / About), config page split into Basic / Advanced, M3 segmented buttons, port forwarding moved to Config → Advanced; no change to the decision logic |
+| 1.44 | **`SB_UID` run identity + exit self-check**: sing-box can run as root, as the companion app's uid, or a manual uid (`sbwrap` keeps `CAP_NET_ADMIN` across the uid switch); `SB_PATH_CHECK` checks every 10 s that the run uid's default route is still the upstream VPN and pauses sharing if not |
+| 1.43 | **Hotspot relay (sing-box)**: Astrill 4.5.0 discards forwarded packets because they have no owning uid; client traffic now enters `sb0` (sing-box, gvisor, MTU 1340) and is re-originated as uid 0 before entering `tun0`. Adds the bundled binary fetch script, GPL/third-party notices and `build-release.sh` |
 | 1.42 | **Fix "the PC / alias-subnet client has no DNS"**: Android's `dns_tether` only listens on `127.0.0.1` and the AP primary address and **does not listen on the module alias `192.168.1.1`**, so alias-subnet clients (e.g. a PC at `192.168.1.2`) can only resolve through this module's proxy. Hence: ① the DNS proxy + DNAT are kept whether or not VPN sharing is on (the earlier "withdraw when no VPN" logic is reverted); ② turning the Devices traffic switch off now **only stops collection, never kills the proxy**; ③ manual `netmon dns off` is refused while the AP is up (`NETMON_FORCE_STOP=1` to force) |
 | 1.41 | **Self-heal for a spinning DNS proxy**: after starting, `dns_start` samples CPU for 1s and, if it is still spinning (the old dnsmasq-treats-stdin-as-readable trap), rebuilds the FIFO and starts it once more, so an occasional 100% CPU does not persist. Spawning is factored into `dns_spawn()` |
 | 1.40 | **Stats drill-down (off by default)**: new `NETMON_DETAIL`. When on, **every row in the per-domain list — including Other — can be tapped** to list the IPs that domain resolved to, or the unmapped public IPs hiding inside Other, with their up/down bytes. Off by default; the switch is in WebUI Config → Traffic stats. Backend adds `netmon detail dom\|other` and `api.sh netdet` |
@@ -219,4 +231,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-07 (v1.42)*
+*Last updated: 2026-12-08 (v1.46)*

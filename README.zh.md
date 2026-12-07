@@ -23,9 +23,10 @@
 | 飞行模式守护 | 打开飞行模式会压过强制模式：关闭热点，并同时关掉 Wi-Fi / 蓝牙 / 移动数据。进入前先把状态（热点归属 / 强制模式 / 三路射频）写成快照，离开飞行模式时按快照恢复，daemon 重启也不丢 |
 | 统一入口 | `ah` 子命令：status / on / off / restart / log / loc / clients / ap / pcip / vpn |
 | 热点走 VPN | 检测到 VPN 时自动把热点客户端的**流量与 DNS** 塞进隧道，可选阻断 v6 防绕过；`ah vpn` 随时控制；USB 网络共享的客户端同样接管 |
+| 热点中转（sing-box） | 部分商业 VPN（Astrill 4.5.0）会丢弃**转发**流量，因为隧道里这些包没有归属 uid。可选中转：客户端流量先进模块自带的 sing-box tun（`sb0`），由 sing-box 以 uid 0 重新发起 socket，上游 VPN 便放行。覆盖 Wi-Fi + USB，可配运行 uid（`SB_UID`）、出口自检（`SB_PATH_CHECK`）与断网策略（`SB_REQUIRE_VPN`）；需保留 `VPN_SHARE=auto` 让 DNS 继续进隧道 |
 | 客户端管控 | 白名单 / 客户端上限 / 踢人，全用 `iptables -m mac` 实现；**默认关闭**（知道密码就能连），想「只认自己人」再打开 |
 | 受限提示页 | 白名单开启后，未授权设备访问任意网页（HTTP）会被转到模块自带的本地说明页，而不是静默断网；页面由系统自带 `nc` 提供，零额外依赖 |
-| 可视化界面 | 模块 WebUI（Material 3）：状态、控制、配置、日志，外加「设备」页（客户端管控 / 在线设备与流量 / 端口转发 / 耗电统计）和「配置」页里的备份，全部复用同一批脚本，没有第二份判定逻辑 |
+| 可视化界面 | 模块 WebUI（Material 3）：**状态 / 配置 / 设备 / 关于** 四个页签。配置页分「基本 / 高级」，设备页管客户端管控 / 在线设备与流量 / 耗电统计，关于页放文档链接、域名统计与运行日志；全部复用同一批脚本，没有第二份判定逻辑 |
 | 桌面图标 | 安装模块时装一个约 21 KB 的小组件，应用抽屉里的图标点开直达 WebUI（不自动弹添加图标，需要桌面图标就从抽屉拖或跑 `tools/pin.sh`）；首次需在管理器里给一次 root |
 | 常驻通知 | 原生常驻条（自带 App 发）：状态、**客户端数**、**上下行速率**、电量、VPN + 「打开 WebUI」「强制开关」；自动顶掉系统那条 |
 | 多语言 | 中文 / 日本語 / English（另有拉丁语覆盖层 `la`，纯属玩梗）：App 名称、Toast、常驻通知、模块卡片描述、WebUI 全部跟随系统语言（WebUI 另有手动切换） |
@@ -78,7 +79,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 | [02 配置与判定逻辑](docs/02-config.md) | 全部配置项、充电/温度/位置算法、热点所有权 |
 | [03 日常操作](docs/03-operations.md) | 重启、查状态、自测定位、卸载、WebUI 用法与排障 |
 | [04 技术要点与踩坑](docs/04-internals.md) | 21 条实现细节（脱敏、uid 1000、路由表、热区单位…） |
-| [05 重新编译组件](docs/05-build.md) | `GetLoc` / `StartTether` 源码与编译步骤 |
+| [05 重新编译组件](docs/05-build.md) | `GetLoc` / `StartTether` 源码与编译步骤、sing-box 下载、`sbwrap` 编译、发布包 |
 | [06 常见问题 / 隐私 / 兼容性](docs/06-faq.md) | 故障对照表、隐私提醒、版本兼容 |
 | [07 排障手册（实战案例）](docs/07-troubleshooting.md) | 15 个真实故障：现象 → 判断 → 处理 |
 | [08 诊断命令速查](docs/08-commands.md) | 手机侧 / 电脑侧常用命令 |
@@ -86,6 +87,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 | [12 热点流量走 VPN](docs/12-vpn-share.md) | 原理、配置、`ah vpn` 用法、实测证据、排障 |
 | [14 跨 ROM / 跨设备兼容性](docs/14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单 |
 | [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](docs/15-advanced.md) | 白名单/上限/踢人、未授权设备重定向提示页、DNAT 端口转发、耗电统计、配置备份、WebUI 设备页 |
+| [16 热点中转（sing-box）](docs/16-tunshare.md) | 为什么 Astrill 丢弃转发包、`sb0` 中转架构、`SB_UID` / 出口自检 / 断网策略、第三方许可 |
 
 **附加文档**（原有的排查记录）
 
@@ -157,6 +159,9 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.46 | **WebUI 大改版**：5 个页签收敛为 4 个（状态 / 配置 / 设备 / 关于），配置页拆「基本 / 高级」，单选控件换成 M3 segmented button，端口转发搬到「配置 → 高级」；判定逻辑未变 |
+| 1.44 | **`SB_UID` 运行身份 + 出口自检**：sing-box 可以 root、companion App 的 uid 或手填 uid 运行（`sbwrap` 在降权时保留 `CAP_NET_ADMIN`）；`SB_PATH_CHECK` 每 10 秒检查该 uid 的默认路由是否还在上游 VPN 接口上，不在就暂停共享 |
+| 1.43 | **热点中转（sing-box）**：Astrill 4.5.0 会丢弃没有归属 uid 的转发包；客户端流量现在先进 `sb0`（sing-box，gvisor，MTU 1340），由 sing-box 以 uid 0 重新发起后再进 `tun0`。同时加入二进制下载脚本、GPL/第三方声明与 `build-release.sh` |
 | 1.42 | **修「电脑/别名网段客户端没 DNS」**：Android 的 `dns_tether` 只监听 `127.0.0.1` 和 AP 主地址，**不监听**模块加的别名 `192.168.1.1`；所以别名网段客户端（如电脑 `192.168.1.2`）的 DNS 只有本模块的代理能应答。据此：① 无论 VPN 是否开启都保留 DNS 代理与 DNAT（撤销了「没 VPN 就撤代理」的错误逻辑）；② 「设备」页流量总开关关闭时**只停采集、不再倒掉代理**；③ 手动 `netmon dns off` 在热点开着时直接拒绝（`NETMON_FORCE_STOP=1` 可强制） |
 | 1.41 | **DNS 代理空转自愈**：`dns_start` 起完 1 秒检测 CPU，若仍在空转（dnsmasq 把 stdin 当可读的旧坑）就重建 FIFO 再起一次，避免偶发 100% CPU；顺带把起代理抽成 `dns_spawn()` |
 | 1.40 | **统计明细钻取（默认关）**：新增 `NETMON_DETAIL`。开启后，「设备」页按域名列表的**每一行（包括「其它」）都能点开**，列出该域名解析到的 IP —— 或「其它」里未映射的公网 IP —— 各自的上下行字节。默认关闭，开关在 WebUI「配置 → 流量统计」；后端加 `netmon detail dom\|other` 与 `api.sh netdet` |
@@ -219,4 +224,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-07（v1.42）*
+*最后更新：2026-12-08（v1.46）*

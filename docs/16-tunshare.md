@@ -21,8 +21,8 @@
 ## 2. 架构
 
 ```
-客户端 → wlan2
-  └─[ip rule 20450: iif wlan2 → table 2001]→ sb0 (sing-box tun, gvisor, MTU 1340)
+客户端 → wlan2 / rndis0
+  └─[ip rule 20450: iif <共享接口> → table 2001]→ sb0 (sing-box tun, gvisor, MTU 1340)
       └→ sing-box 以 uid 0 建真实 socket
           └─[系统规则 13000: uidrange 0-10108 → table tun0]→ tun0 (商业 VPN)
               └→ 隧道 → 公网
@@ -43,6 +43,7 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | `tunshare.sh` | 守护：每 10 秒巡检，幂等下发/撤销规则，崩溃自愈，模块升级后从备份恢复 |
 | `conf/singbox.json` | sing-box 配置（仅 tun 入站 + direct 出站，不做分流） |
 | `bin/sing-box` | 静态二进制，**不入库**，用 `tools/fetch-singbox.sh` 下载 |
+| `bin/sbwrap` + `src/sbwrap.c` | 降权启动器（8 KB）：`tools/build-sbwrap.sh` 可重新编译 |
 | `tools/fetch-singbox.sh` | `curl` 下载对应架构的官方 release 并解压到 `bin/` |
 
 启动两条通道（互为备份，`tunshare.sh` 内有 pidfile 单实例守卫）：
@@ -121,8 +122,12 @@ ip rule del pref 20450; ip route flush table 2001
 - 双层用户态栈多两次拷贝，吞吐低于直连；手机持续大流量时注意温度和功耗。
 - 模块升级会覆盖 `tunshare.sh` / `conf/` / `service.sh` 钩子
   （`customize.sh` 的 `PRESERVE` 只保留 `config.conf`、`clients.allow`、`portfwd.conf`），
-  所以守护会把这三样从 `/data/adb/tunshare.bak/` 自动补回来。
-- 热点接口名或别名网段若不是 `wlan2` / `192.168.1.1`，脚本不会动作，需要改 `tunshare.sh` 顶部变量。
+  所以守护会把这三样从 `/data/adb/tunshare.bak/` 自动补回来（安装脚本会在刷入时建好这份备份）。
+- **共享接口**：自动取 Wi-Fi 热点（`wlan2` 等）和 USB 网络共享（`rndis0` / `usb0` / `ncm0`，
+  可用 `VPN_SHARE_USB=0` 关掉）；每个接口各一条 `ip rule 20450` 和一对 FORWARD 放行。
+  但要求热点仍在（别名 `PHONE_ALIAS_IP` 存在），因为客户端 DNS 走的是别名上的代理；
+  只有 USB、没开热点时脚本不会动作。
+- 热点接口名或别名网段若不是自动识别的那几个，脚本不会动作，需要改 `tunshare.sh` 顶部的匹配规则。
 
 ## 7. DoH 建议
 

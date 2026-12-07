@@ -20,7 +20,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 网络时快时慢 / 延迟尖刺 | [10 Wi-Fi 延迟尖刺排查记录](10-latency-case.md) · [11 指纹手册](11-latency-fingerprints.md) |
 | 换 ROM / 换设备能不能用 | [14 跨 ROM / 跨设备兼容性](14-portability.md) |
 | 限制谁能连、给不给提示页、做端口映射、看耗电统计 | [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](15-advanced.md) |
-| **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) |
+| **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 
 ## 全部文档
@@ -31,7 +31,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 02 | [配置与判定逻辑](02-config.md) | 全部配置项、充电/温度/位置算法、热点所有权机制 |
 | 03 | [日常操作](03-operations.md) | 重启守护、看状态、自测定位、占位命令、卸载 |
 | 04 | [技术要点与踩坑](04-internals.md) | 21 条实现细节：脱敏、uid 1000、BOOTCLASSPATH、路由表、热区单位、日志去重… |
-| 05 | [重新编译组件](05-build.md) | `GetLoc` / `StartTether` 源码与 `javac` + `d8` 步骤、companion APK、WebUI（`npm run build:mod` + 冒烟测试）、打包 zip（`tools/package.sh`） |
+| 05 | [重新编译组件](05-build.md) | `GetLoc` / `StartTether` 源码与 `javac` + `d8` 步骤、companion APK、WebUI（`npm run build:mod` + 冒烟测试）、打包 zip（`tools/package.sh`）、sing-box 下载 / `sbwrap` 编译 / `build-release.sh` |
 | 06 | [常见问题 / 隐私 / 兼容性](06-faq.md) | 故障速查表、隐私提醒、版本兼容说明 |
 | 07 | [排障手册（实战案例）](07-troubleshooting.md) | 15 个真实故障：现象 → 判断 → 处理 |
 | 08 | [诊断命令速查](08-commands.md) | 手机侧 / 电脑侧常用命令合集 |
@@ -42,6 +42,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 13 | [版本控制与提交历史](13-git-history.md) | 补建历史的由来、诚实声明、源码位置、不入库项 |
 | 14 | [跨 ROM / 跨设备兼容性](14-portability.md) | 依赖分层、兼容矩阵、换机型适配清单与验证步骤；`system_server` 失效时的手工软 AP 兜底（`ah diy`） |
 | 15 | [客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](15-advanced.md) | 白名单、上限、踢人、未授权设备重定向提示页、DNAT 端口转发、用量统计、备份恢复、WebUI 设备页、流量统计（每客户端 / 按域名近似） |
+| 16 | [热点中转（sing-box）](16-tunshare.md) | 为什么上游 VPN 会丢弃转发包、`sb0` 中转架构、`SB_UID` / 出口自检 / 断网策略、sing-box 配置要点与第三方许可 |
 | — | [WebUI 美化方案](UI-BEAUTIFY-PLAN.md) | 现状诊断（D1–D10）、间距/字号/动效 token、图标体系、验收清单与回滚方式 |
 
 ## 推荐阅读顺序
