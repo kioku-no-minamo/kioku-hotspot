@@ -472,7 +472,7 @@
 `).forEach(function(e){if(e=e.replace(/\r/g,``).trim(),!e)return;if(e.charAt(0)===`#`){n=e.slice(1);return}let r=e.indexOf(`=`);if(r<=0)return;let i=e.slice(0,r),a=e.slice(r+1);if(n===`kv`)t.kv[i]=a;else if(n===`sta`){let e=a.split(`|`);e[0]&&t.sta.push(e)}else if(n===`allow`)t.allow.push(a.toLowerCase());else if(n===`block`){let e=a.split(`|`);e[0]&&t.block.push(e)}else n===`portfwd`?t.pf.push(a.split(`|`)):n===`stats`?t.stats.push(a.split(`|`)):n===`backup`?t.bk.push(a.split(`|`)):n===`portal`?t.pl.push(a):n===`pause`&&t.pause.push(String(a).toLowerCase())}),t}function ba(e){e=Math.max(0,Math.round(+e||0));let t=Math.floor(e/3600),n=Math.round(e%3600/60);if(t)return t+`h`+String(n).padStart(2,`0`)+`m`;let r=Li();return r===`zh`?n+` 分钟`:r===`ja`?n+` 分`:n+`m`}function W(e){return e=+e||0,e>=0x40000000?(e/0x40000000).toFixed(2)+` GB`:e>=1048576?(e/1048576).toFixed(1)+` MB`:e>=1024?Math.round(e/1024)+` KB`:e+` B`}function xa(e,t){let n=String(e).toLowerCase();for(let e=0;e<t.block.length;e++)if(t.block[e][0]===n)return`blocked`;return t.kv.whitelist===`1`?t.allow.indexOf(n)>=0?`ok`:`deny`:`ok`}function Sa(e){let t=String(e===void 0?``:e).trim();return t.length>=2&&(t[0]===`"`||t[0]===`'`)&&t[t.length-1]===t[0]?t.slice(1,-1):t}function Ca(e){let t=String(e||``).replace(/\r\n/g,`
 `).replace(/\r/g,`
 `).split(`
-`),n={};return t.forEach((e,t)=>{let r=/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(e);r&&(n[r[1]]={idx:t,raw:r[2],val:Sa(r[2])})}),{lines:t,map:n}}function wa(e,t){let n=/^\s*["']/.test(t||``),r=/^[A-Za-z0-9._:\/+\-]+$/.test(e);return n||!r?`"`+String(e).replace(/"/g,``)+`"`:String(e)}function Ta(e){return e.indexOf(`✓`)>=0?`lg-ok`:e.indexOf(`✗`)>=0||/ERR|失败/.test(e)?`lg-err`:e.indexOf(`[vpn]`)>=0?`lg-vpn`:e.indexOf(`====`)>=0||e.indexOf(`·`)===0?`lg-dim`:``}var Ea=(e,t)=>{let n=parseFloat(e);return isFinite(n)?n:t},Da=e=>String(e??``).replace(/&/g,`&amp;`).replace(/</g,`&lt;`).replace(/>/g,`&gt;`).replace(/"/g,`&quot;`),G=(e,t=24,n=``)=>ui(mi(e,t,n)),K=(e,t)=>{let n=parseFloat(e);return isFinite(n)?n:t},Oa=[{id:`status`,icon:`bolt`,label:`状态`},{id:`cfg`,icon:`dns`,label:`配置`},{id:`dev`,icon:`memory`,label:`设备`},{id:`about`,icon:`info`,label:`关于`}],q={tab:`status`,lang:`auto`,theme:`auto`,st:null,dev:null,net:null,domAll:!1,wifi:null,qrOpen:!1,about:null,egg:!1,cfg:null,edits:{},logText:``,logErr:!1,logFollow:!1,clientsOpen:!1,apText:``,vpnDetail:``,pfProto:`tcp`,pf:{lport:``,dip:``,dport:``},busy:0,busyText:``},ka={get(e,t){try{return localStorage.getItem(`ah.`+e)??t}catch{return t}},set(e,t){try{localStorage.setItem(`ah.`+e,t)}catch{}}},J=(e,t)=>v`<div class="kv"><span class="k">${e}</span><span class="v">${t}</span></div>`,Aa=e=>v`<div class="sect-title">${e}</div>`,ja=(e,t)=>v`<span class="badge ${e}">${t}</span>`,Ma=()=>v`<div class="card"><p class="muted small" style="margin:0">${z(`正在读取…`)}</p></div>`;function Y(e,t=``){let n=q.cfg&&q.cfg.map[e];return n?n.val:t}function Na(e,t=``){return e in q.edits?q.edits[e]:Y(e,t)}var Pa=e=>{q.busy++,q.busyText=e||``,$()},Fa=()=>{q.busy=Math.max(0,q.busy-1),q.busy||(q.busyText=``),$()};function Ia(){let e=window.visualViewport;if(!e)return;let t=()=>{let t=Math.max(0,window.innerHeight-e.height-e.offsetTop);document.documentElement.style.setProperty(`--kb-inset`,Math.round(t)+`px`)};e.addEventListener(`resize`,t),e.addEventListener(`scroll`,t),t()}function La(){pi(),Wa(),Ia(),q.lang=ka.get(`lang`,`auto`),q.theme=ka.get(`theme`,`auto`),Ii(q.lang),za(),$(),Promise.all([Ga(),qa()])}var Ra=typeof window<`u`&&window.matchMedia?window.matchMedia(`(prefers-color-scheme: dark)`):null;function za(){let e=document.documentElement;q.theme===`light`?e.setAttribute(`data-theme`,`light`):q.theme===`dark`||Ra&&Ra.matches?e.setAttribute(`data-theme`,`dark`):e.removeAttribute(`data-theme`)}function Ba(e){q.theme=e,ka.set(`theme`,e),za(),$()}function Va(){let e=document.getElementById(`app`),t=document.createElement(`div`);t.id=`app`,e.replaceWith(t),$()}function Ha(){let e=[`auto`,`zh`,`en`,`ja`,`la`];q.lang=e[(e.indexOf(q.lang)+1)%e.length],Ii(q.lang),ka.set(`lang`,q.lang),Va()}function Ua(){let e=[`auto`,`light`,`dark`],t=e[(e.indexOf(q.theme)+1)%e.length];Ba(t),Q(z(t===`auto`?`自动`:t===`light`?`浅色`:`深色`))}function Wa(){if(!Ra)return;let e=()=>{q.theme===`auto`&&(za(),$())};Ra.addEventListener?Ra.addEventListener(`change`,e):Ra.addListener&&Ra.addListener(e)}async function Ga(){F?(q.st=fa(await I(`status`)),$()):(q.st=fa($o()),$())}async function Ka(e=!0){if(!F){q.dev=ya(es()),e&&(q.net=jo()),$();return}let[t,n]=await Promise.all([I(`dev`),e?I(`net`):Promise.resolve(``)]);q.dev=ya(t),e&&(q.net=bo(n)),$()}async function qa(){F?(q.cfg=Ca(await I(`config`)),$()):(q.cfg=Ca(ts()),$())}async function Ja(){F?(q.logText=await I(`log`,q.logErr?`err`:`160`),$()):(q.logText=ns(),$())}async function Ya(e){q.tab=e,$(),e===`status`&&!q.st&&Ga(),e!==`dev`||q.dev&&q.net||Ka(),e===`cfg`&&!q.cfg&&qa(),e===`cfg`&&!q.dev&&Ka(!1),e===`about`&&(q.about||Bo(),q.dev&&q.net||Ka(!0),q.logText||Ja())}async function X(e,t){if(!F)return Q(`预览模式，不执行`);Pa(t);try{await e()}catch(e){Q(String(e&&e.message||e))}finally{Fa()}}async function Xa(e){await X(async()=>{await wi(`forceap`,e?`on`:`off`),await Ga()},e?`开启强制…`:`退出强制…`)}async function Za(){await X(async()=>{await wi(`restart`),await Ga()},`重启守护…`)}async function Qa(e){await X(async()=>{let t=await wi(`vpn`,e);q.vpnDetail=(t.out||t.err||``).trim(),await Ga()},`正在执行…`)}async function $a(){await X(async()=>{Q(_a(await I(`loc`))?B(`已定位`):B(`定位失败`)),await Ga()},`定位中…`)}async function eo(){await X(async()=>{q.clientsData=await I(`clients`),q.clientsOpen=!0,$()},`读取客户端…`)}async function to(){await X(async()=>{q.apText=await I(`ap`),$()},`读取中…`)}async function no(e){if(!F)return Q(`预览模式，不执行`);let t=ao();if(t.length)return Q(`有 ${t.length} 项格式不对：${z(t[0].label)}`);let n=so();Pa(`写入配置…`);let r=await Oi(n);if(Fa(),!r.ok)return Q(`保存失败：`+r.msg);q.edits={},await qa(),Q(`已保存`+(r.backup?`（备份 `+r.backup.replace(/^.*\//,``)+`）`:``)+(e?``:`，重启守护后生效`),e?null:{label:`立即重启`,run:Za}),e&&Za()}function ro(e){let t=Na(e.k,e.def===void 0?``:e.def),n=String(t??``).trim();return n===``?!0:e.type===`int`?/^-?\d+$/.test(n):e.type===`num`?/^-?\d+(\.\d+)?$/.test(n):e.type===`enum`?e.options.indexOf(n)>=0:e.type===`bool`?n===`0`||n===`1`:e.type===`uid`?n===`0`||n===`companion`||/^\d+$/.test(n):n.indexOf(`
+`),n={};return t.forEach((e,t)=>{let r=/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(e);r&&(n[r[1]]={idx:t,raw:r[2],val:Sa(r[2])})}),{lines:t,map:n}}function wa(e,t){let n=/^\s*["']/.test(t||``),r=/^[A-Za-z0-9._:\/+\-]+$/.test(e);return n||!r?`"`+String(e).replace(/"/g,``)+`"`:String(e)}function Ta(e){return e.indexOf(`✓`)>=0?`lg-ok`:e.indexOf(`✗`)>=0||/ERR|失败/.test(e)?`lg-err`:e.indexOf(`[vpn]`)>=0?`lg-vpn`:e.indexOf(`====`)>=0||e.indexOf(`·`)===0?`lg-dim`:``}var Ea=(e,t)=>{let n=parseFloat(e);return isFinite(n)?n:t},Da=e=>String(e??``).replace(/&/g,`&amp;`).replace(/</g,`&lt;`).replace(/>/g,`&gt;`).replace(/"/g,`&quot;`),G=(e,t=24,n=``)=>ui(mi(e,t,n)),K=(e,t)=>{let n=parseFloat(e);return isFinite(n)?n:t},Oa=[{id:`status`,icon:`bolt`,label:`状态`},{id:`cfg`,icon:`dns`,label:`配置`},{id:`dev`,icon:`memory`,label:`设备`},{id:`about`,icon:`info`,label:`关于`}],q={tab:`status`,lang:`auto`,theme:`auto`,st:null,dev:null,net:null,domAll:!1,wifi:null,qrOpen:!1,about:null,egg:!1,cfg:null,edits:{},logText:``,logErr:!1,logFollow:!1,clientsOpen:!1,apText:``,vpnDetail:``,pfProto:`tcp`,pf:{lport:``,dip:``,dport:``},busy:0,busyText:``},ka={get(e,t){try{return localStorage.getItem(`ah.`+e)??t}catch{return t}},set(e,t){try{localStorage.setItem(`ah.`+e,t)}catch{}}},J=(e,t)=>v`<div class="kv"><span class="k">${e}</span><span class="v">${t}</span></div>`,Aa=e=>v`<div class="sect-title">${e}</div>`,ja=(e,t)=>v`<span class="badge ${e}">${t}</span>`,Ma=()=>v`<div class="card"><p class="muted small" style="margin:0">${z(`正在读取…`)}</p></div>`;function Y(e,t=``){let n=q.cfg&&q.cfg.map[e];return n?n.val:t}function Na(e,t=``){return e in q.edits?q.edits[e]:Y(e,t)}var Pa=e=>{q.busy++,q.busyText=e||``,$()},Fa=()=>{q.busy=Math.max(0,q.busy-1),q.busy||(q.busyText=``),$()};function Ia(){let e=window.visualViewport;if(!e)return;let t=()=>{let t=Math.max(0,window.innerHeight-e.height-e.offsetTop);document.documentElement.style.setProperty(`--kb-inset`,Math.round(t)+`px`)};e.addEventListener(`resize`,t),e.addEventListener(`scroll`,t),t()}function La(){pi(),Wa(),Ia(),q.lang=ka.get(`lang`,`auto`),q.theme=ka.get(`theme`,`auto`),Ii(q.lang),za(),$(),Promise.all([Ga(),qa()])}var Ra=typeof window<`u`&&window.matchMedia?window.matchMedia(`(prefers-color-scheme: dark)`):null;function za(){let e=document.documentElement;q.theme===`light`?e.setAttribute(`data-theme`,`light`):q.theme===`dark`||Ra&&Ra.matches?e.setAttribute(`data-theme`,`dark`):e.removeAttribute(`data-theme`)}function Ba(e){q.theme=e,ka.set(`theme`,e),za(),$()}function Va(){let e=document.getElementById(`app`),t=document.createElement(`div`);t.id=`app`,e.replaceWith(t),$()}function Ha(){let e=[`auto`,`zh`,`en`,`ja`,`la`];q.lang=e[(e.indexOf(q.lang)+1)%e.length],Ii(q.lang),ka.set(`lang`,q.lang),Va()}function Ua(){let e=[`auto`,`light`,`dark`],t=e[(e.indexOf(q.theme)+1)%e.length];Ba(t),Q(z(t===`auto`?`自动`:t===`light`?`浅色`:`深色`))}function Wa(){if(!Ra)return;let e=()=>{q.theme===`auto`&&(za(),$())};Ra.addEventListener?Ra.addEventListener(`change`,e):Ra.addListener&&Ra.addListener(e)}async function Ga(){F?(q.st=fa(await I(`status`)),$()):(q.st=fa(es()),$())}async function Ka(e=!0){if(!F){q.dev=ya(ts()),e&&(q.net=jo()),$();return}let[t,n]=await Promise.all([I(`dev`),e?I(`net`):Promise.resolve(``)]);q.dev=ya(t),e&&(q.net=bo(n)),$()}async function qa(){F?(q.cfg=Ca(await I(`config`)),$()):(q.cfg=Ca(ns()),$())}async function Ja(){F?(q.logText=await I(`log`,q.logErr?`err`:`160`),$()):(q.logText=rs(),$())}async function Ya(e){q.tab=e,$(),e===`status`&&!q.st&&Ga(),e!==`dev`||q.dev&&q.net||Ka(),e===`cfg`&&!q.cfg&&qa(),e===`cfg`&&!q.dev&&Ka(!1),e===`about`&&(q.about||Vo(),q.dev&&q.net||Ka(!0),q.logText||Ja())}async function X(e,t){if(!F)return Q(`预览模式，不执行`);Pa(t);try{await e()}catch(e){Q(String(e&&e.message||e))}finally{Fa()}}async function Xa(e){await X(async()=>{await wi(`forceap`,e?`on`:`off`),await Ga()},e?`开启强制…`:`退出强制…`)}async function Za(){await X(async()=>{await wi(`restart`),await Ga()},`重启守护…`)}async function Qa(e){await X(async()=>{let t=await wi(`vpn`,e);q.vpnDetail=(t.out||t.err||``).trim(),await Ga()},`正在执行…`)}async function $a(){await X(async()=>{Q(_a(await I(`loc`))?B(`已定位`):B(`定位失败`)),await Ga()},`定位中…`)}async function eo(){await X(async()=>{q.clientsData=await I(`clients`),q.clientsOpen=!0,$()},`读取客户端…`)}async function to(){await X(async()=>{q.apText=await I(`ap`),$()},`读取中…`)}async function no(e){if(!F)return Q(`预览模式，不执行`);let t=ao();if(t.length)return Q(`有 ${t.length} 项格式不对：${z(t[0].label)}`);let n=so();Pa(`写入配置…`);let r=await Oi(n);if(Fa(),!r.ok)return Q(`保存失败：`+r.msg);q.edits={},await qa(),Q(`已保存`+(r.backup?`（备份 `+r.backup.replace(/^.*\//,``)+`）`:``)+(e?``:`，重启守护后生效`),e?null:{label:`立即重启`,run:Za}),e&&Za()}function ro(e){let t=Na(e.k,e.def===void 0?``:e.def),n=String(t??``).trim();return n===``?!0:e.type===`int`?/^-?\d+$/.test(n):e.type===`num`?/^-?\d+(\.\d+)?$/.test(n):e.type===`enum`?e.options.indexOf(n)>=0:e.type===`bool`?n===`0`||n===`1`:e.type===`uid`?n===`0`||n===`companion`||/^\d+$/.test(n):n.indexOf(`
 `)<0}var io=Ki.flatMap(e=>e.items),ao=()=>io.filter(e=>e.k in q.edits&&!ro(e)),oo=()=>ao().length>0;function so(){let e=q.cfg.lines.slice();return Object.keys(q.edits).forEach(t=>{let n=q.cfg.map[t],r=t+`=`+wa(q.edits[t],n?n.raw:``);n?e[n.idx]=r:e.push(r)}),e.join(`
 `)}var Z=(e,t)=>X(async()=>{await Di(e,t),await Ka()},`处理中…`);async function co(){let{lport:e,dip:t,dport:n}=q.pf;if(!/^\d+$/.test(e)||!/^\d+$/.test(n)||!t)return Q(`端口和目标 IP 要填对`);await X(async()=>{await Di(`pfadd`,q.pfProto,e,t,n),q.pf={lport:``,dip:``,dport:``},await Ka()},`添加中…`)}async function lo(e){await fo(`恢复备份`,`会用 ${e.replace(/^ah_backup_/,``)} 覆盖当前配置与名单，确定吗？`)&&await X(async()=>{await Di(`restore`,e),await Ka()},`恢复中…`)}var uo=null;function Q(e,t){uo={msg:B(e),action:t},$(),clearTimeout(Q._t),Q._t=setTimeout(()=>{uo=null,$()},t?6e3:3200)}function fo(e,t){return new Promise(n=>{let r=document.createElement(`md-dialog`);r.innerHTML=`
       <div slot="headline">${Da(z(e))}</div>
@@ -634,6 +634,8 @@
               ${n.map(e)}
             </details>`)}
 
+    ${i===`adv`?Mo():b}
+
     ${i===`adv`&&n.length?v`${Aa(`其它（原样保留）`)}
         <div class="card">
           ${n.map(e=>J(e,q.cfg.map[e].val||`（空）`))}
@@ -713,32 +715,7 @@
     </div>
 
     
-    <div class="card">
-      <div class="card-head"><h2>端口转发</h2><span class="sub">${z(`${e.pf.length} 条`)}</span></div>
-      ${e.pf.length?e.pf.map(e=>v`
-            <div class="row">
-              <div style="flex:1;min-width:0">
-                <div class="mono">${e[1]} ${e[2]} → ${e[3]}:${e[4]}</div>
-                <div class="small muted">${z(`第 ${e[0]} 条`)}</div>
-              </div>
-              <md-text-button @click=${()=>Z(`pfdel`,e[0])}>删除</md-text-button>
-            </div>`):v`<p class="small muted" style="margin:0">还没有规则。</p>`}
-      <div class="sep"></div>
-      <div class="row" style="gap:8px">
-        ${[`tcp`,`udp`].map(e=>v`
-          <md-filter-chip label=${e.toUpperCase()} ?selected=${q.pfProto===e}
-            @click=${()=>{q.pfProto=e,$()}}></md-filter-chip>`)}
-      </div>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${q.pf.lport}
-          @input=${e=>{q.pf.lport=e.target.value}}></md-outlined-text-field>
-        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${q.pf.dip}
-          @input=${e=>{q.pf.dip=e.target.value}}></md-outlined-text-field>
-        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${q.pf.dport}
-          @input=${e=>{q.pf.dport=e.target.value}}></md-outlined-text-field>
-      </div>
-      <md-filled-button @click=${co}>${G(`add`,18,`icon`)}添加规则</md-filled-button>
-    </div>
+
 
 
     `}function bo(e){let t={cli:[],dom:[],sum:[0,0]},n=``;return String(e||``).split(`
@@ -810,7 +787,33 @@
       <p class="small muted" style="margin:0">${z(`按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。`)}</p>
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
         @click=${xo}>${z(`清空统计`)}</md-text-button>
-    </div>`}function jo(){return{cli:[[`aa:bb:cc:11:22:33`,0xbc614e,0xdfb38d2]],dom:[[`upos-sz-mirrorcos.bilivideo.com`,3456789,0x75bcd15],[`data.bilicdn2.com`,123456,4567890],[`dlsvr04.huashuo.cdnudns.com`,1082,11539],[`www.tm.prd.ags.akadns.net`,3034,7609],[`a.w.bilicdn1.com`,2345,6789],[`ins-pe24hspk.ias.tencent-cloud.net`,1234,4321],[`d74ac4fd39464f81a86c0ae502bb9770.vip1.huaweicloudwaf.com`,987,3456],[`appcu.jianguoyun.com`,23456,23333],[`dw-online.ksosoft.com`,613,22e3],[`shuc-pc-hunt.ksord.com`,880,4776],[`p2p-hkg1.discovery.steamserver.net`,512,2048],[`其它`,1e6,2e6]],sum:[4456789,0x77a5195]}}function Mo(){let e=q.dev;if(!e)return b;let t=(e.stats||[]).slice().sort((e,t)=>e[0]<t[0]?1:-1);return v`
+    </div>`}function jo(){return{cli:[[`aa:bb:cc:11:22:33`,0xbc614e,0xdfb38d2]],dom:[[`upos-sz-mirrorcos.bilivideo.com`,3456789,0x75bcd15],[`data.bilicdn2.com`,123456,4567890],[`dlsvr04.huashuo.cdnudns.com`,1082,11539],[`www.tm.prd.ags.akadns.net`,3034,7609],[`a.w.bilicdn1.com`,2345,6789],[`ins-pe24hspk.ias.tencent-cloud.net`,1234,4321],[`d74ac4fd39464f81a86c0ae502bb9770.vip1.huaweicloudwaf.com`,987,3456],[`appcu.jianguoyun.com`,23456,23333],[`dw-online.ksosoft.com`,613,22e3],[`shuc-pc-hunt.ksord.com`,880,4776],[`p2p-hkg1.discovery.steamserver.net`,512,2048],[`其它`,1e6,2e6]],sum:[4456789,0x77a5195]}}function Mo(){let e=q.dev;return e?v`
+    <div class="card">
+      <div class="card-head"><h2>端口转发</h2><span class="sub">${z(`${e.pf.length} 条`)}</span></div>
+      ${e.pf.length?e.pf.map(e=>v`
+            <div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono">${e[1]} ${e[2]} → ${e[3]}:${e[4]}</div>
+                <div class="small muted">${z(`第 ${e[0]} 条`)}</div>
+              </div>
+              <md-text-button @click=${()=>Z(`pfdel`,e[0])}>删除</md-text-button>
+            </div>`):v`<p class="small muted" style="margin:0">还没有规则。</p>`}
+      <div class="sep"></div>
+      <div class="row" style="gap:8px">
+        ${[`tcp`,`udp`].map(e=>v`
+          <md-filter-chip label=${e.toUpperCase()} ?selected=${q.pfProto===e}
+            @click=${()=>{q.pfProto=e,$()}}></md-filter-chip>`)}
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${q.pf.lport}
+          @input=${e=>{q.pf.lport=e.target.value}}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${q.pf.dip}
+          @input=${e=>{q.pf.dip=e.target.value}}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${q.pf.dport}
+          @input=${e=>{q.pf.dport=e.target.value}}></md-outlined-text-field>
+      </div>
+      <md-filled-button @click=${co}>${G(`add`,18,`icon`)}添加规则</md-filled-button>
+    </div>`:b}function No(){let e=q.dev;if(!e)return b;let t=(e.stats||[]).slice().sort((e,t)=>e[0]<t[0]?1:-1);return v`
     <div class="card">
       <div class="card-head"><h2>${G(`memory`,20)}${z(`耗电统计`)}</h2><span class="sub">${z(`最近 ${t.length} 天`)}</span></div>
       ${t.length?t.map(e=>v`
@@ -818,9 +821,9 @@
                    <span class="small muted">${z(`${K(e[4],0).toFixed(1)} mAh · 最高 ${K(e[5],0).toFixed(1)}℃`)}</span>`)}`):v`<p class="small muted" style="margin:0">还没有数据。</p>`}
       <md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
         @click=${()=>Z(`statsreset`)}>清空统计</md-text-button>
-    </div>`}async function No(e){if(!F)return Q(`预览模式，不执行`);let t=await wi(`open`,e);if(t.code!==0||/^ERR/.test(String(t.out||``))){Q(`打不开浏览器，链接已复制`);try{await navigator.clipboard.writeText(e)}catch{}}}function Po(){let e=q.about||{},t=String(q.logText||``).split(`
-`).filter(e=>e!==``).slice(-20),n=Ho(e),r=e.repo||``,i=(e,t,n)=>v`
-    <md-text-button @click=${()=>No(e)}>${G(t,18,`icon`)}${z(n)}</md-text-button>`;return v`
+    </div>`}async function Po(e){if(!F)return Q(`预览模式，不执行`);let t=await wi(`open`,e);if(t.code!==0||/^ERR/.test(String(t.out||``))){Q(`打不开浏览器，链接已复制`);try{await navigator.clipboard.writeText(e)}catch{}}}function Fo(){let e=q.about||{},t=String(q.logText||``).split(`
+`).filter(e=>e!==``).slice(-20),n=Uo(e),r=e.repo||``,i=(e,t,n)=>v`
+    <md-text-button @click=${()=>Po(e)}>${G(t,18,`icon`)}${z(n)}</md-text-button>`;return v`
     <div class="card hero">
       <div class="card-head"><h2>${G(`info`,20)}${z(`关于`)}</h2>${ja(e.version?`ok`:``,e.version||``)}</div>
       <div class="big">${e.name||`Auto Hotspot Trigger`}</div>
@@ -839,19 +842,19 @@
           <p class="small muted" style="margin:0;word-break:break-all;user-select:text">${r}</p>`:v`<p class="small muted" style="margin:0">未读到仓库地址。</p>`}
     </div>
 
-    ${Mo()}
+    ${No()}
     ${Ao()}
 
-    ${q.logFull?Fo():v`
+    ${q.logFull?Io():v`
       <div class="card">
         <div class="card-head"><h2>${G(`terminal`,20)}${z(`运行日志`)}</h2><span class="sub">${z(`最近 20 行`)}</span></div>
         <div class="log-box"><pre>${t.length?t.map(e=>v`<span class=${Ta(e)}>${z(e)}</span>\n`):v`<span class="small muted">${z(`暂无日志`)}</span>`}</pre></div>
         <div class="row" style="flex-wrap:wrap">
           <md-filled-tonal-button @click=${Ja}>${G(`refresh`,18,`icon`)}${z(`刷新`)}</md-filled-tonal-button>
           <md-text-button @click=${()=>{q.logFull=!0,q.logText||Ja(),$()}}>${z(`查看全部`)}</md-text-button>
-          <md-outlined-button @click=${Io}>${G(`copy`,18,`icon`)}${z(`复制`)}</md-outlined-button>
+          <md-outlined-button @click=${Lo}>${G(`copy`,18,`icon`)}${z(`复制`)}</md-outlined-button>
         </div>
-      </div>`}`}function Fo(){let e=String(q.logText||``).split(`
+      </div>`}`}function Io(){let e=String(q.logText||``).split(`
 `);return v`
     <div class="card" style="gap:12px">
       <div class="card-head"><h2>运行日志</h2><span class="sub">${z(`${e.filter(e=>e!==``).length} 行`)}</span></div>
@@ -870,11 +873,11 @@
       <div class="log-box"><pre>${e.map(e=>v`<span class=${Ta(e)}>${z(e)}</span>\n`)}</pre></div>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${Ja}>${G(`refresh`,18,`icon`)}刷新</md-filled-tonal-button>
-        <md-outlined-button @click=${Io}>${G(`copy`,18,`icon`)}${z(`复制`)}</md-outlined-button>
+        <md-outlined-button @click=${Lo}>${G(`copy`,18,`icon`)}${z(`复制`)}</md-outlined-button>
         <md-text-button @click=${()=>{q.logFull=!1,$()}}>${z(`收起`)}</md-text-button>
       </div>
       <p class="small muted" style="margin:0">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span></p>
-    </div>`}async function Io(){try{await navigator.clipboard.writeText(q.logText||``),Q(`已复制`)}catch{Q(`复制失败`)}}function Lo(){let e=q.st;if(!e)return`正在读取…`;let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=K(e.batt_level,NaN);return`${z(t?`强制模式`:n?`热点已开`:`自动待命`)} · ${z(`电量`)} ${isFinite(i)?i+`%`:`?`}`+(r?` · PID ${e.pid}`:` · ${z(`守护未运行`)}`)}var Ro=0,zo={name:`Auto Hotspot Trigger`,author:`kioku-no-minamo`,repo:`https://github.com/kioku-no-minamo/kioku-hotspot`,version:`1.30`,installed:`1796000000`,seconds:138374,sessions:29,shell_lines:3496,bundle_kb:315};async function Bo(){q.about||(q.about=F?fa(await I(`about`)):{...zo},$())}async function Vo(){await Bo(),q.egg=!0,Ro=0,$()}function Ho(e){let t=String(e&&e.repo||``).replace(/\.git$/,``);return t?t.split(`/`).pop():``}function Uo(){Ro+=1,Ro>=7?Vo():Ro>=3&&Q(z(`还差 ${7-Ro} 次`))}function Wo(){if(!q.egg)return b;let e=q.about||{},t=`—`;if(e.installed){let n=new Date(e.installed*1e3);t=n.getFullYear()+`-`+String(n.getMonth()+1).padStart(2,`0`)+`-`+String(n.getDate()).padStart(2,`0`)}return v`
+    </div>`}async function Lo(){try{await navigator.clipboard.writeText(q.logText||``),Q(`已复制`)}catch{Q(`复制失败`)}}function Ro(){let e=q.st;if(!e)return`正在读取…`;let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=K(e.batt_level,NaN);return`${z(t?`强制模式`:n?`热点已开`:`自动待命`)} · ${z(`电量`)} ${isFinite(i)?i+`%`:`?`}`+(r?` · PID ${e.pid}`:` · ${z(`守护未运行`)}`)}var zo=0,Bo={name:`Auto Hotspot Trigger`,author:`kioku-no-minamo`,repo:`https://github.com/kioku-no-minamo/kioku-hotspot`,version:`1.30`,installed:`1796000000`,seconds:138374,sessions:29,shell_lines:3496,bundle_kb:315};async function Vo(){q.about||(q.about=F?fa(await I(`about`)):{...Bo},$())}async function Ho(){await Vo(),q.egg=!0,zo=0,$()}function Uo(e){let t=String(e&&e.repo||``).replace(/\.git$/,``);return t?t.split(`/`).pop():``}function Wo(){zo+=1,zo>=7?Ho():zo>=3&&Q(z(`还差 ${7-zo} 次`))}function Go(){if(!q.egg)return b;let e=q.about||{},t=`—`;if(e.installed){let n=new Date(e.installed*1e3);t=n.getFullYear()+`-`+String(n.getMonth()+1).padStart(2,`0`)+`-`+String(n.getDate()).padStart(2,`0`)}return v`
     <div class="card">
       <div class="card-head"><h2>${G(`info`,20)}${z(`关于`)}</h2><span class="sub">${z(`你点了 7 下`)}</span></div>
       ${J(z(`版本`),v`<span class="mono">${e.version||`—`}</span>`)}
@@ -883,18 +886,18 @@
       ${J(z(`体量`),z(`shell ${e.shell_lines||0} 行 · 前端 ${e.bundle_kb||0} KB`))}
       <p class="small muted" style="margin:0">${z(`最初只是不想让手机在口袋里烤腿。`)}</p>
       <md-text-button @click=${()=>{q.egg=!1,$()}}>${z(`收起`)}</md-text-button>
-    </div>`}function Go(){return v`
+    </div>`}function Ko(){return v`
     <header class="top-bar">
       <div class="titles">
-        <h1 @click=${Uo}>${B(Oa.find(e=>e.id===q.tab).label)}</h1>
-        <p class="sub">${B(Lo())}</p>
+        <h1 @click=${Wo}>${B(Oa.find(e=>e.id===q.tab).label)}</h1>
+        <p class="sub">${B(Ro())}</p>
 
       </div>
       <md-icon-button @click=${Ha} aria-label="Language">${G(`globe`)}</md-icon-button>
       <md-icon-button @click=${Ua} aria-label=${z(`外观`)}
         >${G(q.theme===`auto`?`auto`:q.theme===`light`?`light`:`dark`)}</md-icon-button>
-      <md-icon-button @click=${Ko} aria-label="Refresh">${G(`refresh`)}</md-icon-button>
-    </header>`}function Ko(){q.tab===`status`?Ga():q.tab===`dev`?Ka():q.tab===`cfg`?qa():(Bo(),Ja(),Ka(!1))}function qo(){return v`
+      <md-icon-button @click=${qo} aria-label="Refresh">${G(`refresh`)}</md-icon-button>
+    </header>`}function qo(){q.tab===`status`?Ga():q.tab===`dev`?Ka():q.tab===`cfg`?qa():(Vo(),Ja(),Ka(!1))}function Jo(){return v`
     <nav class="bottom-nav" role="tablist">
       ${Oa.map(e=>v`
         <button class="nav-tab ${q.tab===e.id?`active`:``}" role="tab"
@@ -903,13 +906,13 @@
           <span class="icon-pill">${G(e.icon)}</span>
           <span class="label">${B(e.label)}</span>
         </button>`)}
-    </nav>`}function Jo(){q.edits={},Q(`已放弃修改`);let e=document.querySelector(`.page-scroller`),t=e?e.scrollTop:0;Va();let n=document.querySelector(`.page-scroller`);n&&(n.scrollTop=t)}function Yo(){if(q.tab!==`cfg`)return b;let e=Object.keys(q.edits).length,t=oo();return v`
+    </nav>`}function Yo(){q.edits={},Q(`已放弃修改`);let e=document.querySelector(`.page-scroller`),t=e?e.scrollTop:0;Va();let n=document.querySelector(`.page-scroller`);n&&(n.scrollTop=t)}function Xo(){if(q.tab!==`cfg`)return b;let e=Object.keys(q.edits).length,t=oo();return v`
     <div class="savebar ${e>0?`show`:``}">
       <span class="txt">${e>0?z(`已修改 ${e} 项`):``}</span>
-      <md-text-button @click=${Jo}>放弃</md-text-button>
+      <md-text-button @click=${Yo}>放弃</md-text-button>
       <md-outlined-button ?disabled=${t} @click=${()=>no(!1)}>保存</md-outlined-button>
       <md-filled-button ?disabled=${t} @click=${()=>no(!0)}>保存并重启</md-filled-button>
-    </div>`}function Xo(){return uo?v`
+    </div>`}function Zo(){return uo?v`
     <div class="snackbar-mod snackbar-host">
       <div style="pointer-events:auto;display:flex;align-items:center;gap:8px;max-width:600px;
                   min-height:48px;padding:10px 8px 10px 16px;border-radius:var(--radius-xs);
@@ -917,18 +920,18 @@
                   font-size:14px;line-height:20px;letter-spacing:.25px">
         <span>${uo.msg}</span>
         ${uo.action?v`<md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-inverse-primary)"
-              @click=${()=>{let e=uo.action;uo=null,$(),e.run()}}>${Zo(uo.action)}</md-text-button>`:b}
+              @click=${()=>{let e=uo.action;uo=null,$(),e.run()}}>${Qo(uo.action)}</md-text-button>`:b}
       </div>
-    </div>`:b}var Zo=e=>typeof e==`string`?e:e.label,Qo={status:po,cfg:vo,dev:yo,about:Po};function $(){let e=document.getElementById(`app`);Qe(v`
+    </div>`:b}var Qo=e=>typeof e==`string`?e:e.label,$o={status:po,cfg:vo,dev:yo,about:Fo};function $(){let e=document.getElementById(`app`);Qe(v`
     <div class="app-root ${q.tab===`cfg`&&Object.keys(q.edits).length>0?`has-savebar`:``}">
-      ${Go()}
-      <div class="page-scroller">${Qo[q.tab]()}${Wo()}</div>
-      ${qo()}
-      ${Yo()}
+      ${Ko()}
+      <div class="page-scroller">${$o[q.tab]()}${Go()}</div>
+      ${Jo()}
       ${Xo()}
-    </div>`,e),Gi(e)}function $o(){return[`alive=1`,`pid=22886`,`force=0`,`ap_up=1`,`ap=ap0`,`owned=1`,`clients=2`,`batt_level=75`,`batt_status=Charging`,`batt_temp=31.2`,`last_charge=[2026-12-01 18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)`,`last_temp=[2026-12-01 18:02:11] ✓ temps: battery 31.2℃ / skin 34.0℃ / die avg 42.0℃ (peak 45.0℃)`,`last_geo=[2026-12-01 18:02:11] ✓ location(gps) 31.230416,121.473701 within 42m`,`lastfix=`+Math.floor(Date.now()/1e3-90)+` 31.230416 121.473701`,`alias_ip=192.168.1.1`,`poll=30`,`now=`+Math.floor(Date.now()/1e3),`vpn_iface=tun0`,`vpn_rules=3`,`last_act=[2026-12-01 18:01:40] · conditions met, hotspot kept (opened by this script)`,`cfg_mtime=`+Math.floor(Date.now()/1e3-3600)].join(`
-`)}function es(){let e=Math.floor(Date.now()/1e3);return[`whitelist=1`,`portal=1`,`portal_port=8088`,`max_clients=0`,`ifc=ap0`,`ap_ip=192.168.1.1`,`#sta`,`sta=aa:bb:cc:11:22:33|-48|120`,`sta=de:ad:be:ef:00:01|-61|8`,`#allow`,`allow=aa:bb:cc:11:22:33`,`#block`,`block=de:ad:be:ef:00:02|`+(e+240),`#pause`,`pause=de:ad:be:ef:00:01`,`#portfwd`,`pf=1|tcp|8080|192.168.1.2|80`,`#stats`,`st=2026-12-01|3600|3|5|120.5|38.2`,`st=2026-11-30|7200|6|4|240.1|39.0`,`#backup`,`bk=ah_backup_20261201_1800.tar.gz|20480|`+(e-600),`#portal`,`portal_line=状态: 未运行`].join(`
-`)}function ts(){return`# Auto Hotspot 配置
+      ${Zo()}
+    </div>`,e),Gi(e)}function es(){return[`alive=1`,`pid=22886`,`force=0`,`ap_up=1`,`ap=ap0`,`owned=1`,`clients=2`,`batt_level=75`,`batt_status=Charging`,`batt_temp=31.2`,`last_charge=[2026-12-01 18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)`,`last_temp=[2026-12-01 18:02:11] ✓ temps: battery 31.2℃ / skin 34.0℃ / die avg 42.0℃ (peak 45.0℃)`,`last_geo=[2026-12-01 18:02:11] ✓ location(gps) 31.230416,121.473701 within 42m`,`lastfix=`+Math.floor(Date.now()/1e3-90)+` 31.230416 121.473701`,`alias_ip=192.168.1.1`,`poll=30`,`now=`+Math.floor(Date.now()/1e3),`vpn_iface=tun0`,`vpn_rules=3`,`last_act=[2026-12-01 18:01:40] · conditions met, hotspot kept (opened by this script)`,`cfg_mtime=`+Math.floor(Date.now()/1e3-3600)].join(`
+`)}function ts(){let e=Math.floor(Date.now()/1e3);return[`whitelist=1`,`portal=1`,`portal_port=8088`,`max_clients=0`,`ifc=ap0`,`ap_ip=192.168.1.1`,`#sta`,`sta=aa:bb:cc:11:22:33|-48|120`,`sta=de:ad:be:ef:00:01|-61|8`,`#allow`,`allow=aa:bb:cc:11:22:33`,`#block`,`block=de:ad:be:ef:00:02|`+(e+240),`#pause`,`pause=de:ad:be:ef:00:01`,`#portfwd`,`pf=1|tcp|8080|192.168.1.2|80`,`#stats`,`st=2026-12-01|3600|3|5|120.5|38.2`,`st=2026-11-30|7200|6|4|240.1|39.0`,`#backup`,`bk=ah_backup_20261201_1800.tar.gz|20480|`+(e-600),`#portal`,`portal_line=状态: 未运行`].join(`
+`)}function ns(){return`# Auto Hotspot 配置
 
 MIN_BATTERY_LEVEL=50
 GEO_CENTER_LAT=31.230416
@@ -942,7 +945,7 @@ VPN_SHARE=auto
 VPN_SHARE_DNS=auto
 VPN_SHARE_BLOCK_V6=1
 SB_UID=0
-SB_PATH_CHECK=1`}function ns(){return`[18:01:40] · conditions met, hotspot kept (opened by this script)
+SB_PATH_CHECK=1`}function rs(){return`[18:01:40] · conditions met, hotspot kept (opened by this script)
 [18:01:41] · hotspot state: off
 [18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)
 [18:02:52] ✗ skin temp 56.4℃ > 55℃

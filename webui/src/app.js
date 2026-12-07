@@ -597,6 +597,8 @@ function cfgView() {
               ${items.map(field)}
             </details>`)}
 
+    ${tab === 'adv' ? portfwdCard() : nothing}
+
     ${tab === 'adv' && extra.length
       ? html`${sect('其它（原样保留）')}
         <div class="card">
@@ -707,34 +709,7 @@ function devView() {
     </div>
 
     
-    <div class="card">
-      <div class="card-head"><h2>端口转发</h2><span class="sub">${t(`${d.pf.length} 条`)}</span></div>
-      ${d.pf.length
-        ? d.pf.map((r) => html`
-            <div class="row">
-              <div style="flex:1;min-width:0">
-                <div class="mono">${r[1]} ${r[2]} → ${r[3]}:${r[4]}</div>
-                <div class="small muted">${t(`第 ${r[0]} 条`)}</div>
-              </div>
-              <md-text-button @click=${() => devAct('pfdel', r[0])}>删除</md-text-button>
-            </div>`)
-        : html`<p class="small muted" style="margin:0">还没有规则。</p>`}
-      <div class="sep"></div>
-      <div class="row" style="gap:8px">
-        ${['tcp', 'udp'].map((p) => html`
-          <md-filter-chip label=${p.toUpperCase()} ?selected=${S.pfProto === p}
-            @click=${() => { S.pfProto = p; paint(); }}></md-filter-chip>`)}
-      </div>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${S.pf.lport}
-          @input=${(e) => { S.pf.lport = e.target.value; }}></md-outlined-text-field>
-        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${S.pf.dip}
-          @input=${(e) => { S.pf.dip = e.target.value; }}></md-outlined-text-field>
-        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${S.pf.dport}
-          @input=${(e) => { S.pf.dport = e.target.value; }}></md-outlined-text-field>
-      </div>
-      <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
-    </div>
+
 
 
     `;
@@ -935,6 +910,40 @@ function demoNet() {
 
 /* ================================================================ 视图：日志 -- */
 /* ================================================================ 视图：关于 -- */
+function portfwdCard() {
+  const d = S.dev;
+  if (!d) return nothing;
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>端口转发</h2><span class="sub">${t(`${d.pf.length} 条`)}</span></div>
+      ${d.pf.length
+        ? d.pf.map((r) => html`
+            <div class="row">
+              <div style="flex:1;min-width:0">
+                <div class="mono">${r[1]} ${r[2]} → ${r[3]}:${r[4]}</div>
+                <div class="small muted">${t(`第 ${r[0]} 条`)}</div>
+              </div>
+              <md-text-button @click=${() => devAct('pfdel', r[0])}>删除</md-text-button>
+            </div>`)
+        : html`<p class="small muted" style="margin:0">还没有规则。</p>`}
+      <div class="sep"></div>
+      <div class="row" style="gap:8px">
+        ${['tcp', 'udp'].map((p) => html`
+          <md-filter-chip label=${p.toUpperCase()} ?selected=${S.pfProto === p}
+            @click=${() => { S.pfProto = p; paint(); }}></md-filter-chip>`)}
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <md-outlined-text-field style="flex:1 1 120px" label="手机端口" type="text" .value=${S.pf.lport}
+          @input=${(e) => { S.pf.lport = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 160px" label="目标 IP" type="text" .value=${S.pf.dip}
+          @input=${(e) => { S.pf.dip = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field style="flex:1 1 120px" label="目标端口" type="text" .value=${S.pf.dport}
+          @input=${(e) => { S.pf.dport = e.target.value; }}></md-outlined-text-field>
+      </div>
+      <md-filled-button @click=${pfAdd}>${ic('add', 18, 'icon')}添加规则</md-filled-button>
+    </div>`;
+}
+
 function statsCard() {
   const d = S.dev;
   if (!d) return nothing;
