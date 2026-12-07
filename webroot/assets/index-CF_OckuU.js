@@ -543,8 +543,8 @@
     <div class="sep"></div>
     ${n.length?n.map(e=>J(e[0],V(`信号 ${e[1]} dBm · 空闲 ${e[2]||`?`}`))):v`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${r.filter(e=>e[0]&&e[0].indexOf(`:`)<0).length?v`${ka(`邻居表`)}${r.filter(e=>e[0]&&e[0].indexOf(`:`)<0).map(e=>J(e[0],e[1]&&e[1]!==`-`?e[1]:`未解析`))}`:b}`:v`<p class="small muted" style="margin:0">热点未开启</p>`}function mo(){let e=q.st||{};e.force,e.alive;let t=_a(e),n=ga(e.lastfix),r=K(e.now,Date.now()/1e3),i=K(Y(`GEO_RADIUS_M`,`200`),200),a=n?ma(n.lat,n.lon,K(Y(`GEO_CENTER_LAT`,`0`),0),K(Y(`GEO_CENTER_LON`,`0`),0)):null;return v`
-    <div class="card">
-      <div class="card-head"><h2>热点流量走 VPN</h2>${Aa(t.cls,t.text)}</div>
+    <details class="card">
+      <summary class="card-head"><h2>热点流量走 VPN</h2>${Aa(t.cls,t.text)}</summary>
       ${J(`接口 / 规则`,t.note)}
       ${J(`配置`,`VPN_SHARE=${Y(`VPN_SHARE`,`auto`)} · DNS=${Y(`VPN_SHARE_DNS`,`auto`)} · BLOCK_V6=${Y(`VPN_SHARE_BLOCK_V6`,`1`)}`)}
       <div class="row" style="flex-wrap:wrap">
@@ -553,7 +553,7 @@
         <md-text-button @click=${()=>Za(`detect`)}>探测环境</md-text-button>
       </div>
       ${q.vpnDetail?v`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${q.vpnDetail}</pre>`:b}
-    </div>
+    </details>
 
     <details class="card">
       <summary class="card-head"><h2>定位</h2>${Aa(n?`ok`:`bad`,n?pa(r-n.ts):`无缓存`)}</summary>

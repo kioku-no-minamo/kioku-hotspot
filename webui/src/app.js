@@ -460,8 +460,8 @@ function ctrlCards() {
     num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
 
   return html`
-    <div class="card">
-      <div class="card-head"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</div>
+    <details class="card">
+      <summary class="card-head"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</summary>
       ${kvRow('接口 / 规则', v.note)}
       ${kvRow('配置', `VPN_SHARE=${cfgVal('VPN_SHARE', 'auto')} · DNS=${cfgVal('VPN_SHARE_DNS', 'auto')} · BLOCK_V6=${cfgVal('VPN_SHARE_BLOCK_V6', '1')}`)}
       <div class="row" style="flex-wrap:wrap">
@@ -470,7 +470,7 @@ function ctrlCards() {
         <md-text-button @click=${() => doVpn('detect')}>探测环境</md-text-button>
       </div>
       ${S.vpnDetail ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${S.vpnDetail}</pre>` : nothing}
-    </div>
+    </details>
 
     <details class="card">
       <summary class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</summary>

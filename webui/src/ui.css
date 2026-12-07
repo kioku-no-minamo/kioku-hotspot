@@ -261,6 +261,9 @@ details.card > summary.card-head::-webkit-details-marker { display: none; }
 details.card > summary.card-head::after { content: "▾"; font-size: 12px; opacity: .6; }
 details.card[open] > summary.card-head::after { content: "▴"; }
 
-/* details 不能用 flex，否则 Chrome 下折叠失效；改用块级 + 子项间距 */
-details.card { display: block; }
+/* details 不能用 flex，否则 Chrome 下折叠失效；收起时只留 56dp 行高 */
+details.card { display: block; padding: 0 var(--space-4); }
+details.card[open] { padding-bottom: var(--space-4); }
+details.card > summary.card-head { min-height: 56px; }
+details.card[open] > summary.card-head { margin-bottom: var(--space-2); }
 details.card > * + * { margin-top: var(--space-3); }
