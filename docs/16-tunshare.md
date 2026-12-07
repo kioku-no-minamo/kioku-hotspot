@@ -52,6 +52,12 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 
 > `service.sh` 末尾是 `exec`，钩子必须插在它前面，写在结尾不会执行。
 
+> **必须用 `-musl` 变体**：官方 `linux-arm64` 普通包是 glibc 动态链接，Android 的 Bionic 没有
+> `/lib/ld-linux-aarch64.so.1`，解出来直接报 `not found`。musl 是静态的，可直接运行。
+>
+> 体积参考：官方 release 约 83 MB（Go 二进制 `strip` 只能削掉一点）；Termux 的
+> `pkg install sing-box` 是 `-s -w` 编译的，约 47 MB，想省空间可以从 `$PREFIX/bin/sing-box` 复制。
+
 ## 4. sing-box 配置的关键点
 
 | 配置 | 值 | 原因 |
