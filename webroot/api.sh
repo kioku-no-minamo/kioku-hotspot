@@ -334,5 +334,14 @@ case "$1" in
   about)    do_about ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;
   netdns)   shift; sh "$MOD/tools/netmon.sh" dns "${1:-status}" ;;
+  open)
+    shift; _u="$1"
+    case "$_u" in
+      https://*|http://*) ;;
+      *) echo "ERR 只接受 http(s) 链接"; exit 2 ;;
+    esac
+    # KSU WebUI 的 WebView 直接点外链会被拦（ERR_CONNECTION_REFUSED），改用系统 Intent
+    if am start -a android.intent.action.VIEW -d "$_u" >/dev/null 2>&1; then echo OK
+    else echo "ERR 打不开浏览器"; fi ;;
   *) echo "ERR 未知命令: $1"; exit 2 ;;
 esac

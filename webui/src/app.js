@@ -978,6 +978,15 @@ function statsCard() {
     </div>`;
 }
 
+async function openExt(url) {
+  if (!inManager) return snack('预览模式，不执行');
+  const r = await A.apiRaw('open', url);
+  if (r.code !== 0 || /^ERR/.test(String(r.out || ''))) {
+    snack('打不开浏览器，链接已复制');
+    try { await navigator.clipboard.writeText(url); } catch { /* ignore */ }
+  }
+}
+
 function aboutView() {
   const a = S.about || {};
   const lines = String(S.logText || '').split('\n').filter((x) => x !== '');
@@ -985,7 +994,7 @@ function aboutView() {
   const short = repoShort(a);
   const repo = a.repo || '';
   const ext = (url, icon, label) => html`
-    <md-text-button href=${url} target="_blank" rel="noopener">${ic(icon, 18, 'icon')}${t(label)}</md-text-button>`;
+    <md-text-button @click=${() => openExt(url)}>${ic(icon, 18, 'icon')}${t(label)}</md-text-button>`;
 
   return html`
     <div class="card hero">
