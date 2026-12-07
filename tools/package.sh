@@ -32,8 +32,9 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 # ---- 运行时文件白名单 ----------------------------------------------------
 # README 与 docs 一起装进去：模块目录里能直接翻文档（用户反馈过"没 readme"）
 FILES="module.prop post-fs-data.sh daemon.sh vpnshare.sh service.sh customize.sh uninstall.sh
-config.conf.example portfwd.conf README.md README.zh.md README.ja.md"
-DIRS="tools webroot portal getloc tether docs"
+config.conf.example portfwd.conf README.md README.zh.md README.ja.md
+tunshare.sh THIRD-PARTY.md"
+DIRS="tools webroot portal getloc tether docs bin conf LICENSES"
 
 for f in $FILES; do
   [ -f "$ROOT/$f" ] || { echo "!! 缺少 $f" >&2; exit 1; }
@@ -44,6 +45,12 @@ for d in $DIRS; do
   cp -R "$ROOT/$d" "$STAGE/$d" || exit 1
 done
 
+# ---- 外部二进制：必须在打包前就位（不入 git，靠 fetch 脚本下载）---------
+if [ ! -x "$ROOT/bin/sing-box" ]; then
+  echo "!! 缺少 bin/sing-box" >&2
+  echo "   先执行：sh tools/fetch-singbox.sh   （约 29 MB 下载）" >&2
+  exit 1
+fi
 # ---- companion：有 APK 就带上，没有就按 README 的约定跳过 ---------------
 if [ -f "$ROOT/companion/AutoHotspot.apk" ]; then
   mkdir -p "$STAGE/companion"
@@ -82,7 +89,7 @@ SIZE=$(wc -c < "$OUT" | tr -d ' ')
 echo "- 完成：$OUT"
 echo "- 模块：$ID  $VER"
 echo "- 内容：${COUNT:-?} 个文件，$SIZE 字节"
-echo "- 已排除：config.conf / clients.allow / *.jks / *.keystore / docs / src / webui / legacy"
+echo "- 已排除：config.conf / clients.allow / *.jks / *.keystore / src / webui / legacy / backups / dist"
 echo "- 刷入：su -c '/data/adb/ksu/bin/ksud module install $OUT'"
 echo "  （KernelSU Next 会先暂存到 modules_update，重启后才生效）"
 exit 0

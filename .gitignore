@@ -36,3 +36,5 @@ webui/dist/
 
 # ===== 外部二进制：不入库，用 tools/fetch-singbox.sh 下载 =====
 bin/sing-box
+
+dist/

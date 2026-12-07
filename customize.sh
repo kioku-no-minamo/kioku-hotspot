@@ -11,6 +11,28 @@ fi
 
 MODPATH=${MODPATH:-${0%/*}}
 
+# ---- 运行时文件权限（必须在后续任何 exit 之前执行）----------------------
+# 某些打包/解包路径会丢执行位：sing-box 与各路脚本必须可执行，否则共享不生效。
+_perm() { [ -e "$1" ] && chmod "$2" "$1" 2>/dev/null; }
+[ -d "$MODPATH/bin" ] && chmod 755 "$MODPATH/bin" 2>/dev/null
+_perm "$MODPATH/bin/sing-box" 755
+_perm "$MODPATH/tunshare.sh" 755
+_perm "$MODPATH/service.sh" 755
+_perm "$MODPATH/daemon.sh" 755
+_perm "$MODPATH/vpnshare.sh" 755
+_perm "$MODPATH/post-fs-data.sh" 755
+_perm "$MODPATH/uninstall.sh" 755
+for _t in "$MODPATH"/tools/*.sh; do [ -f "$_t" ] && chmod 755 "$_t" 2>/dev/null; done
+# Magisk / KernelSU 安装器提供的 set_perm_recursive 会一并处理 SELinux 上下文
+if command -v set_perm_recursive >/dev/null 2>&1; then
+  set_perm_recursive "$MODPATH/bin" 0 0 0755 0755 2>/dev/null
+fi
+if [ -x "$MODPATH/bin/sing-box" ]; then
+  ui_print "- 已设置 sing-box 可执行权限"
+else
+  ui_print "! 缺少 bin/sing-box：热点共享（tun）功能不可用，其余功能正常"
+fi
+
 # ---- 保留上一版的运行时数据 ---------------------------------------------
 # 刷入会替换整个模块目录，而这些东西都不在 zip 里（或会被 zip 里的默认版覆盖），
 # 不主动保留就是每次升级都重置：热点密码、精确坐标、白名单、端口转发规则。
