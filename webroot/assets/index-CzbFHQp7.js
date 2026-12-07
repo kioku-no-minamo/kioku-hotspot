@@ -481,14 +481,11 @@
         <md-text-button value="cancel">${Ea(V(`取消`))}</md-text-button>
         <md-text-button value="ok">${Ea(V(`确定`))}</md-text-button>
       </div>`,document.body.appendChild(r),r.addEventListener(`closed`,()=>{let e=r.returnValue===`ok`;r.remove(),n(e)}),r.show()})}function fo(){let e=q.st;if(!e)return ja();let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=K(e.batt_level,NaN),a=K(Y(`MIN_BATTERY_LEVEL`,`50`),50),o=K(Y(`GEO_RADIUS_M`,`200`),200),s=ga(e.lastfix),c=s?ma(s.lat,s.lon,K(Y(`GEO_CENTER_LAT`,`0`),0),K(Y(`GEO_CENTER_LON`,`0`),0)):null,l=_a(e),u=(e,t,n,r)=>v`
-      <details class="cond">
-        <summary class="cond-row">
-          <span class="status-dot ${e===`ok`?`ok`:e===`bad`?`bad`:`info`}">${G(e===`ok`?`check`:e===`bad`?`close`:`info`,16)}</span>
-          <span class="cond-t">${t}</span>
-          <span class="small muted mono cond-tail">${r}</span>
-        </summary>
-        <div class="cond-sub small muted">${n}</div>
-      </details>`;return v`
+      <div class="cond-row">
+        <span class="status-dot ${e===`ok`?`ok`:e===`bad`?`bad`:`info`}">${G(e===`ok`?`check`:e===`bad`?`close`:`info`,16)}</span>
+        <span class="cond-t">${t}</span>
+        <span class="small muted mono cond-tail">${r}</span>
+      </div>`;return v`
     ${I?b:v`<div class="note warn">${G(`warn`,20)}<div>${V(`预览模式：数据是示例，操作不会执行。`)}</div></div>`}
 
     <div class="card hero">
@@ -526,7 +523,6 @@
       ${J(`AP 接口`,n&&e.ap||`—`)}
       ${J(`手机地址`,v`${String(e.alias_ip||``).trim().split(/\s+/).filter(Boolean).join(` · `)||`—`}${Y(`PHONE_ALIAS_IP`)?v` <span class="small muted">· ${Y(`PHONE_ALIAS_IP`)}/${Y(`PHONE_ALIAS_PREFIX`,`24`)}</span>`:b}`)}
       ${J(V(`守护进程`),v`${Aa(r?`ok`:`bad`,V(r?`运行中`:`未运行`))} <span class="small muted">${e.owned===`1`?V(`模块开启`):n?V(`手动开启`):`—`} · PID ${r?e.pid:`—`} · ${e.poll||Y(`POLL_INTERVAL`,`30`)}s</span>`)}
-      ${J(`最近动作`,v`<span class="ellipsis" style="display:inline-block;max-width:100%">${(e.last_act||`—`).replace(/^\[[^\]]*\]\s*/,``).replace(/^·\s*/,``)}</span>`)}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${$a}>${G(`list`,18,`icon`)}${q.clientsOpen?`收起客户端`:`查看客户端`}</md-filled-tonal-button>
         <md-text-button @click=${()=>Ja(`about`)}>${G(`terminal`,18,`icon`)}日志</md-text-button>
@@ -541,8 +537,9 @@
     <div class="sep"></div>
     ${n.length?n.map(e=>J(e[0],V(`信号 ${e[1]} dBm · 空闲 ${e[2]||`?`}`))):v`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${r.filter(e=>e[0]&&e[0].indexOf(`:`)<0).length?v`${ka(`邻居表`)}${r.filter(e=>e[0]&&e[0].indexOf(`:`)<0).map(e=>J(e[0],e[1]&&e[1]!==`-`?e[1]:`未解析`))}`:b}`:v`<p class="small muted" style="margin:0">热点未开启</p>`}function mo(){let e=q.st||{};e.force,e.alive;let t=_a(e),n=ga(e.lastfix),r=K(e.now,Date.now()/1e3),i=K(Y(`GEO_RADIUS_M`,`200`),200),a=n?ma(n.lat,n.lon,K(Y(`GEO_CENTER_LAT`,`0`),0),K(Y(`GEO_CENTER_LON`,`0`),0)):null;return v`
-    <details class="card">
-      <summary class="card-head"><h2>热点流量走 VPN</h2>${Aa(t.cls,t.text)}</summary>
+    <div class="card" style="gap:0;padding-top:0;padding-bottom:0">
+    <details class="more">
+      <summary class="more-row"><h2>热点流量走 VPN</h2>${Aa(t.cls,t.text)}</summary>
       ${J(`接口 / 规则`,t.note)}
       ${J(`配置`,`VPN_SHARE=${Y(`VPN_SHARE`,`auto`)} · DNS=${Y(`VPN_SHARE_DNS`,`auto`)} · BLOCK_V6=${Y(`VPN_SHARE_BLOCK_V6`,`1`)}`)}
       <div class="row" style="flex-wrap:wrap">
@@ -553,8 +550,8 @@
       ${q.vpnDetail?v`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${q.vpnDetail}</pre>`:b}
     </details>
 
-    <details class="card">
-      <summary class="card-head"><h2>定位</h2>${Aa(n?`ok`:`bad`,n?pa(r-n.ts):`无缓存`)}</summary>
+    <details class="more">
+      <summary class="more-row"><h2>定位</h2>${Aa(n?`ok`:`bad`,n?pa(r-n.ts):`无缓存`)}</summary>
       ${J(`最近坐标`,n?`${n.lat.toFixed(6)}, ${n.lon.toFixed(6)}`:`—`)}
       ${J(`距圆心`,v`${a===null?`—`:V(`${Math.round(a)} 米 / 半径 ${i} 米`)} <span class="small muted">· ${n?fa(n.ts):`—`}</span>`)}
       <div class="row" style="flex-wrap:wrap">
@@ -565,15 +562,16 @@
       <p class="small muted" style="margin:0">${V(`立即定位最多要等 30~40 秒。`)}</p>
     </details>
 
-    <details class="card">
-      <summary class="card-head"><h2>客户端与 AP</h2></summary>
+    <details class="more">
+      <summary class="more-row"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${$a}>${G(`list`,18,`icon`)}读取客户端</md-filled-tonal-button>
         <md-outlined-button @click=${eo}>读取 AP 配置</md-outlined-button>
       </div>
       ${q.clientsOpen&&q.clientsData?po(q.clientsData):b}
       ${q.apText?v`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${q.apText}</pre>`:b}
-    </details>`}async function ho(e){if(!e)return Q(`还没有坐标`);let t=`https://www.google.com/maps?q=${e.lat},${e.lon}`;try{await navigator.clipboard.writeText(t),Q(`已复制地图链接`)}catch{Q(t)}}function go(e){q.cfg?(q.edits.GEO_CENTER_LAT=e.lat.toFixed(6),q.edits.GEO_CENTER_LON=e.lon.toFixed(6),Q(`已填入围栏圆心，去配置页保存`),Ja(`cfg`)):Q(`先加载配置页`)}function _o(){if(!q.cfg)return ja();let e=e=>{let t=Ma(e.k,e.def===void 0?``:e.def),n=!no(e);if(e.type===`enum`)return v`
+    </details>
+    </div>`}async function ho(e){if(!e)return Q(`还没有坐标`);let t=`https://www.google.com/maps?q=${e.lat},${e.lon}`;try{await navigator.clipboard.writeText(t),Q(`已复制地图链接`)}catch{Q(t)}}function go(e){q.cfg?(q.edits.GEO_CENTER_LAT=e.lat.toFixed(6),q.edits.GEO_CENTER_LON=e.lon.toFixed(6),Q(`已填入围栏圆心，去配置页保存`),Ja(`cfg`)):Q(`先加载配置页`)}function _o(){if(!q.cfg)return ja();let e=e=>{let t=Ma(e.k,e.def===void 0?``:e.def),n=!no(e);if(e.type===`enum`)return v`
         <div style="margin-bottom:18px">
           <div class="small muted" style="margin-bottom:8px">${H(e.label)}</div>
           <div class="row row-wrap" style="gap:8px">

@@ -69,8 +69,8 @@ body {
 .card-head .sub { font-size: var(--fs-caption); letter-spacing: .2px; color: var(--md-sys-color-on-surface-variant); }
 
 /* ---------- 键值 ---------- */
-.kv { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4);
-      padding: 8px 0; font-size: var(--fs-body); line-height: var(--lh-body);
+.kv { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4);
+      padding: 6px 0; font-size: var(--fs-body); line-height: var(--lh-body);
       font-variant-numeric: tabular-nums; }
 .kv + .kv { border-top: 1px solid var(--hairline); }
 .kv .k { color: var(--md-sys-color-on-surface-variant); font-size: var(--fs-label); flex: 0 0 auto; }
@@ -279,3 +279,18 @@ details.cond > summary.cond-row::-webkit-details-marker { display: none; }
 .cond-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cond-tail { flex: 0 0 auto; }
 .cond-sub { padding: 0 0 8px 32px; line-height: var(--lh-body); word-break: break-word; }
+
+/* 条件行（非折叠）：48dp 固定行高 */
+.cond-row { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: var(--fs-body); font-weight: 500; }
+.cond-row + .cond-row { border-top: 1px solid var(--hairline); }
+
+/* 「更多」卡：一卡多行可展开，行间用分隔线 */
+details.more { border-top: 1px solid var(--hairline); }
+details.more:first-of-type { border-top: 0; }
+details.more > summary.more-row { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; list-style: none; }
+details.more > summary.more-row::-webkit-details-marker { display: none; }
+details.more > summary.more-row h2 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-body); font-weight: 500; }
+details.more > summary.more-row::after { content: "▾"; font-size: 12px; opacity: .6; }
+details.more[open] > summary.more-row::after { content: "▴"; }
+details.more > * + * { margin-top: var(--space-2); }
+details.more[open] { padding-bottom: var(--space-3); }

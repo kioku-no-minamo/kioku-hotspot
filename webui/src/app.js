@@ -354,14 +354,11 @@ function statusView() {
     const cls = verdict === 'ok' ? 'ok' : verdict === 'bad' ? 'bad' : 'info';
     const ico = verdict === 'ok' ? 'check' : verdict === 'bad' ? 'close' : 'info';
     return html`
-      <details class="cond">
-        <summary class="cond-row">
-          <span class="status-dot ${cls}">${ic(ico, 16)}</span>
-          <span class="cond-t">${title}</span>
-          <span class="small muted mono cond-tail">${tail}</span>
-        </summary>
-        <div class="cond-sub small muted">${sub}</div>
-      </details>`;
+      <div class="cond-row">
+        <span class="status-dot ${cls}">${ic(ico, 16)}</span>
+        <span class="cond-t">${title}</span>
+        <span class="small muted mono cond-tail">${tail}</span>
+      </div>`;
   };
 
   return html`
@@ -415,7 +412,6 @@ function statusView() {
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
       ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
       ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
-      ${kvRow('最近动作', html`<span class="ellipsis" style="display:inline-block;max-width:100%">${(st.last_act || '—').replace(/^\[[^\]]*\]\s*/, '').replace(/^·\s*/, '')}</span>`)}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
@@ -459,8 +455,9 @@ function ctrlCards() {
     num(cfgVal('GEO_CENTER_LAT', '0'), 0), num(cfgVal('GEO_CENTER_LON', '0'), 0)) : null;
 
   return html`
-    <details class="card">
-      <summary class="card-head"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</summary>
+    <div class="card" style="gap:0;padding-top:0;padding-bottom:0">
+    <details class="more">
+      <summary class="more-row"><h2>热点流量走 VPN</h2>${badge(v.cls, v.text)}</summary>
       ${kvRow('接口 / 规则', v.note)}
       ${kvRow('配置', `VPN_SHARE=${cfgVal('VPN_SHARE', 'auto')} · DNS=${cfgVal('VPN_SHARE_DNS', 'auto')} · BLOCK_V6=${cfgVal('VPN_SHARE_BLOCK_V6', '1')}`)}
       <div class="row" style="flex-wrap:wrap">
@@ -471,8 +468,8 @@ function ctrlCards() {
       ${S.vpnDetail ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--md-sys-color-on-surface-variant)">${S.vpnDetail}</pre>` : nothing}
     </details>
 
-    <details class="card">
-      <summary class="card-head"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</summary>
+    <details class="more">
+      <summary class="more-row"><h2>定位</h2>${badge(fix ? 'ok' : 'bad', fix ? fmtAge(now - fix.ts) : '无缓存')}</summary>
       ${kvRow('最近坐标', fix ? `${fix.lat.toFixed(6)}, ${fix.lon.toFixed(6)}` : '—')}
       ${kvRow('距圆心', html`${dist === null ? '—' : t(`${Math.round(dist)} 米 / 半径 ${radius} 米`)} <span class="small muted">· ${fix ? fmtClock(fix.ts) : '—'}</span>`)}
       <div class="row" style="flex-wrap:wrap">
@@ -483,15 +480,16 @@ function ctrlCards() {
       <p class="small muted" style="margin:0">${t('立即定位最多要等 30~40 秒。')}</p>
     </details>
 
-    <details class="card">
-      <summary class="card-head"><h2>客户端与 AP</h2></summary>
+    <details class="more">
+      <summary class="more-row"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}读取客户端</md-filled-tonal-button>
         <md-outlined-button @click=${doReadAp}>读取 AP 配置</md-outlined-button>
       </div>
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
       ${S.apText ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${S.apText}</pre>` : nothing}
-    </details>`;
+    </details>
+    </div>`;
 }
 
 async function copyMap(fix) {
