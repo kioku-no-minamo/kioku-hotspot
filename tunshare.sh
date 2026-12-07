@@ -38,12 +38,38 @@ echo $$ > "$PIDF"
 # ---- 读配置（每轮重读，WebUI 改完最多 10 秒生效）----
 load_cfg() {
   [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
-  case "${SB_UID:-0}" in ''|*[!0-9]*) SB_UID=0 ;; esac
-  [ "$SB_UID" -gt 99999 ] 2>/dev/null && SB_UID=0
+  # SB_UID 三种写法：0 = root；companion = 自动取模块自带 App 的 uid；其它数字直接用
+  SB_COMPANION_PKG=${SB_COMPANION_PKG:-com.m.autohotspot}
+  SB_UID_RAW=${SB_UID:-0}
+  case "$SB_UID_RAW" in
+    0|companion) : ;;
+    ''|*[!0-9]*) SB_UID_RAW=0 ;;
+    *) [ "$SB_UID_RAW" -gt 99999 ] 2>/dev/null && SB_UID_RAW=0 ;;
+  esac
+  SB_UID=$(resolve_uid "$SB_UID_RAW")
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
   SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
   VIF=${VPN_SHARE_IFACE:-tun0}
   [ -n "$VIF" ] || VIF=tun0
+}
+
+# companion = 模块自带 App 的 uid。重装/恢复出厂后 uid 会变，所以每次现查并缓存。
+CUID=""
+resolve_uid() {
+  case "$1" in
+    companion)
+      if [ -z "$CUID" ]; then
+        CUID=$(pm list packages -U 2>/dev/null | sed -n "s|^package:${SB_COMPANION_PKG} uid:\([0-9]*\)$|\1|p" | head -1)
+        case "$CUID" in ''|*[!0-9]*) CUID="" ;; esac
+        if [ -n "$CUID" ]; then
+          log "companion App（$SB_COMPANION_PKG）的 uid = $CUID"
+        else
+          log "! 找不到 companion App（$SB_COMPANION_PKG）的 uid，回落 root 运行"
+        fi
+      fi
+      echo "${CUID:-0}" ;;
+    *) echo "$1" ;;
+  esac
 }
 
 # ---- 开机钩子（service.sh 的 exec 之前插入）----

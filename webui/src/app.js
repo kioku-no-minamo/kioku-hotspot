@@ -272,6 +272,7 @@ function itemValid(it) {
   if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(v);
   if (it.type === 'enum') return it.options.indexOf(v) >= 0;
   if (it.type === 'bool') return v === '0' || v === '1';
+  if (it.type === 'uid') return v === '0' || v === 'companion' || /^\d+$/.test(v);
   return v.indexOf('\n') < 0;
 }
 const ALL_ITEMS = SCHEMA.flatMap((g) => g.items);
@@ -570,6 +571,30 @@ function cfgView() {
           </div>
           <md-switch ?selected=${String(v) === '1'}
             @change=${(e) => { S.edits[it.k] = e.target.selected ? '1' : '0'; paint(); }}></md-switch>
+        </div>`;
+    }
+    if (it.type === 'uid') {
+      // 三选一：root(0) / companion App（自动识别）/ 手动填写数字
+      const mode = String(v) === '0' ? 'root' : (String(v) === 'companion' ? 'comp' : 'manual');
+      const pick = (m, val) => { S.edits[it.k] = val; paint(); };
+      return html`
+        <div style="margin-bottom:18px">
+          <div class="small muted" style="margin-bottom:8px">${tf(it.label)}</div>
+          <div class="row row-wrap" style="gap:8px">
+            <md-filter-chip label=${tf('0（root，默认）')} ?selected=${mode === 'root'}
+              @click=${() => pick('root', '0')}></md-filter-chip>
+            <md-filter-chip label=${tf('companion App（自动识别）')} ?selected=${mode === 'comp'}
+              @click=${() => pick('comp', 'companion')}></md-filter-chip>
+            <md-filter-chip label=${tf('手动填写')} ?selected=${mode === 'manual'}
+              @click=${() => pick('manual', mode === 'manual' ? String(v) : '')}></md-filter-chip>
+          </div>
+          ${mode === 'manual' ? html`
+            <md-outlined-text-field style="margin-top:12px;max-width:220px"
+              label="uid" type="text" .value=${String(v)}
+              ?error=${bad} .errorText=${bad ? t('需要整数') : ''}
+              supporting-text=${bad ? '' : t('例如 10100')}
+              @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}></md-outlined-text-field>` : nothing}
+          ${it.hint ? html`<div class="small muted" style="margin-top:6px">${tf(it.hint)}</div>` : nothing}
         </div>`;
     }
     // 单位：英文用半角括号并留空格；标签本身已带括号（如 "SoC temp (avg)"）就只补单位，

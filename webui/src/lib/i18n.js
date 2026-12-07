@@ -371,6 +371,28 @@ const DICT = {
   '无明细': ['No detail','明細なし'],
 };
 
+/* 热点中转（sing-box）配置组 —— 整套放进 DICT，避免被逐词机翻 */
+Object.assign(DICT, {
+  '热点中转（sing-box）': ['Hotspot relay (sing-box)', 'ホットスポット中継（sing-box）'],
+  'sing-box 运行 uid': ['sing-box run uid', 'sing-box 実行 uid'],
+  '必须走 VPN': ['Require VPN', 'VPN 必須'],
+  '出口自检': ['Egress check', '出口チェック'],
+  '0（root，默认）': ['0 (root, default)', '0（root、既定）'],
+  'companion App（自动识别）': ['Companion app (auto)', 'Companion アプリ（自動）'],
+  '手动填写': ['Enter manually', '手動入力'],
+  '需要整数': ['Digits only', '整数のみ'],
+  '例如 10100': ['e.g. 10100', '例: 10100'],
+  '0 = 以 root 运行（默认，最省事）。选 companion App 会自动取模块自带应用的 uid，重装后也会自动跟着变，方便在上游 VPN 的分应用列表里勾选；该 uid 必须在其放行列表内，否则客户端会静默直连（由下面的自检兜住）。':
+    ['0 = run as root (default, simplest). Choosing the companion app resolves the uid of the bundled app automatically (it follows reinstalls), which makes it selectable in the upstream VPN\'s per-app list. The uid must be in that VPN\'s allow list, otherwise clients silently bypass it (the egress check below catches this).',
+     '0 = root で実行（既定・最も簡単）。companion アプリを選ぶと同梱アプリの uid を自動取得します（再インストールにも追随）。上流 VPN のアプリ別リストで選択しやすくなります。この uid が上流 VPN の許可リストに無いと、クライアントは黙って直結します（下の出口チェックが検知します）。'],
+  '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。':
+    ['Yes: pause sharing when the upstream VPN is down (prefer no network over a silent direct route). Default No: clients keep using cellular as before.',
+     '「はい」: 上流 VPN 未接続なら共有を停止（黙って直結するより切断を選ぶ）。既定「いいえ」: VPN が無いときは従来どおりモバイル回線を使います。'],
+  '每轮检查上面那个 uid 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。上游 VPN 未连接时不干预。':
+    ['Checks every round whether that uid\'s default route really lands on the VPN interface; if not, warn and pause sharing (fail-closed). Does nothing while the upstream VPN is down.',
+     '毎ラウンド、その uid の既定経路が本当に VPN インターフェースに向いているか確認します。そうでなければ警告して共有を停止（fail-closed）。上流 VPN が未接続のときは何もしません。'],
+});
+
 const RULES = [
   [/^每 (\d+) 秒一轮$/, 'every {1}s', '{1} 秒ごと'],
   [/^(\d+) 台$/, '{1} client(s)', '{1} 台'],
