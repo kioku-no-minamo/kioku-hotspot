@@ -527,14 +527,14 @@ function cfgView() {
       return html`
         <div style="margin-bottom:18px">
           <div class="small muted" style="margin-bottom:8px">${tf(it.label)}</div>
-          <div class="row row-wrap" style="gap:8px">
-            <md-filter-chip label=${tf('0（root，默认）')} ?selected=${mode === 'root'}
-              @click=${() => pick('root', '0')}></md-filter-chip>
-            <md-filter-chip label=${tf('companion App（自动识别）')} ?selected=${mode === 'comp'}
-              @click=${() => pick('comp', 'companion')}></md-filter-chip>
-            <md-filter-chip label=${tf('手动填写')} ?selected=${mode === 'manual'}
-              @click=${() => pick('manual', mode === 'manual' ? String(v) : '')}></md-filter-chip>
-          </div>
+          <md-outlined-segmented-button-set>
+            <md-outlined-segmented-button label="root" ?selected=${mode === 'root'}
+              @click=${() => pick('root', '0')}></md-outlined-segmented-button>
+            <md-outlined-segmented-button label="companion" ?selected=${mode === 'comp'}
+              @click=${() => pick('comp', 'companion')}></md-outlined-segmented-button>
+            <md-outlined-segmented-button label=${tf('手动')} ?selected=${mode === 'manual'}
+              @click=${() => pick('manual', mode === 'manual' ? String(v) : '')}></md-outlined-segmented-button>
+          </md-outlined-segmented-button-set>
           ${mode === 'manual' ? html`
             <md-outlined-text-field style="margin-top:12px;max-width:220px"
               label="uid" type="text" .value=${String(v)}
@@ -576,12 +576,12 @@ function cfgView() {
       <p class="small muted" style="margin:0">只改你动过的键，注释与顺序原样保留。保存前会做 <span class="mono">sh -n</span> 语法校验，并自动备份。</p>
     </div>
 
-    <div class="row" style="gap:8px;margin-bottom:12px">
-      <md-filter-chip label=${t('基本')} ?selected=${tab === 'basic'}
-        @click=${() => { S.cfgTab = 'basic'; paint(); }}></md-filter-chip>
-      <md-filter-chip label=${t('高级')} ?selected=${tab === 'adv'}
-        @click=${() => { S.cfgTab = 'adv'; paint(); }}></md-filter-chip>
-    </div>
+    <md-outlined-segmented-button-set style="margin-bottom:12px">
+      <md-outlined-segmented-button label=${t('基本')} ?selected=${tab === 'basic'}
+        @click=${() => { S.cfgTab = 'basic'; paint(); }}></md-outlined-segmented-button>
+      <md-outlined-segmented-button label=${t('高级')} ?selected=${tab === 'adv'}
+        @click=${() => { S.cfgTab = 'adv'; paint(); }}></md-outlined-segmented-button>
+    </md-outlined-segmented-button-set>
 
     ${tab === 'basic'
       ? html`<div class="card">${basicItems.map(field)}</div>`

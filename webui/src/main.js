@@ -16,6 +16,8 @@ import '@material/web/chips/input-chip.js';
 import '@material/web/list/list.js';
 import '@material/web/list/list-item.js';
 import '@material/web/dialog/dialog.js';
+import '@material/web/labs/segmentedbutton/outlined-segmented-button.js';
+import '@material/web/labs/segmentedbuttonset/outlined-segmented-button-set.js';
 import '@material/web/divider/divider.js';
 
 import './app.js';
