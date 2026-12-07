@@ -74,16 +74,16 @@ vs_lock() {
 
 vs_ap_iface() {
   $IP link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
 }
 
 # USB 网络共享的网卡。Android 常见命名：rndis0（大多数）、usb0/usb1（部分机型）、
 # ncm0（NCM 模式）。只认"UP 且已拿到 IPv4"的，避免把 adb/无线调试的接口算进来。
 vs_usb_ifaces() {
   $IP link 2>/dev/null \
-    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+):' \
-    | grep 'state UP' | cut -d: -f2 | tr -d ' ' \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
         [ -n "$i" ] || continue
         $IP -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
@@ -544,6 +544,9 @@ vs_status() {
   done
   echo "VPN 接口    ${tun:-未发现}"
   echo "VPN 路由表  ${tbl:-—}"
+  if [ -z "$tun" ] && [ "$st" = ON ]; then
+    echo "提示        上游 VPN 未连接：现有规则处于空闲状态，客户端按系统默认路由走；VPN 连上后自动恢复"
+  fi
   if [ -f "$STATE" ]; then
     IFS='|' read -r s_ts s_tun s_tbl s_tblid s_dns s_ifc s_cfg s_lans < "$STATE"
     echo "上次下发    $(date -r "$STATE" '+%m-%d %H:%M:%S' 2>/dev/null || echo "$s_ts")  接口=$s_ifc 表=$s_tbl(#${s_tblid:-?}) DNS=${s_dns:-未劫持}"

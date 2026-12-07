@@ -42,6 +42,24 @@ PRESERVE="config.conf clients.allow portfwd.conf"
 # 格式不是 shell（MAC 列表 / 协议:端口>IP:端口），不能拿 sh -n 去判。
 SHELL_SOURCED="config.conf"
 
+# ---- 热点中转（sing-box）备份：tunshare.sh 的 heal() 依赖它 ----------------
+# 升级会覆盖 bin/conf/tunshare.sh；heal() 在文件丢失时从这里硬链接/复制回来。
+# 优先备份**旧版**（仍在 /data/adb/modules/<id>），没有旧版就备份即将安装的版本。
+TBAK=/data/adb/tunshare.bak
+mkdir -p "$TBAK" 2>/dev/null
+for _pair in "bin/sing-box:sing-box" "bin/sbwrap:sbwrap" \
+             "conf/singbox.json:singbox.json" "tunshare.sh:tunshare.sh"; do
+  _rel=${_pair%%:*}; _name=${_pair##*:}; _dst="$TBAK/$_name"; _src=""
+  [ -e "$_dst" ] && continue
+  [ -e "/data/adb/modules/$MODID/$_rel" ] && _src="/data/adb/modules/$MODID/$_rel"
+  [ -e "$_src" ] || _src="$MODPATH/$_rel"
+  [ -e "$_src" ] || continue
+  ln -f "$_src" "$_dst" 2>/dev/null || cp -f "$_src" "$_dst" 2>/dev/null
+done
+[ -e "$TBAK/service.sh.orig" ] || cp -f "$MODPATH/service.sh" "$TBAK/service.sh.orig" 2>/dev/null
+chmod 755 "$TBAK" "$TBAK/sing-box" "$TBAK/sbwrap" "$TBAK/tunshare.sh" 2>/dev/null
+chmod 644 "$TBAK/singbox.json" "$TBAK/service.sh.orig" 2>/dev/null
+
 for _old in "/data/adb/modules/$MODID" "/data/adb/modules_update/$MODID"; do
   [ -d "$_old" ] || continue
   for _f in $PRESERVE; do

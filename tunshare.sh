@@ -17,7 +17,8 @@ BAK=/data/adb/tunshare.bak
 LOG=/data/local/tmp/tunshare.log
 PIDF=/data/local/tmp/tunshare.pid
 STAGE=/data/local/tmp/tunshare
-IFACE=wlan2
+IFACES=""
+ALIAS=""
 TABLE=2001
 PREF=20450
 SB_UID=0
@@ -49,6 +50,7 @@ load_cfg() {
   SB_UID=$(resolve_uid "$SB_UID_RAW")
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
   SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
+  ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
   VIF=${VPN_SHARE_IFACE:-tun0}
   [ -n "$VIF" ] || VIF=tun0
 }
@@ -86,6 +88,17 @@ hook_service() {
 heal() {
   [ -d "$MODDIR/bin" ]  || mkdir -p "$MODDIR/bin"  2>/dev/null
   [ -d "$MODDIR/conf" ] || mkdir -p "$MODDIR/conf" 2>/dev/null
+  # 备份目录可能不存在（老版本升级上来、或手工删过）：先用当前文件补一份，
+  # 否则下面的“从备份恢复”永远没东西可恢复。
+  [ -d "$BAK" ] || mkdir -p "$BAK" 2>/dev/null
+  for _pair in "bin/sing-box:sing-box" "bin/sbwrap:sbwrap" \
+               "conf/singbox.json:singbox.json" "tunshare.sh:tunshare.sh"; do
+    _rel=${_pair%%:*}; _name=${_pair##*:}
+    [ -e "$BAK/$_name" ] && continue
+    [ -e "$MODDIR/$_rel" ] || continue
+    ln -f "$MODDIR/$_rel" "$BAK/$_name" 2>/dev/null || cp -f "$MODDIR/$_rel" "$BAK/$_name" 2>/dev/null
+  done
+  [ -e "$BAK/service.sh.orig" ] || cp -f "$MODDIR/service.sh" "$BAK/service.sh.orig" 2>/dev/null
   if [ ! -s "$BIN" ]; then
     ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null && {
       chmod 755 "$BIN"; log "已恢复 sing-box 二进制"; }
@@ -96,7 +109,39 @@ heal() {
   hook_service
 }
 
-hotspot_up() { ip -4 addr show "$IFACE" 2>/dev/null | grep -q "inet 192.168.1.1/"; }
+# 共享接口：Wi-Fi 热点 + USB 网络共享（与 vpnshare 的检测规则一致）
+# 用 IFF_UP 标志判断，不看 operstate：Android 的 rndis0 常见是 state UNKNOWN。
+ap_iface() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
+}
+usb_ifaces() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' ' \
+    | while read -r i; do
+        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+      done
+}
+share_ifaces() {
+  local list="" i a
+  a=$(ap_iface); [ -n "$a" ] && list="$a"
+  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
+    for i in $(usb_ifaces); do
+      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
+    done
+  fi
+  echo $list
+}
+# 别名是客户端 DNS（netmon 代理）的监听地址，热点没带别名就别接管
+share_up() {
+  local a
+  a=$(ap_iface); [ -n "$a" ] || return 1
+  ip -4 addr show "$a" 2>/dev/null | grep -q "inet ${ALIAS}/" || return 1
+  [ -n "$IFACES" ]
+}
+
 sb_up()      { pidof sing-box >/dev/null 2>&1; }
 cur_uid()    { cat "$STAGE/sb.uid" 2>/dev/null || echo 0; }
 
@@ -145,23 +190,39 @@ start_sb() {
 }
 
 apply_rules() {
+  [ -n "$IFACES" ] || return 1
   ip link show sb0 >/dev/null 2>&1 || return 1
   ip route replace table $TABLE 0.0.0.0/1   dev sb0 2>/dev/null
   ip route replace table $TABLE 128.0.0.0/1 dev sb0 2>/dev/null
-  ip rule 2>/dev/null | grep -q "^$PREF:" || { ip rule add pref $PREF from all iif "$IFACE" lookup $TABLE; log "已下发 ip rule $PREF"; }
-  iptables -w 5 -C FORWARD -i "$IFACE" -o sb0 -j ACCEPT 2>/dev/null || iptables -w 5 -I FORWARD 1 -i "$IFACE" -o sb0 -j ACCEPT
-  iptables -w 5 -C FORWARD -i sb0 -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -w 5 -I FORWARD 1 -i sb0 -o "$IFACE" -j ACCEPT
+  local i
+  for i in $IFACES; do
+    ip rule 2>/dev/null | grep -q "iif $i lookup $TABLE" \
+      || { ip rule add pref $PREF from all iif "$i" lookup $TABLE; log "已下发 ip rule $PREF (iif $i)"; }
+    iptables -w 5 -C FORWARD -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT 2>/dev/null \
+      || iptables -w 5 -I FORWARD 1 -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT
+    iptables -w 5 -C FORWARD -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT 2>/dev/null \
+      || iptables -w 5 -I FORWARD 1 -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT
+  done
   return 0
 }
 
 clear_rules() {
-  ip rule 2>/dev/null | grep -q "^$PREF:" && { ip rule del pref $PREF 2>/dev/null; log "已撤销 ip rule $PREF"; }
+  local had=0 line i
+  ip rule 2>/dev/null | grep -q "^$PREF:" && had=1
+  while ip rule del pref $PREF 2>/dev/null; do :; done
+  [ "$had" = 1 ] && log "已撤销 ip rule $PREF"
   ip route flush table $TABLE 2>/dev/null
-  iptables -w 5 -D FORWARD -i "$IFACE" -o sb0 -j ACCEPT 2>/dev/null
-  iptables -w 5 -D FORWARD -i sb0 -o "$IFACE" -j ACCEPT 2>/dev/null
+  # 按注释清，接口名变了/USB 拔了也能收干净
+  iptables -w 5 -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
+    | while read -r line; do iptables -w 5 $line 2>/dev/null; done
+  # 兼容 1.45 及以前的无注释规则（只在升级/接口变化时命中，失败无所谓）
+  for i in $IFACES wlan2 rndis0 usb0 ncm0; do
+    [ -n "$i" ] || continue
+    iptables -w 5 -D FORWARD -i "$i" -o sb0 -j ACCEPT 2>/dev/null
+    iptables -w 5 -D FORWARD -i sb0 -o "$i" -j ACCEPT 2>/dev/null
+  done
 }
 
-# 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
 # 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
 #   返回 0 = 正常；返回 1 = 需要暂停共享，原因写在 PAUSE_WHY
 path_gate() {
@@ -184,10 +245,18 @@ log "tunshare 启动（内嵌模式, MODDIR=$MODDIR）"
 load_cfg
 heal
 state=""
+last_ifaces=""
 while true; do
   load_cfg
   heal
-  if hotspot_up; then
+  IFACES=$(share_ifaces)
+  if [ "$IFACES" != "$last_ifaces" ]; then
+    [ "$state" = up ] && log "共享接口变更：${last_ifaces:-无} → ${IFACES:-无}"
+    clear_rules
+    last_ifaces=$IFACES
+    state=""
+  fi
+  if share_up; then
     if [ "$(cur_uid)" != "$SB_UID" ]; then
       log "· 运行 uid 变更（$(cur_uid) → $SB_UID），重启 sing-box"
       killall sing-box 2>/dev/null; sleep 2
@@ -195,7 +264,7 @@ while true; do
     if start_sb; then
       if path_gate; then
         if apply_rules; then
-          [ "$state" != up ] && { log "共享已生效"; state=up; }
+          [ "$state" != up ] && { log "共享已生效（$IFACES）"; state=up; }
         fi
       else
         if [ "$state" != paused ]; then
@@ -209,7 +278,7 @@ while true; do
   else
     if [ "$state" != down ]; then
       clear_rules
-      sb_up && { killall sing-box 2>/dev/null; log "热点关闭，sing-box 已停"; }
+      sb_up && { killall sing-box 2>/dev/null; log "共享接口不可用，sing-box 已停"; }
       state=down
     fi
   fi
