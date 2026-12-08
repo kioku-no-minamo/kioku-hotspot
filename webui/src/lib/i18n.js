@@ -411,9 +411,9 @@ Object.assign(DICT, {
   '手动填写': ['Enter manually', '手動入力'],
   '需要整数': ['Digits only', '整数のみ'],
   '例如 10100': ['e.g. 10100', '例: 10100'],
-  '0 = 以 root 运行（默认，最省事）。选 companion App 会自动取模块自带应用的 uid，重装后也会自动跟着变，方便在上游 VPN 的分应用列表里勾选；该 uid 必须在其放行列表内，否则客户端会静默直连（由下面的自检兜住）。':
-    ['0 = run as root (default, simplest). Choosing the companion app resolves the uid of the bundled app automatically (it follows reinstalls), which makes it selectable in the upstream VPN\'s per-app list. The uid must be in that VPN\'s allow list, otherwise clients silently bypass it (the egress check below catches this).',
-     '0 = root で実行（既定・最も簡単）。companion アプリを選ぶと同梱アプリの uid を自動取得します（再インストールにも追随）。上流 VPN のアプリ別リストで選択しやすくなります。この uid が上流 VPN の許可リストに無いと、クライアントは黙って直結します（下の出口チェックが検知します）。'],
+  '0 = 以 root 运行（默认，最省事）。选 companion App 会自动取模块自带应用的 uid，重装后也会自动跟着变；但 companion APK 没有 INTERNET 权限，用它跑 sing-box 会 bind 失败（模块会自动回退 root）。手动 uid 必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。':
+    ['0 = root (default, simplest). The companion app\'s uid is resolved automatically (it follows reinstalls), but the companion APK has no INTERNET permission, so sing-box fails to bind under it (the module falls back to root). A manual uid must be in the VPN\'s allow list, otherwise clients silently bypass it (the egress check below catches this).',
+     '0 = root で実行（既定・最も簡単）。companion アプリを選ぶと同梱アプリの uid を自動取得します（再インストールにも追随）。ただし companion APK には INTERNET 権限が無いため、その uid では sing-box の bind に失敗します（モジュールは自動で root に戻ります）。手動 uid は上流 VPN の許可リストに必要です。'],
   '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。':
     ['Yes: pause sharing when the upstream VPN is down (prefer no network over a silent direct route). Default No: clients keep using cellular as before.',
      '「はい」: 上流 VPN 未接続なら共有を停止（黙って直結するより切断を選ぶ）。既定「いいえ」: VPN が無いときは従来どおりモバイル回線を使います。'],

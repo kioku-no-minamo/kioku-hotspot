@@ -322,6 +322,22 @@ dns_spinning() {
   [ $((b - a)) -gt 50 ]
 }
 
+# 运行中空转自愈：dns_spawn 起完只查一次，个别情况下跑了很久才开始空转
+# （历史坑）。每轮 tick 花 1 秒采样，超过 ~50 tick 就重启代理。
+dns_watchdog() {
+  local p a b
+  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
+  dns_alive || return 0
+  p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] || return 0
+  a=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$a" ] || return 0
+  sleep 1
+  b=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$b" ] || return 0
+  [ $((b - a)) -gt 50 ] || return 0
+  log "dns proxy spinning ($((b - a)) ticks/1s), restarting"
+  dns_stop
+  dns_start
+}
+
 dns_start() {
   local ifc addr up want bad
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
@@ -535,6 +551,7 @@ case "${1:-tick}" in
     tick_flows
     clash_hosts
     tick_dns
+    dns_watchdog
     prune
     ;;
   report)  shift; report "${1:-1}" ;;

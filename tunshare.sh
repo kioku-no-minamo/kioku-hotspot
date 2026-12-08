@@ -25,6 +25,7 @@ TABLE=2001
 PREF=20450
 SB_UID=0
 SB_PATH_CHECK=1
+FORCE_ROOT=0
 VIF=tun0
 SPLIT_DIRECT=""
 SPLIT_CELL_IFACE=""
@@ -54,6 +55,7 @@ load_cfg() {
     *) [ "$SB_UID_RAW" -gt 99999 ] 2>/dev/null && SB_UID_RAW=0 ;;
   esac
   SB_UID=$(resolve_uid "$SB_UID_RAW")
+  [ "$FORCE_ROOT" = "1" ] && SB_UID=0
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
   SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
@@ -339,6 +341,15 @@ while true; do
           log "  修好后自动恢复"
           state=paused
         fi
+      fi
+    else
+      # 起不来绝不能留着 20450/2001：客户端会一直往一个没有 sing-box 的
+      # sb0 里送包，表现就是「热点连着但没有网络」。
+      clear_rules
+      state=""
+      if [ "$SB_UID" != 0 ] && [ "$FORCE_ROOT" != 1 ]; then
+        log "! 非 root 启动失败（uid $SB_UID）：该 uid 没有 INTERNET 权限或无法建 tun，回退 root 运行"
+        FORCE_ROOT=1
       fi
     fi
   else

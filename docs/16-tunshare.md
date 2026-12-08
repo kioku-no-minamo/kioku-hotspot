@@ -86,6 +86,11 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 2. `/data/adb` 是 `700 root`，降权后**读不到模块目录**。所以降权模式会把 `sing-box`、
    `sbwrap`、配置硬链接/复制到 `/data/local/tmp/tunshare/`（`755`）再执行。
 
+> **companion App 没有 INTERNET 权限**（APK 只负责图标/通知）。选 `SB_UID=companion`
+> 时 sing-box 的 bind 会被 Android 的 eBPF 拒绝（`socket: operation not permitted`），
+> 启动失败；模块检测到失败会**自动回退 root**，并清掉已下发的规则，避免客户端黑洞。
+> 要用非 root，请手填一个有 INTERNET 权限的 uid，并确认它在 VPN 的放行列表里。
+
 选 uid 之前先确认它真的落在隧道里：
 
 ```sh
