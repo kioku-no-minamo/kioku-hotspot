@@ -240,8 +240,19 @@ async function doClients() {
     paint();
   }, '读取客户端…');
 }
+
+// 同一颗按钮要能开也能收；之前只 set true，所以显示「收起」时点了没反应
+function toggleClients() {
+  if (S.clientsOpen) { S.clientsOpen = false; paint(); return; }
+  doClients();
+}
 async function doReadAp() {
   await act(async () => { S.apText = await A.api('ap'); paint(); }, '读取中…');
+}
+
+function toggleAp() {
+  if (S.apText) { S.apText = ''; paint(); return; }
+  doReadAp();
 }
 
 /* ------------------------------------------------------------- 强制 / 配置 -- */
@@ -396,7 +407,7 @@ function statusView() {
       ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
       ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
       <div class="row" style="flex-wrap:wrap">
-        <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? '收起客户端' : '查看客户端'}</md-filled-tonal-button>
+        <md-filled-tonal-button @click=${toggleClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? t('收起客户端') : t('查看客户端')}</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
       </div>
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
@@ -421,7 +432,7 @@ function clientsBlock(raw) {
       ? stas.map((s) => kvRow(s[0], t(`信号 ${s[1]} dBm · 空闲 ${s[2] || '?'}`)))
       : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0).length
-      ? html`${sect('邻居表')}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
+      ? html`${sect(t('邻居表'))}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
           .map((n) => kvRow(n[0], n[1] && n[1] !== '-' ? n[1] : '未解析'))}`
       : nothing}`;
 }
@@ -466,8 +477,8 @@ function ctrlCards() {
     <details class="more">
       <summary class="more-row"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
-        <md-filled-tonal-button @click=${doClients}>${ic('list', 18, 'icon')}读取客户端</md-filled-tonal-button>
-        <md-outlined-button @click=${doReadAp}>读取 AP 配置</md-outlined-button>
+        <md-filled-tonal-button @click=${toggleClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? t('收起客户端') : t('查看客户端')}</md-filled-tonal-button>
+        <md-outlined-button @click=${toggleAp}>${S.apText ? t('收起 AP 配置') : t('读取 AP 配置')}</md-outlined-button>
       </div>
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
       ${S.apText ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${S.apText}</pre>` : nothing}

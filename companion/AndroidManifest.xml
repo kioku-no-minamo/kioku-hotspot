@@ -8,8 +8,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 给降权运行的 sing-box 用：没有 INTERNET 权限时 Android 的 eBPF 会
+         拒绝 bind()/connect()，sing-box 起不来（SB_UID=companion 会回退 root） -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- 只有一个通知权限：负责拉 WebUI + 画常驻状态通知 -->
+    <!-- 通知 + INTERNET：负责拉 WebUI、画常驻状态通知、可选降权跑 sing-box -->
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"

@@ -15,7 +15,7 @@ const DICT = {
   '退出强制模式': ['Exit force mode','強制モード解除'], '重启守护': ['Restart daemon','デーモン再起動'],
   '强制模式': ['Force mode','強制モード'], '守护进程': ['Daemon','デーモン'],
   '运行日志': ['Runtime log','実行ログ'], '客户端与 AP': ['Clients & AP','クライアントと AP'],
-  '读取客户端': ['Read clients','クライアント取得'], '读取 AP 配置': ['Read AP config','AP 設定を取得'],
+  '读取客户端': ['Read clients','クライアント取得'], '读取 AP 配置': ['Read AP config','AP 設定を取得'], '收起 AP 配置': ['Hide AP config','AP 設定を隠す'],
   '热点流量走 VPN': ['Hotspot over VPN','ホットスポットを VPN 経由'],
   '接口 / 规则': ['Interface / rules','インターフェース / ルール'],
   '立即开启': ['Enable now','今すぐ有効化'], '临时关闭': ['Disable temporarily','一時的に無効化'],
@@ -88,6 +88,7 @@ const DICT = {
   '守护超过 1200 行会自动滚动到最近 300 行。': ['The log rolls to the last 300 lines past 1200.','1200 行を超えると直近 300 行に切り詰めます。'],
   '来源': ['Source','取得元'],
   '暂无已关联设备': ['No associated devices','接続中の端末なし'], '邻居表（IP ↔ MAC）': ['Neighbours (IP ↔ MAC)','近隣テーブル（IP ↔ MAC）'],
+  '邻居表': ['Neighbors','隣接テーブル'],
   '热点未开启': ['Hotspot is off','ホットスポット停止中'], '正在读取状态…': ['Reading status…','状態を読み込み中…'],
   '正在读取配置…': ['Reading config…','設定を読み込み中…'], '读取中…': ['Loading…','読み込み中…'],
   '正在读取…': ['Reading…','読み込み中…'], '处理中…': ['Working…','処理中…'],
@@ -411,9 +412,9 @@ Object.assign(DICT, {
   '手动填写': ['Enter manually', '手動入力'],
   '需要整数': ['Digits only', '整数のみ'],
   '例如 10100': ['e.g. 10100', '例: 10100'],
-  '0 = 以 root 运行（默认，最省事）。选 companion App 会自动取模块自带应用的 uid，重装后也会自动跟着变；但 companion APK 没有 INTERNET 权限，用它跑 sing-box 会 bind 失败（模块会自动回退 root）。手动 uid 必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。':
-    ['0 = root (default, simplest). The companion app\'s uid is resolved automatically (it follows reinstalls), but the companion APK has no INTERNET permission, so sing-box fails to bind under it (the module falls back to root). A manual uid must be in the VPN\'s allow list, otherwise clients silently bypass it (the egress check below catches this).',
-     '0 = root で実行（既定・最も簡単）。companion アプリを選ぶと同梱アプリの uid を自動取得します（再インストールにも追随）。ただし companion APK には INTERNET 権限が無いため、その uid では sing-box の bind に失敗します（モジュールは自動で root に戻ります）。手動 uid は上流 VPN の許可リストに必要です。'],
+  '0 = 以 root 运行（默认，最省事）。companion App 从 1.50 起已带 INTERNET 权限，可降权运行（仍需在该 VPN 的「分应用」列表里勾选）；旧版 APK 没有权限时模块会自动回退 root。手动 uid 也必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。':
+    ['0 = root (default, simplest). Since 1.50 the companion app has the INTERNET permission, so it can run sing-box unprivileged too (still add it to the VPN\'s per-app list). An older APK without the permission falls back to root automatically. A manual uid must also be in the VPN\'s allow list, otherwise clients silently bypass it (the egress check below catches this).',
+     '0 = root で実行（既定・最も簡単）。companion アプリは 1.50 以降 INTERNET 権限を持つため、非 root でも sing-box を実行できます（上流 VPN のアプリ別リストへの追加は必要）。権限の無い旧 APK では自動で root に戻ります。手動 uid も上流 VPN の許可リストに必要です。'],
   '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。':
     ['Yes: pause sharing when the upstream VPN is down (prefer no network over a silent direct route). Default No: clients keep using cellular as before.',
      '「はい」: 上流 VPN 未接続なら共有を停止（黙って直結するより切断を選ぶ）。既定「いいえ」: VPN が無いときは従来どおりモバイル回線を使います。'],

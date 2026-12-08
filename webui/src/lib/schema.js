@@ -74,7 +74,7 @@ export const SCHEMA = [
   ]},
   { id: 'tunshare', title: '热点中转（sing-box）', items: [
     { k: 'SB_UID', label: 'sing-box 运行 uid', type: 'uid', def: '0',
-      hint: '0 = 以 root 运行（默认，最省事）。选 companion App 会自动取模块自带应用的 uid，重装后也会自动跟着变；但 companion APK 没有 INTERNET 权限，用它跑 sing-box 会 bind 失败（模块会自动回退 root）。手动 uid 必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。' },
+      hint: '0 = 以 root 运行（默认，最省事）。companion App 从 1.50 起已带 INTERNET 权限，可降权运行（仍需在该 VPN 的「分应用」列表里勾选）；旧版 APK 没有权限时模块会自动回退 root。手动 uid 也必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。' },
     { k: 'SB_REQUIRE_VPN', label: '必须走 VPN', type: 'bool', def: '0', on: '是', off: '否',
       hint: '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。' },
     { k: 'SB_PATH_CHECK', label: '出口自检', type: 'bool', def: '1', on: '开启', off: '关闭',
