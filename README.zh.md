@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.49 | **1.48 事故修复**：非 root 的 `SB_UID` 若无法开 socket（companion APK 没有 INTERNET 权限），现在会自动回退 root，并先清掉已下发的规则，不再让客户端指向一个没有 sing-box 的 `sb0`；netmon 会重启运行中开始空转的 DNS 代理；WebUI 明确提示 companion uid 不能跑 sing-box |
 | 1.48 | **域名直连（最小版）**：`SPLIT_DIRECT` 里的域名后缀（如 `deepseek.com`）由 sing-box 绑定蜂窝网卡直连，其余仍走 VPN；列表或蜂窝网卡变化时会自动重渲染配置并重启 sing-box。WebUI：配置 → 热点中转 → 直连域名后缀 |
 | 1.47 | **流量统计重写**：字节统一从 conntrack 取，覆盖 Wi-Fi 热点 + USB 网络共享；客户端身份改用 ARP / DHCP 还原（不再依赖只看 Wi-Fi 的 `iw station dump`）；域名优先用 sing-box 的 SNI（本地 Clash API），dnsmasq 表兜底。新增 `NETMON_SNIFF`。升级后旧格式的日统计不再读取，当天数字从零重新累计 |
 | 1.46 | **WebUI 大改版**：5 个页签收敛为 4 个（状态 / 配置 / 设备 / 关于），配置页拆「基本 / 高级」，单选控件换成 M3 segmented button，端口转发搬到「配置 → 高级」；判定逻辑未变 |
@@ -226,4 +227,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.48）*
+*最后更新：2026-12-08（v1.49）*

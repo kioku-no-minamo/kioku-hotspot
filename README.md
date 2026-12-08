@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.49 | **Fixes after the 1.48 incident**: a non-root `SB_UID` that cannot open sockets (the companion APK has no INTERNET permission) now falls back to root automatically and clears the relay rules instead of leaving clients pointed at a dead `sb0`; netmon restarts a DNS proxy that starts spinning later; WebUI warns that the companion uid cannot run sing-box |
 | 1.48 | **Direct-domain split (minimal)**: `SPLIT_DIRECT` lists domain suffixes (e.g. `deepseek.com`) whose client connections egress directly through the cellular interface (`bind_interface`) instead of the VPN; the sing-box config is re-rendered and reloaded when the list or the cellular interface changes. WebUI: Config → Hotspot relay → Direct-domain suffixes |
 | 1.47 | **Traffic stats rebuilt**: byte accounting now comes from conntrack for every shared interface (Wi-Fi hotspot + USB tethering), with clients resolved through ARP/DHCP instead of `iw station dump` (which only saw Wi-Fi); domains come from sing-box's SNI sniffing through the local Clash API, with the dnsmasq table as fallback. New `NETMON_SNIFF`. Old per-day files are ignored after upgrade (today's totals restart from zero) |
 | 1.46 | **WebUI refactor**: 5 tabs collapsed to 4 (Status / Config / Devices / About), config page split into Basic / Advanced, M3 segmented buttons, port forwarding moved to Config → Advanced; no change to the decision logic |
@@ -233,4 +234,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-08 (v1.48)*
+*Last updated: 2026-12-08 (v1.49)*
