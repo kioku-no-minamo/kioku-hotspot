@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.51 | **Availability (P0+P1)**: the module disables Android's 10-minute SoftAP idle timeout and reopens a module-owned hotspot when it disappears; the USB relay no longer depends on the hotspot/alias, so losing `wlan2` keeps `rndis0` working; relay rules are withdrawn within ~2 s when sing-box exits and tunshare is re-supervised by the daemon; vpnshare's 20500 becomes a cellular direct fallback while tunshare owns routing; new **Availability** card in the WebUI |
 | 1.50 | **Companion APK gets the INTERNET permission** so it can run sing-box unprivileged (older APKs still fall back to root); status-page fixes: the neighbour table is localised, "Hide clients" actually hides, and the AP-config button toggles |
 | 1.49 | **Fixes after the 1.48 incident**: a non-root `SB_UID` that cannot open sockets (the companion APK has no INTERNET permission) now falls back to root automatically and clears the relay rules instead of leaving clients pointed at a dead `sb0`; netmon restarts a DNS proxy that starts spinning later; WebUI warns that the companion uid cannot run sing-box |
 | 1.48 | **Direct-domain split (minimal)**: `SPLIT_DIRECT` lists domain suffixes (e.g. `deepseek.com`) whose client connections egress directly through the cellular interface (`bind_interface`) instead of the VPN; the sing-box config is re-rendered and reloaded when the list or the cellular interface changes. WebUI: Config → Hotspot relay → Direct-domain suffixes |
@@ -235,4 +236,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-08 (v1.50)*
+*Last updated: 2026-12-08 (v1.51)*
