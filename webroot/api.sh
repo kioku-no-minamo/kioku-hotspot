@@ -316,7 +316,7 @@ do_net() {
 
 # 可用性快照：转发规则是否存在、sing-box/VPN 是否健康、直连域名
 do_avail() {
-  local p alive ifcs relay sb vpn split
+  local p alive ifcs relay sb vpn split sc
   p=$(cat "$T/tunshare.pid" 2>/dev/null)
   alive=0
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
@@ -335,12 +335,15 @@ do_avail() {
   sb=$(pidof sing-box 2>/dev/null | tr ' ' ',')
   if /system/bin/ip link show tun0 >/dev/null 2>&1; then vpn=up; else vpn=down; fi
   split=$(sed -n 's/^SPLIT_DIRECT=//p' "$CFG" 2>/dev/null | head -1 | tr -d '"' | tr -d "'")
+  sc=$(grep -o '"domain_suffix":\[[^]]*\]' "$T/tunshare/singbox.json" 2>/dev/null \
+    | sed 's/.*\[//; s/\]$//' | tr ',' '\n' | grep -c .)
   kv relay "$relay"
   kv relay_alive "$alive"
   kv sb "$sb"
   kv vpn "$vpn"
   kv ifaces "$ifcs"
   kv split "$split"
+  kv split_count "${sc:-0}"
 }
 
 case "$1" in

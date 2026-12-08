@@ -451,12 +451,16 @@ function availCard() {
   const relayTxt = ok ? t('转发中')
     : (a.relay === 'idle' ? t('空闲') : (a.relay === 'stale' ? t('规则残留') : t('未运行')));
   const vpnTxt = a.vpn === 'up' ? t('在线') : t('离线');
+  const nsplit = parseInt(a.split_count || '0', 10) || 0;
+  const splitTxt = nsplit > 0
+    ? `${nsplit} ${t('个后缀')}${a.split ? ' · ' + a.split : ''}`
+    : (a.split || t('无'));
   return html`
     <div class="card">
       <div class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</div>
       ${kvRow(t('转发路径'), html`<span class="mono">${a.ifaces || '—'}</span>`)}
       ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
-      ${kvRow(t('直连域名'), html`<span class="mono">${a.split || t('无')}</span>`)}
+      ${kvRow(t('直连域名'), html`<span class="mono">${splitTxt}</span>`)}
     </div>`;
 }
 

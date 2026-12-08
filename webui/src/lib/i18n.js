@@ -63,6 +63,7 @@ const DICT = {
   '可用性': ['Availability','可用性'], '转发中': ['Relay up','中継中'], '空闲': ['Idle','アイドル'], '规则残留': ['Stale rules','ルール残留'],
   '转发路径': ['Relay path','中継経路'], 'sing-box / VPN': ['sing-box / VPN','sing-box / VPN'],
   '直连域名': ['Direct domains','直結ドメイン'], '在线': ['Online','オンライン'], '离线': ['Offline','オフライン'], '无': ['None','なし'],
+  '个后缀': ['suffixes','接尾辞'],
   '已生效': ['Active','有効'], '未启用': ['Disabled','無効'], '已临时关闭': ['Temporarily off','一時停止中'],
   '待下发': ['Pending','適用待ち'], '模块开启（会按条件关闭）': ['Opened by module','モジュールが起動'],
   '手动开启（不干预）': ['Opened manually','手動で起動'],
