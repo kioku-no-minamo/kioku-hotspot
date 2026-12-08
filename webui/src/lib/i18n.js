@@ -404,6 +404,8 @@ Object.assign(DICT, {
   'sing-box 运行 uid': ['sing-box run uid', 'sing-box 実行 uid'],
   '必须走 VPN': ['Require VPN', 'VPN 必須'],
   '出口自检': ['Egress check', '出口チェック'],
+  '直连域名后缀': ['Direct-domain suffixes', '直結ドメイン接尾辞'],
+  '空格分隔的域名后缀；命中后由 sing-box 绑定蜂窝网卡直连，其余走 VPN。例：deepseek.com baidu.com。留空 = 全部走 VPN。': ['Space-separated domain suffixes. Matches egress directly through the cellular interface; everything else uses the VPN. e.g. deepseek.com baidu.com. Empty = all through VPN.', '空白区切りのドメイン接尾辞。一致した通信は sing-box がセルラーインターフェースに束縛して直結し、それ以外は VPN 経由。例: deepseek.com baidu.com。空＝すべて VPN。'],
   '0（root，默认）': ['0 (root, default)', '0（root、既定）'],
   'companion App（自动识别）': ['Companion app (auto)', 'Companion アプリ（自動）'],
   '手动填写': ['Enter manually', '手動入力'],

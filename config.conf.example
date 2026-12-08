@@ -132,6 +132,12 @@ SB_REQUIRE_VPN=0
 # 1 = 每轮自检 SB_UID 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。
 # 上游 VPN 根本没连时不干预（客户端照旧走蜂窝，与开启中转前的行为一致）。
 SB_PATH_CHECK=1
+# 直连域名后缀（空格分隔）：命中这些后缀的客户端连接由 sing-box 绑定蜂窝网卡直连，
+# 其余继续走 final（即上游 VPN）。留空 = 全部走 VPN。
+# 例：SPLIT_DIRECT="deepseek.com baidu.com"
+SPLIT_DIRECT=""
+# 可选：手动指定直连用的蜂窝网卡；留空自动探测（rmnet*/ccmni* 且有默认路由）
+#SPLIT_CELL_IFACE="rmnet_data3"
 
 # ============ 通知 ============
 # 1 = 用模块自带的 App 发常驻通知（状态 / 上下行速率 / 客户端数）

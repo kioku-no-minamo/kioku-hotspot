@@ -10,7 +10,9 @@
 #   SB_PATH_CHECK=1   每轮自检该 uid 的出口是否真的落在上游 VPN 接口上；不在就告警并
 #                     暂停共享（fail-closed），避免"静默直连"。
 MODDIR=$(cd "$(dirname "$0")" && pwd)
-CONF="$MODDIR/conf/singbox.json"
+CONF="$MODDIR/conf/singbox.json"          # 基础配置（无分流时原样使用）
+TPLCONF="$MODDIR/conf/singbox.template.json"  # 有分流时用来生成运行配置
+RUNCONF=/data/local/tmp/tunshare/singbox.json
 BIN="$MODDIR/bin/sing-box"
 WRAP="$MODDIR/bin/sbwrap"
 BAK=/data/adb/tunshare.bak
@@ -24,6 +26,10 @@ PREF=20450
 SB_UID=0
 SB_PATH_CHECK=1
 VIF=tun0
+SPLIT_DIRECT=""
+SPLIT_CELL_IFACE=""
+CELL_WARNED=0
+LAST_SPLIT=""
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
@@ -53,6 +59,8 @@ load_cfg() {
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
   VIF=${VPN_SHARE_IFACE:-tun0}
   [ -n "$VIF" ] || VIF=tun0
+  SPLIT_DIRECT=${SPLIT_DIRECT:-}
+  SPLIT_CELL_IFACE=${SPLIT_CELL_IFACE:-}
 }
 
 # companion = 模块自带 App 的 uid。重装/恢复出厂后 uid 会变，所以每次现查并缓存。
@@ -145,6 +153,58 @@ share_up() {
 sb_up()      { pidof sing-box >/dev/null 2>&1; }
 cur_uid()    { cat "$STAGE/sb.uid" 2>/dev/null || echo 0; }
 
+# 当前蜂窝网卡：优先找「有 IPv4 且自己的路由表里有 default」的 rmnet/ccmni。
+# 表名通常和接口同名（Android netd 的 rt_tables）；找不到就退回默认路由里的 dev。
+cell_iface() {
+  local i
+  for i in $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 \
+             | grep -E '^(rmnet|ccmni|wwan|pdp|seth)[0-9_]*$'); do
+    ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' || continue
+    ip route show table "$i" 2>/dev/null | grep -q '^default' && { echo "$i"; return 0; }
+  done
+  ip route show table all 2>/dev/null \
+    | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(rmnet|ccmni|wwan|pdp)/) { print $(i+1); exit } }'
+}
+
+# 把 conf/singbox.template.json 渲染成运行配置：
+#   SPLIT_DIRECT 非空 + 找到蜂窝网卡 → 加 cn 出口（bind_interface=蜂窝）+ 域名规则
+#   否则原样使用 conf/singbox.json（全部走 final=vpn）
+# 返回 0 表示配置变了（调用方需要重启 sing-box）。
+build_conf() {
+  local cell domains d outbounds rules tmp
+  mkdir -p "$STAGE" 2>/dev/null
+  chmod 755 "$STAGE" 2>/dev/null
+  tmp="$STAGE/.singbox.json.new"
+  domains=""
+  for d in $(echo "$SPLIT_DIRECT" | tr ',' ' '); do
+    case "$d" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+    domains="${domains:+$domains,}\"$d\""
+  done
+  cell=${SPLIT_CELL_IFACE:-$(cell_iface)}
+  if [ -n "$domains" ] && [ -n "$cell" ] && [ -f "$TPLCONF" ]; then
+    outbounds='{"type":"direct","tag":"vpn"},{"type":"direct","tag":"cn","bind_interface":"'"$cell"'"}'
+    rules='{"action":"sniff"},{"domain_suffix":['"$domains"'],"outbound":"cn"}'
+    sed -e "s|__OUTBOUNDS__|$outbounds|" -e "s|__RULES__|$rules|" "$TPLCONF" > "$tmp" 2>/dev/null || return 1
+    if [ "$domains" != "$LAST_SPLIT" ]; then
+      log "域名直连：$domains → $cell"
+      LAST_SPLIT=$domains
+    fi
+  else
+    cp -f "$CONF" "$tmp" 2>/dev/null || return 1
+    if [ -n "$LAST_SPLIT" ]; then
+      log "域名直连已关闭（SPLIT_DIRECT 为空或找不到蜂窝网卡）"
+      LAST_SPLIT=""
+    fi
+    if [ -n "$domains" ] && [ "$CELL_WARNED" = 0 ]; then
+      log "! SPLIT_DIRECT 已配置但找不到蜂窝网卡，暂不启用域名直连"
+      CELL_WARNED=1
+    fi
+  fi
+  if cmp -s "$tmp" "$RUNCONF" 2>/dev/null; then rm -f "$tmp"; return 1; fi
+  mv -f "$tmp" "$RUNCONF" && chmod 644 "$RUNCONF" 2>/dev/null
+  return 0
+}
+
 # 降权运行需要一份目标 uid 能读到的副本：/data/adb 是 root 专属，进不去
 stage_for_uid() {
   mkdir -p "$STAGE" 2>/dev/null || return 1
@@ -159,9 +219,9 @@ stage_for_uid() {
     echo "$sig" > "$STAGE/.sig" 2>/dev/null
   fi
   cp -f "$WRAP" "$STAGE/sbwrap" 2>/dev/null || return 1
-  cp -f "$CONF" "$STAGE/singbox.json" 2>/dev/null || return 1
+  [ -s "$RUNCONF" ] || cp -f "$CONF" "$RUNCONF" 2>/dev/null
   chmod 755 "$STAGE/sing-box" "$STAGE/sbwrap"
-  chmod 644 "$STAGE/singbox.json"
+  [ -f "$RUNCONF" ] && chmod 644 "$RUNCONF"
   : > /data/local/tmp/singbox.log 2>/dev/null; chmod 666 /data/local/tmp/singbox.log 2>/dev/null
   return 0
 }
@@ -175,9 +235,9 @@ start_sb() {
     if ! stage_for_uid; then log "! 降权暂存失败，回落 root 运行"; SB_UID=0; fi
   fi
   if [ "$SB_UID" != 0 ]; then
-    setsid "$STAGE/sbwrap" "$SB_UID" "$STAGE/sing-box" run -c "$STAGE/singbox.json" >/dev/null 2>&1 &
+    setsid "$STAGE/sbwrap" "$SB_UID" "$STAGE/sing-box" run -c "$RUNCONF" >/dev/null 2>&1 &
   else
-    setsid "$BIN" run -c "$CONF" >/dev/null 2>&1 &
+    setsid "$BIN" run -c "$RUNCONF" >/dev/null 2>&1 &
   fi
   echo "$SB_UID" > "$STAGE/sb.uid" 2>/dev/null
   local i=0
@@ -250,6 +310,8 @@ while true; do
   load_cfg
   heal
   IFACES=$(share_ifaces)
+  conf_changed=0
+  build_conf && conf_changed=1
   if [ "$IFACES" != "$last_ifaces" ]; then
     [ "$state" = up ] && log "共享接口变更：${last_ifaces:-无} → ${IFACES:-无}"
     clear_rules
@@ -257,6 +319,10 @@ while true; do
     state=""
   fi
   if share_up; then
+    if [ "$conf_changed" = 1 ] && sb_up; then
+      log "· 分流配置变更，重启 sing-box"
+      killall sing-box 2>/dev/null; sleep 2
+    fi
     if [ "$(cur_uid)" != "$SB_UID" ]; then
       log "· 运行 uid 变更（$(cur_uid) → $SB_UID），重启 sing-box"
       killall sing-box 2>/dev/null; sleep 2

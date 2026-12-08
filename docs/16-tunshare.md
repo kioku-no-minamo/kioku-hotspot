@@ -41,7 +41,8 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | 文件 | 作用 |
 | :-- | :-- |
 | `tunshare.sh` | 守护：每 10 秒巡检，幂等下发/撤销规则，崩溃自愈，模块升级后从备份恢复 |
-| `conf/singbox.json` | sing-box 配置（tun 入站 + direct 出站，不做分流；带本地 Clash API 供统计读 SNI） |
+| `conf/singbox.json` | 基础配置（tun 入站 + direct 出站，不做分流；带本地 Clash API 供统计读 SNI） |
+| `conf/singbox.template.json` | 有 `SPLIT_DIRECT` 时的模板：`__OUTBOUNDS__` / `__RULES__` 由 tunshare 渲染 |
 | `bin/sing-box` | 静态二进制，**不入库**，用 `tools/fetch-singbox.sh` 下载 |
 | `bin/sbwrap` + `src/sbwrap.c` | 降权启动器（8 KB）：`tools/build-sbwrap.sh` 可重新编译 |
 | `tools/fetch-singbox.sh` | `curl` 下载对应架构的官方 release 并解压到 `bin/` |
@@ -99,7 +100,37 @@ ip route get 1.1.1.1 uid 10100    # 期望 dev tun0
 `SB_REQUIRE_VPN=0`（默认）：上游 VPN 未连接时**不干预**，客户端照旧走蜂窝。
 改成 `1` 则改为 fail-closed —— VPN 不在就暂停共享，宁可断网也不静默泄直连。
 
-WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 必须走 VPN / 出口自检**。
+WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 必须走 VPN / 出口自检 / 直连域名后缀**。
+
+## 4.2 域名直连（最小版）
+
+`config.conf`：
+
+```ini
+# 命中的域名后缀走蜂窝直连，其余走 VPN
+SPLIT_DIRECT="deepseek.com baidu.com"
+# 可选：手动指定蜂窝网卡，不填自动找 rmnet*/ccmni* 里有默认路由的那个
+SPLIT_CELL_IFACE=""
+```
+
+`tunshare.sh` 每 10 秒把 `conf/singbox.template.json` 渲染成运行配置：
+
+```
+outbounds: vpn (direct, 走 uid→tun0)
+           cn  (direct, bind_interface=<蜂窝网卡>)
+route.rules: sniff → { domain_suffix: [...], outbound: cn }
+final: vpn
+```
+
+- 域名列表或蜂窝网卡一变，配置就重建并**自动重启 sing-box**；
+- 没有配置 `SPLIT_DIRECT`、或找不到蜂窝网卡时，退回 `conf/singbox.json`（全部走 VPN），日志里会说明；
+- 只对热点/USB 客户端生效，手机自己的流量不受影响。
+
+限制：
+
+- 依赖 SNI / HTTP Host / QUIC ClientHello 嗅探；**ECH 或纯 IP 连接会落到 `final`（VPN）**，不会误直连；
+- 域名解析仍由 dnsmasq 走 VPN 上游，可能拿到海外 CDN 的 IP，再从蜂窝直连不一定是最近路径（后续可做按域名 DNS）；
+- `bind_interface` 需要 root 或 `CAP_NET_ADMIN`（默认 `SB_UID=0` 满足）。
 
 ## 5. 运维
 

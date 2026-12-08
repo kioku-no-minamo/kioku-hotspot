@@ -1,0 +1,20 @@
+{
+  "log": { "level": "warn", "output": "/data/local/tmp/singbox.log", "timestamp": true },
+  "experimental": {
+    "clash_api": { "external_controller": "127.0.0.1:9090" }
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "sb0",
+      "address": ["172.19.0.1/30"],
+      "mtu": 1340,
+      "auto_route": false,
+      "strict_route": false,
+      "stack": "gvisor"
+    }
+  ],
+  "outbounds": [__OUTBOUNDS__],
+  "route": { "auto_detect_interface": false, "rules": [__RULES__], "final": "vpn" }
+}

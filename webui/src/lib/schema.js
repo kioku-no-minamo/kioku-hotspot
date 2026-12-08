@@ -79,6 +79,8 @@ export const SCHEMA = [
       hint: '选「是」：上游 VPN 未连接就暂停共享（宁可断网也不静默直连）。默认「否」，VPN 不在时客户端照旧走蜂窝。' },
     { k: 'SB_PATH_CHECK', label: '出口自检', type: 'bool', def: '1', on: '开启', off: '关闭',
       hint: '每轮检查上面那个 uid 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。上游 VPN 未连接时不干预。' },
+    { k: 'SPLIT_DIRECT', label: '直连域名后缀', type: 'text',
+      hint: '空格分隔的域名后缀；命中后由 sing-box 绑定蜂窝网卡直连，其余走 VPN。例：deepseek.com baidu.com。留空 = 全部走 VPN。' },
   ]},
   { id: 'airplane', title: '飞行模式守护', items: [
     { k: 'AIRPLANE_GUARD', label: '接管飞行模式', type: 'bool', def: '1',
