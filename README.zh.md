@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.48 | **域名直连（最小版）**：`SPLIT_DIRECT` 里的域名后缀（如 `deepseek.com`）由 sing-box 绑定蜂窝网卡直连，其余仍走 VPN；列表或蜂窝网卡变化时会自动重渲染配置并重启 sing-box。WebUI：配置 → 热点中转 → 直连域名后缀 |
 | 1.47 | **流量统计重写**：字节统一从 conntrack 取，覆盖 Wi-Fi 热点 + USB 网络共享；客户端身份改用 ARP / DHCP 还原（不再依赖只看 Wi-Fi 的 `iw station dump`）；域名优先用 sing-box 的 SNI（本地 Clash API），dnsmasq 表兜底。新增 `NETMON_SNIFF`。升级后旧格式的日统计不再读取，当天数字从零重新累计 |
 | 1.46 | **WebUI 大改版**：5 个页签收敛为 4 个（状态 / 配置 / 设备 / 关于），配置页拆「基本 / 高级」，单选控件换成 M3 segmented button，端口转发搬到「配置 → 高级」；判定逻辑未变 |
 | 1.44 | **`SB_UID` 运行身份 + 出口自检**：sing-box 可以 root、companion App 的 uid 或手填 uid 运行（`sbwrap` 在降权时保留 `CAP_NET_ADMIN`）；`SB_PATH_CHECK` 每 10 秒检查该 uid 的默认路由是否还在上游 VPN 接口上，不在就暂停共享 |
@@ -225,4 +226,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.47）*
+*最后更新：2026-12-08（v1.48）*
