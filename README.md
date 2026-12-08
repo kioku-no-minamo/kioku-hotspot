@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.53 | **Proxy app keep-alive (default off)**: manually enter one installed package; adds a Doze whitelist entry, `RUN_ANY_IN_BACKGROUND`/`WAKE_LOCK`, and lowers its process oom priority. A separate opt-in toggle can relaunch the app after it dies. No vendor cleanup service is disabled; the module only provides setup guidance and restores the settings it changed |
 | 1.52 | **Built-in China domain database**: `conf/cn-domains.txt` ships ~185 common domestic suffixes plus `cn` TLD, merged/deduped with `SPLIT_DIRECT` and rendered into sing-box `domain_suffix`; `SPLIT_CN_LIST=1` enables it, `SPLIT_CN_LIST_FILE` allows a custom list; config/file changes reload in ~2 s |
 | 1.51 | **Availability (P0+P1)**: the module disables Android's 10-minute SoftAP idle timeout and reopens a module-owned hotspot when it disappears; the USB relay no longer depends on the hotspot/alias, so losing `wlan2` keeps `rndis0` working; relay rules are withdrawn within ~2 s when sing-box exits and tunshare is re-supervised by the daemon; vpnshare's 20500 becomes a cellular direct fallback while tunshare owns routing; new **Availability** card in the WebUI |
 | 1.50 | **Companion APK gets the INTERNET permission** so it can run sing-box unprivileged (older APKs still fall back to root); status-page fixes: the neighbour table is localised, "Hide clients" actually hides, and the AP-config button toggles |
@@ -237,4 +238,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-08 (v1.52)*
+*Last updated: 2026-12-08 (v1.53)*

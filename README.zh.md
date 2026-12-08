@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.53 | **代理应用保活（默认关闭）**：手动填写一个已安装包名，模块加 Doze 白名单、`RUN_ANY_IN_BACKGROUND`/`WAKE_LOCK`、降低代理进程 oom 优先级；另有独立开关可在进程消失后尝试拉起。**不禁用任何厂商清理服务**，只给设置指引，并在关闭时还原模块改过的项 |
 | 1.52 | **内置国内域名库**：模块自带 `conf/cn-domains.txt`（约 185 个常用国内后缀 + `cn` 全域），与 `SPLIT_DIRECT` 合并去重后渲染成 sing-box `domain_suffix`；`SPLIT_CN_LIST=1` 启用，`SPLIT_CN_LIST_FILE` 可换自定义库；配置/文件变化约 2 秒内生效 |
 | 1.51 | **可用性（P0+P1）**：默认关掉 Android SoftAP 的 10 分钟空闲超时；模块持有的热点消失会自动重开；USB 中转不再依赖热点/别名，`wlan2` 掉了 `rndis0` 照常工作；sing-box 退出后约 2 秒内撤规则，tunshare 被杀由守护重新拉起；tunshare 接管时 vpnshare 的 20500 降级为蜂窝直连兜底；WebUI 新增「可用性」卡 |
 | 1.50 | **companion APK 补上 INTERNET 权限**，可以降权跑 sing-box（旧 APK 仍会自动回退 root）；状态页修复：邻居表补 i18n、「收起客户端」现在真的能收起、AP 配置按钮也能收起 |
@@ -230,4 +231,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.52）*
+*最后更新：2026-12-08（v1.53）*
