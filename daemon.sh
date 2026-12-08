@@ -19,6 +19,8 @@ DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
 TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器（uid 1000）
 TUNSHARE_SH="$MODDIR/tunshare.sh"                 # 热点/USB 中转守护
 TUNSHARE_PID=/data/local/tmp/tunshare.pid
+PROXY_KA_SH="$MODDIR/tools/proxy_keepalive.sh"    # 代理应用保活（默认关闭）
+PROXY_KA_PID=/data/local/tmp/auto_hotspot.proxyka.pid
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
 AP_MAC_STATE=/data/local/tmp/auto_hotspot.apmac   # 上次钉住的 AP MAC（免得每轮 dumpsys wifi）
@@ -159,6 +161,23 @@ tunshare_guard() {
   rm -f "$TUNSHARE_PID"
   setsid "$TUNSHARE_SH" >/dev/null 2>&1 &
   log "· tunshare 守护已重新拉起"
+}
+
+# 代理保活是独立的 5 秒循环；daemon 只负责在开启时把它拉起来/崩溃后补拉。
+proxyka_guard() {
+  local on p
+  # 配置可能在 WebUI 保存后变化，daemon 的变量是启动时读的；这里现读文件，
+  # 让开启保活最多等一个 daemon 轮询周期即可生效（不用重启守护）。
+  on=$(sed -n 's/^PROXY_KEEPALIVE=//p' "$MODDIR/config.conf" 2>/dev/null | tail -1 | tr -d ' \r')
+  [ "$on" = "1" ] || return 0
+  [ -x "$PROXY_KA_SH" ] || return 0
+  p=$(cat "$PROXY_KA_PID" 2>/dev/null)
+  if [ -n "$p" ] && [ -d "/proc/$p" ] \
+     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q proxy_keepalive; then
+    return 0
+  fi
+  setsid "$PROXY_KA_SH" >/dev/null 2>&1 &
+  log "· 代理保活守护已启动"
 }
 
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
@@ -949,6 +968,11 @@ log "geofence ${_geo_desc} | battery ${_bat_desc} | batt$(_t_desc "$MAX_BATTERY_
 softap_no_idle_off
 is_hotspot_on && apply_alias
 
+# 守护自己低 oom 优先级：厂商清理/内存压力时别先被杀
+printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
+
+proxyka_guard
+
 [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
 
 i=0
@@ -960,6 +984,8 @@ while true; do
     sleep "$POLL_INTERVAL"
     continue
   fi
+
+  proxyka_guard
 
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
   if [ -f "$FORCE_FILE" ]; then

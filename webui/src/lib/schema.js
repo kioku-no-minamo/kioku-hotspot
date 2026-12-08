@@ -86,6 +86,14 @@ export const SCHEMA = [
     { k: 'SPLIT_CN_LIST', label: '内置国内域名库', type: 'bool', def: '1', on: '开启', off: '关闭',
       hint: '加载模块 conf/cn-domains.txt（约 185 个常用国内后缀 + .cn），与上面的手写列表合并去重；关闭后只用手写列表。' },
   ]},
+  { id: 'proxykeep', title: '代理应用保活', items: [
+    { k: 'PROXY_KEEPALIVE', label: '代理应用保活', type: 'bool', def: '0', on: '开启', off: '关闭',
+      hint: '默认关闭。开启后只加 doze 白名单、RUN_ANY_IN_BACKGROUND/WAKE_LOCK、降低代理进程 oom 优先级；不会禁用任何厂商清理服务。会增加待机耗电，确认有需要再开。' },
+    { k: 'PROXY_PKG', label: '代理应用包名', type: 'pkg',
+      hint: '开启保活时必填，只填一个已安装包名，例如 com.astrill.astrillvpn。填错/未安装会被守护拒绝，并在日志里说明。' },
+    { k: 'PROXY_RESTART', label: '被杀后自动拉起', type: 'bool', def: '0', on: '开启', off: '关闭',
+      hint: '默认关闭。进程消失约 10 秒后尝试用 monkey 启动主界面（可能弹出应用 UI，且不保证 VPN 自动重连）；更推荐在代理应用内开启 Auto-start / Reconnect on disconnect。' },
+  ]},
   { id: 'airplane', title: '飞行模式守护', items: [
     { k: 'AIRPLANE_GUARD', label: '接管飞行模式', type: 'bool', def: '1',
       hint: '打开飞行模式时接管：关热点并关 Wi-Fi/蓝牙/移动数据，优先级高于强制模式。' },

@@ -267,6 +267,11 @@ async function saveCfg(restart) {
   if (!inManager) return snack('预览模式，不执行');
   const badList = badEdits();
   if (badList.length) return snack(`有 ${badList.length} 项格式不对：${t(badList[0].label)}`);
+  if (String(editedVal('PROXY_KEEPALIVE', '0')).trim() === '1') {
+    const pkg = String(editedVal('PROXY_PKG', '')).trim();
+    if (!pkg) return snack('开启代理保活前必须填写代理应用包名');
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(pkg)) return snack('代理应用包名格式不对');
+  }
   const text = buildConfig();
   busyOn('写入配置…');
   const r = await A.saveConfigText(text);
@@ -292,6 +297,7 @@ function itemValid(it) {
   if (it.type === 'enum') return it.options.indexOf(v) >= 0;
   if (it.type === 'bool') return v === '0' || v === '1';
   if (it.type === 'uid') return v === '0' || v === 'companion' || /^\d+$/.test(v);
+  if (it.type === 'pkg') return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(v);
   return v.indexOf('\n') < 0;
 }
 const ALL_ITEMS = SCHEMA.flatMap((g) => g.items);

@@ -148,6 +148,16 @@ SPLIT_CN_LIST=1
 # 可选：手动指定直连用的蜂窝网卡；留空自动探测（rmnet*/ccmni* 且有默认路由）
 #SPLIT_CELL_IFACE="rmnet_data3"
 
+# ============ 代理应用保活 ============
+# 默认关闭。开启后只加 doze 白名单、RUN_ANY_IN_BACKGROUND/WAKE_LOCK、
+# 并把代理进程 oom_score_adj 降到 -700；不会禁用任何厂商清后台服务。
+# 会增加待机耗电；ColorOS/小米等的自启动、后台运行、电池不优化仍需手动设置。
+PROXY_KEEPALIVE=0
+# 开启时必填：只填一个已安装的代理应用包名，例如 com.astrill.astrillvpn
+PROXY_PKG=""
+# 1 = 进程消失约 10 秒后尝试 monkey 拉起（可能弹 UI，且不保证 VPN 自动重连）
+PROXY_RESTART=0
+
 # ============ 通知 ============
 # 1 = 用模块自带的 App 发常驻通知（状态 / 上下行速率 / 客户端数）
 NOTIFY=1
