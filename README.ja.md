@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.52 | **中国ドメイン内蔵データベース**：`conf/cn-domains.txt`（約 185 の主要な中国ドメイン接尾辞 + `cn`）を同梱し、`SPLIT_DIRECT` と統合・重複排除して sing-box の `domain_suffix` を生成。`SPLIT_CN_LIST=1` で有効化、`SPLIT_CN_LIST_FILE` で独自リストに差し替え可能。設定/ファイル変更は約 2 秒で反映 |
 | 1.51 | **可用性（P0+P1）**：Android の SoftAP 10 分アイドルタイムアウトを既定で無効化し、モジュール所有のホットスポットが消えたら再起動。USB 中継はホットスポット/別名に依存せず、`wlan2` が落ちても `rndis0` は継続。sing-box 終了後約 2 秒でルールを撤去し、tunshare はデーモンが再起動。tunshare 接管中は vpnshare の 20500 をセルラー直結フォールバックに変更。WebUI に「可用性」カードを追加 |
 | 1.50 | **companion APK に INTERNET 権限を追加**し、非 root でも sing-box を実行可能に（旧 APK は自動で root に戻ります）。ステータスページ修正：隣接テーブルの i18n、「クライアントを隠す」が実際に隠れる、AP 設定ボタンも切替可能 |
 | 1.49 | **1.48 の事故修正**：非 root の `SB_UID` がソケットを開けない場合（companion APK に INTERNET 権限がない）、自動で root に戻し、先に中継ルールを消してクライアントが死んだ `sb0` を向かないようにしました。netmon は動作中に空転し始めた DNS プロキシを再起動します。WebUI は companion uid で sing-box を動かせないことを明示します |
@@ -229,4 +230,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-08（v1.51）*
+*最終更新：2026-12-08（v1.52）*

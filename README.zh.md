@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.52 | **内置国内域名库**：模块自带 `conf/cn-domains.txt`（约 185 个常用国内后缀 + `cn` 全域），与 `SPLIT_DIRECT` 合并去重后渲染成 sing-box `domain_suffix`；`SPLIT_CN_LIST=1` 启用，`SPLIT_CN_LIST_FILE` 可换自定义库；配置/文件变化约 2 秒内生效 |
 | 1.51 | **可用性（P0+P1）**：默认关掉 Android SoftAP 的 10 分钟空闲超时；模块持有的热点消失会自动重开；USB 中转不再依赖热点/别名，`wlan2` 掉了 `rndis0` 照常工作；sing-box 退出后约 2 秒内撤规则，tunshare 被杀由守护重新拉起；tunshare 接管时 vpnshare 的 20500 降级为蜂窝直连兜底；WebUI 新增「可用性」卡 |
 | 1.50 | **companion APK 补上 INTERNET 权限**，可以降权跑 sing-box（旧 APK 仍会自动回退 root）；状态页修复：邻居表补 i18n、「收起客户端」现在真的能收起、AP 配置按钮也能收起 |
 | 1.49 | **1.48 事故修复**：非 root 的 `SB_UID` 若无法开 socket（companion APK 没有 INTERNET 权限），现在会自动回退 root，并先清掉已下发的规则，不再让客户端指向一个没有 sing-box 的 `sb0`；netmon 会重启运行中开始空转的 DNS 代理；WebUI 明确提示 companion uid 不能跑 sing-box |
@@ -229,4 +230,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.51）*
+*最后更新：2026-12-08（v1.52）*
