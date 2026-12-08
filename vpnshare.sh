@@ -588,6 +588,9 @@ vs_status() {
   done
   echo "VPN 接口    ${tun:-未发现}"
   echo "VPN 路由表  ${tbl:-—}"
+  if $IP rule 2>/dev/null | awk -v p="$PREF_VPN:" '$1 == p && /lookup (rmnet|ccmni|wwan)/ { found=1 } END { exit !found }'; then
+    echo "20500 目标  直连兜底（tunshare 接管；异常时客户端先回蜂窝）"
+  fi
   if [ -z "$tun" ] && [ "$st" = ON ]; then
     echo "提示        上游 VPN 未连接：现有规则处于空闲状态，客户端按系统默认路由走；VPN 连上后自动恢复"
   fi
