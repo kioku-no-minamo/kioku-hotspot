@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.47 | **Traffic stats rebuilt**: byte accounting now comes from conntrack for every shared interface (Wi-Fi hotspot + USB tethering), with clients resolved through ARP/DHCP instead of `iw station dump` (which only saw Wi-Fi); domains come from sing-box's SNI sniffing through the local Clash API, with the dnsmasq table as fallback. New `NETMON_SNIFF`. Old per-day files are ignored after upgrade (today's totals restart from zero) |
 | 1.46 | **WebUI refactor**: 5 tabs collapsed to 4 (Status / Config / Devices / About), config page split into Basic / Advanced, M3 segmented buttons, port forwarding moved to Config → Advanced; no change to the decision logic |
 | 1.44 | **`SB_UID` run identity + exit self-check**: sing-box can run as root, as the companion app's uid, or a manual uid (`sbwrap` keeps `CAP_NET_ADMIN` across the uid switch); `SB_PATH_CHECK` checks every 10 s that the run uid's default route is still the upstream VPN and pauses sharing if not |
 | 1.43 | **Hotspot relay (sing-box)**: Astrill 4.5.0 discards forwarded packets because they have no owning uid; client traffic now enters `sb0` (sing-box, gvisor, MTU 1340) and is re-originated as uid 0 before entering `tun0`. Adds the bundled binary fetch script, GPL/third-party notices and `build-release.sh` |
@@ -231,4 +232,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-08 (v1.46)*
+*Last updated: 2026-12-08 (v1.47)*

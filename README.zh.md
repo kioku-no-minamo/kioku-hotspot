@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.47 | **流量统计重写**：字节统一从 conntrack 取，覆盖 Wi-Fi 热点 + USB 网络共享；客户端身份改用 ARP / DHCP 还原（不再依赖只看 Wi-Fi 的 `iw station dump`）；域名优先用 sing-box 的 SNI（本地 Clash API），dnsmasq 表兜底。新增 `NETMON_SNIFF`。升级后旧格式的日统计不再读取，当天数字从零重新累计 |
 | 1.46 | **WebUI 大改版**：5 个页签收敛为 4 个（状态 / 配置 / 设备 / 关于），配置页拆「基本 / 高级」，单选控件换成 M3 segmented button，端口转发搬到「配置 → 高级」；判定逻辑未变 |
 | 1.44 | **`SB_UID` 运行身份 + 出口自检**：sing-box 可以 root、companion App 的 uid 或手填 uid 运行（`sbwrap` 在降权时保留 `CAP_NET_ADMIN`）；`SB_PATH_CHECK` 每 10 秒检查该 uid 的默认路由是否还在上游 VPN 接口上，不在就暂停共享 |
 | 1.43 | **热点中转（sing-box）**：Astrill 4.5.0 会丢弃没有归属 uid 的转发包；客户端流量现在先进 `sb0`（sing-box，gvisor，MTU 1340），由 sing-box 以 uid 0 重新发起后再进 `tun0`。同时加入二进制下载脚本、GPL/第三方声明与 `build-release.sh` |
@@ -224,4 +225,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.46）*
+*最后更新：2026-12-08（v1.47）*
