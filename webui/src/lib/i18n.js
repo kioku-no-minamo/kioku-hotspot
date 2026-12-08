@@ -366,6 +366,8 @@ const DICT = {
   '需要关注的公共 DoH 地址，空格分隔；BLOCK_DOH=1 时这些 443 会被 REJECT。': ['Public DoH addresses to watch, space-separated. With BLOCK_DOH=1 their 443 is rejected.','監視する公開 DoH アドレス（空白区切り）。BLOCK_DOH=1 でこれらの 443 を拒否します。'],
   '行明细（点击查看）': ['Row drill-down','行の詳細表示'],
   '开启后，域名行和「其它」可以点开看 IP 明细（默认关）。': ['When on, domain rows and Other can be tapped to list per-IP detail (off by default).','オンのとき、ドメイン行と「その他」をタップすると IP 明細を表示します（既定はオフ）。'],
+  'sing-box 域名嗅探': ['sing-box SNI sniffing','sing-box SNI スニッフィング'],
+  '用 sing-box 的 SNI 嗅探补域名（Clash API），比只靠 DNS 反查更准；关掉则只用 dnsmasq 的域名表。': ['Use sing-box SNI sniffing (Clash API) to fill in domains; more accurate than DNS reverse lookup alone. Off = dnsmasq table only.','sing-box の SNI スニッフィング（Clash API）でドメインを補完。DNS 逆引きのみより正確です。オフ＝dnsmasq の対応表のみ。'],
   '未映射的 IP': ['Unmapped IPs','未マップの IP'],
   '解析到的 IP': ['Resolved IPs','解決先の IP'],
   '无明细': ['No detail','明細なし'],

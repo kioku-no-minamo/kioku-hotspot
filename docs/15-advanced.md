@@ -273,23 +273,28 @@ WebUI「设备」页顶部的流量卡片（原来是独立页签，6 个 tab �
 
 | 层 | 数据 | 来源 | 精度 |
 | :--- | :--- | :--- | :--- |
-| L0 | 每台客户端的上/下行字节 | `iw dev <if> station dump` 的 `rx/tx bytes`，按天求增量 | 精确 |
-| L1 | 域名排行 + 每域名字节 | `conntrack` 的 `bytes=` × 本地 dnsmasq 记下的「域名 → IP」 | **近似** |
+| L0 | 每台客户端的上/下行字节 | `conntrack` 的 `bytes=`，按天求增量；Wi-Fi 和 USB 共享网段统一处理 | 近似（轮询之间的短连接可能漏） |
+| L1 | 域名排行 + 每域名字节 | 优先 sing-box 的 SNI 嗅探（Clash API），退回 dnsmasq 的「域名 → IP」 | **近似** |
+
+> 1.47 起 L0 不再用 `iw station dump`：它只认 Wi-Fi 客户端，USB 客户端永远不在列表里，
+> 一换到 USB 统计就整段消失。现在统一按 conntrack 计，客户端 IP 再通过 ARP / DHCP 租约还原成 MAC。
 
 域名列表默认只展开 Top 10，点「展开全部（N）」看剩下的；「设备」页本来就很长，收起后不用滚半天。
 
-为什么 L1 只能是近似：一个 TLS / HTTP2 连接可以承载多个域名，QUIC / HTTP3 和 ECH 根本不给明文域名，
+为什么 L1 只能是近似：一个 TLS / HTTP2 连接可以承载多个域名，ECH 和 QUIC 在部分场景下不给明文域名，
 CDN 还共享 IP。所以它适合回答「今天谁吃得多」，不适合当计费依据。
 
 ### L1 是怎么接上的
 
 1. `nf_conntrack_acct` 打开后，`/proc/net/nf_conntrack` 每条流都带 `packets= / bytes=`（两个方向各一份）；
    netmon 在 `tick` 里按 `NETMON_ACCT`（默认 `1`）幂等写入这个 sysctl——只写 `1`、从不写回 `0`，
-   重启后内核恢复 ROM 默认，不替别的工具做决定；写不进去（SELinux）只在日志里告警一次，
-   L0 和域名日志都不受影响；
+   重启后内核恢复 ROM 默认，不替别的工具做决定；写不进去（SELinux）只在日志里告警一次；
 2. 起一台**只做记录**的 dnsmasq（`/system/bin/dnsmasq`，端口 5353，监听热点网关地址），
    把客户端的 DNS 用 `iptables -t nat` 的 DNAT 引到它，日志里就有 `query/reply`；
-3. `tick` 解析日志得到「域名 → IP」，把 conntrack 里按 IP 累加的字节归到域名上。
+3. `tick` 解析日志得到「域名 → IP」，把 conntrack 里按 IP 累加的字节归到域名上；
+4. **优先用 sing-box 的 SNI**：`tunshare` 的 sing-box 开了 Clash API（`127.0.0.1:9090`），
+   `tick` 拉一次 `/connections`，把 `host` + `destinationIP` 写进 `sb-hosts.tsv`。这个映射比 DNS 反查准，
+   客户端用 DoH 时也能覆盖到 SNI 仍是明文的流量；拉不到就自动只用 dnsmasq 的表。
 
 VPN 共享开着时，代理的上游会自动切到 `auto_hotspot.vpn` 里记录的隧道 DNS，避免 DNS 泄漏到蜂窝。
 
@@ -309,29 +314,36 @@ sh tools/netmon.sh reset         # 清空当天的统计
 | :--- | :--- | :--- |
 | `NETMON` | `1` | 总开关，关掉就完全不采集 |
 | `NETMON_DNS` | `1` | 是否做域名级统计（会多一个常驻 dnsmasq） |
-| `NETMON_ACCT` | `1` | 是否让 netmon 打开内核 `nf_conntrack_acct`（L1 的字节来源；只写 1，不写 0） |
+| `NETMON_ACCT` | `1` | 是否让 netmon 打开内核 `nf_conntrack_acct`（**L0/L1 的字节都靠它**；只写 1，不写 0） |
 | `NETMON_KEEP_DAYS` | `30` | 日文件保留天数 |
 | `NETMON_DETAIL` | `0` | `1` = 域名/「其它」行可点开看 IP 明细 |
+| `NETMON_SNIFF` | `1` | `1` = 用 sing-box 的 SNI（Clash API）补域名；`0` = 只用 dnsmasq 表 |
 
-> 这四项也在 WebUI「配置 → 流量统计」里；「设备」页「今日流量」卡右上还有 `NETMON` 总开关，可就地开关；守护不缓存该值，**两个方向都即时生效、无需重启**。
+> 这几项也在 WebUI「配置 → 流量统计」里；「设备」页「今日流量」卡右上还有 `NETMON` 总开关，可就地开关；守护不缓存该值，**两个方向都即时生效、无需重启**。
 
 ### 数据位置
 
 ```
-/data/local/tmp/ah_net/YYYY-MM-DD.tsv     mac  上行  下行
-/data/local/tmp/ah_net/ip-YYYY-MM-DD.tsv  IP   上行  下行
-/data/local/tmp/ah_net/dns.tsv            IP   域名
-/data/local/tmp/ah_net/dns.log            dnsmasq 查询日志（每天清空一次）
+/data/local/tmp/ah_net/cli-ip-YYYY-MM-DD.tsv  客户端 IP   上行  下行
+/data/local/tmp/ah_net/ip-YYYY-MM-DD.tsv      对端 IP     上行  下行
+/data/local/tmp/ah_net/macs.tsv               客户端 IP → MAC（ARP / DHCP）
+/data/local/tmp/ah_net/dns.tsv                IP   域名（dnsmasq）
+/data/local/tmp/ah_net/sb-hosts.tsv           IP   域名（sing-box SNI）
+/data/local/tmp/ah_net/dns.log                dnsmasq 查询日志（每天清空一次）
 ```
+
+> 升级到 1.47 后旧格式的 `<day>.tsv` 不再读取；当天的旧数字会归零重新累计，需要保留历史的话先备份 `/data/local/tmp/ah_net/`。
 
 ### 注意
 
-- 客户端开了 DoH / DoT 时，域名统计看不到它的查询，那部分流量会落到「其它」；「其它」= 无法用 DNS 反查的对外 IP（QUIC/ECH/CDN 共用）+ 未映射项；本机/私网对端已排除、不计入；
+- 客户端开了 DoH / DoT 时，DNS 表看不到它的查询；SNI 嗅探能补回大部分（TLS 的 SNI 仍是明文），但 **ECH / 纯 QUIC** 仍会落到「其它」；「其它」= 无法映射的对外 IP + 未映射项；本机/私网对端已排除、不计入；
 - **VPN 关闭时代理仍然要跑**：Android 的 `dns_tether` 只监听 `127.0.0.1` 和 AP 主地址，
   **不监听模块的固定别名 `192.168.1.1`**。客户端只要在别名网段（静态 IP，或热点重启后
   没续租的旧 DHCP），DNS 只能由这个代理应答；撤掉代理它们会直接超时。
   没有 VPN 时代理上游是 `127.0.0.1`，不走隧道但照常解析；
-- 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以设 `NETMON_ACCT=0` 只留 L0；
+- `NETMON_ACCT=0` 现在会让**所有**流量统计失效（L0/L1 都从 conntrack 取数），不再只是「域名没有字节」；
+- USB 网卡的 MAC 每次连接会随机（Windows 行为），同一天可能拆成多行；按 IP 归户可以避免，但设备页是按 MAC 匹配的，暂时保留按 MAC；
+- 打开 `nf_conntrack_acct` 会让每条连接多几个字节的内存开销，流量大的机器可以设 `NETMON_ACCT=0` 停掉统计；
 - 这台 dnsmasq 是**我们自己的**，netd 那台仍然负责正常的网络解析，两者端口不同（5353 vs 53）；别名网段客户端（`192.168.1.x`）的 DNS 只有它能应答（`dns_tether` 不监听别名），所以「设备」页流量开关关闭时只停采集、不停代理；
 - 热点关闭时按**目标端口 5353** 收掉两条 `DNAT` 规则与 `dnsmasq`（不依赖接口名），`dnsmasq` 起完复查存活才插规则，上游 DNS 不是合法 IPv4 时宁可不代理（详见 1.34 变更）。
 

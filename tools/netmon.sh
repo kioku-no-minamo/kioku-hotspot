@@ -1,18 +1,21 @@
 #!/system/bin/sh
 # tools/netmon.sh —— 热点流量统计
 #
-#   L0：每台客户端的上/下行字节（iw station dump 的累计计数，按天求增量）
-#   L1：按域名近似统计 —— conntrack 计费(bytes=) 拿到每条流的水量，
-#       本地 dnsmasq 记下「域名 → IP」，报告时把 IP 的水量归到域名上。
+#   L0：每台客户端的上/下行字节 —— 现在统一从 conntrack 计费(bytes=) 求增量，
+#       同时覆盖 Wi-Fi 热点（wlan2）和 USB 网络共享（rndis0/usb0/ncm0）。
+#   L1：按域名近似统计 —— conntrack 拿到每条流的水量；域名优先取 sing-box
+#       的 SNI 嗅探（Clash API 的 connections.host），失败再退回本地 dnsmasq
+#       的「域名 → IP」映射。
 #
-# 为什么 L1 是"近似"：一个 TLS/HTTP2 连接可能承载多个域名，QUIC 和 ECH
-# 也看不到 SNI，CDN 还是共享 IP。所以只承诺"域名排行 + 量级"，不承诺精确。
+# 为什么 L1 是"近似"：一个 TLS/HTTP2 连接可能承载多个域名，ECH 看不到 SNI，
+# CDN 还是共享 IP。所以只承诺"域名排行 + 量级"，不承诺精确。
 #
 # 数据目录 /data/local/tmp/ah_net/
-#   <day>.tsv        mac<TAB>rx<TAB>tx        当天每个客户端的增量
+#   cli-ip-<day>.tsv ip<TAB>tx<TAB>rx        当天每个客户端 IP 的增量
 #   ip-<day>.tsv     ip<TAB>tx<TAB>rx         当天每个对端 IP 的增量
-#   dns.tsv          ip<TAB>domain            域名 → IP（全量，去重）
-#   state            mac rx tx                上次见到的累计值
+#   macs.tsv         ip<TAB>mac              客户端 IP → MAC（neigh / DHCP 租约）
+#   dns.tsv          ip<TAB>domain            域名 → IP（DNS 代理，全量）
+#   sb-hosts.tsv     ip<TAB>domain            sing-box SNI 嗅探到的 域名 → IP
 #   ct.state         key tx rx                上次见到的 conntrack 字节
 #   dns.log          dnsmasq 的 stderr（查询/应答日志）
 #   dns.off          已经解析到第几行
@@ -32,6 +35,8 @@ MODDIR=$(cd "${0%/*}/.." && pwd)
 : "${NETMON_ACCT:=1}"
 : "${NETMON_KEEP_DAYS:=30}"
 : "${NETMON_DNS_PORT:=5353}"
+: "${NETMON_SNIFF:=1}"          # 1 = 用 sing-box Clash API 的 SNI 补域名
+: "${NETMON_CLASH:=127.0.0.1:9090}"
 
 DIR=/data/local/tmp/ah_net
 ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
@@ -48,8 +53,27 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] [net] $*" >> "$LOG"; }
 
 ap_iface() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
+}
+# USB 网络共享网卡；用 IFF_UP 标志判断（Android 的 rndis0 常见 state UNKNOWN）
+usb_ifaces() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' ' \
+    | while read -r i; do
+        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+      done
+}
+share_ifaces() {
+  local list="" i a
+  a=$(ap_iface); [ -n "$a" ] && list="$a"
+  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
+    for i in $(usb_ifaces); do
+      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
+    done
+  fi
+  echo $list
 }
 # 优先用配置里的固定别名（192.168.1.1）—— 接口上还有运营商 DHCP 的地址，
 # 拿错了网段，conntrack 里一条都匹配不上
@@ -62,43 +86,42 @@ ap_addr() {
 subnet_of() {  # 192.168.1.1 → 192.168.1.
   echo "$1" | awk -F. '{print $1"."$2"."$3"."}'
 }
-
-# ---------------------------------------------------------------- L0：客户端
-tick_clients() {
-  local ifc day
-  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
-  day=$(date +%Y-%m-%d)
-  iw dev "$ifc" station dump 2>/dev/null | awk \
-      -v ST="$DIR/state" -v DAY="$DIR/$day.tsv" '
-    function out(mac, rx, tx,   drx, dtx) {
-      if (!(mac in last_rx)) { drx = rx; dtx = tx }
-      else if (rx >= last_rx[mac] && tx >= last_tx[mac]) { drx = rx - last_rx[mac]; dtx = tx - last_tx[mac] }
-      else { drx = rx; dtx = tx }                  # 断开重连 → 计数归零
-      day_rx[mac] += drx; day_tx[mac] += dtx
-      cur_rx[mac] = rx; cur_tx[mac] = tx
-    }
-    BEGIN {
-      while ((getline l < ST) > 0) { split(l, a, " "); last_rx[a[1]] = a[2]; last_tx[a[1]] = a[3] }
-      close(ST)
-      while ((getline l < DAY) > 0) { split(l, a, "\t"); day_rx[a[1]] = a[2]; day_tx[a[1]] = a[3] }
-      close(DAY)
-    }
-    /^Station/ { mac = $2; rx = ""; tx = "" }
-    /rx bytes:/ { rx = $3 + 0 }
-    /tx bytes:/ { tx = $3 + 0; if (mac != "" && rx != "") out(mac, rx, tx); mac = "" }
-    END {
-      printf "" > ST
-      for (m in cur_rx) printf "%s %s %s\n", m, cur_rx[m], cur_tx[m] > ST
-      close(ST)
-      printf "" > DAY
-      for (m in day_rx) printf "%s\t%s\t%s\n", m, day_rx[m], day_tx[m] > DAY
-      close(DAY)
-    }'
+# 所有共享接口的「客户端网段」前缀（排除固定别名网段）
+# 所有共享接口的「客户端网段」前缀（含固定别名网段：电脑可能就配在别名网段上）
+client_prefixes() {
+  local i a addrs
+  for i in $(share_ifaces); do
+    addrs=$(ip -4 addr show dev "$i" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
+    for a in $addrs; do subnet_of "$a"; done
+  done | sort -u
+}
+# 手机自己在共享接口上的地址：这些源地址不是客户端，必须排除
+self_addrs() {
+  local i
+  for i in $(share_ifaces); do
+    ip -4 addr show dev "$i" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}'
+  done | sort -u
 }
 
-# conntrack 默认不记 packets/bytes，L1 的 ip-<day>.tsv 就永远是空的。
+# ---------------------------------------------------------------- 客户端 IP → MAC
+# 统计口径已经统一成 conntrack（不再用 iw station dump），客户端身份靠 ARP / DHCP
+# 租约还原；USB 网卡每次连接会随机 MAC，所以同一天可能出现多行，胜在不再漏计。
+tick_macs() {
+  local i
+  {
+    for i in $(share_ifaces); do
+      ip neigh show dev "$i" 2>/dev/null \
+        | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 ~ /^[0-9a-fA-F:]+$/ {print $1 "\t" tolower($3)}'
+    done
+    cat /data/misc/dhcp/dnsmasq.leases 2>/dev/null \
+      | awk 'NF >= 3 && $2 ~ /^[0-9a-fA-F:]+$/ && $3 ~ /^[0-9.]+$/ {print $3 "\t" tolower($2)}'
+  } | awk -F'\t' 'NF == 2 && $1 != "" && $2 ~ /:/ {m[$1] = $2} END {for (i in m) print i "\t" m[i]}' \
+      > "$DIR/macs.tsv"
+}
+
+# conntrack 默认不记 packets/bytes，L0/L1 的 ip-<day>.tsv 就永远是空的。
 # 这里按 NETMON_ACCT 打开它：只写 1、从不写 0（重启后内核自己恢复 ROM 默认），
-# 不替别的工具做决定；写不进去（SELinux）只告警一次，L0 不受影响。
+# 不替别的工具做决定；写不进去（SELinux）只告警一次。
 acct_ensure() {
   [ "$NETMON" = "1" ] && [ "$NETMON_ACCT" = "1" ] || return 0
   [ -r "$ACCT" ] || return 0
@@ -115,27 +138,35 @@ acct_ensure() {
 
 # ---------------------------------------------------------------- L1：按 IP 计流
 tick_flows() {
-  local ifc addrs alias addr pre day
-  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
-  # 客户端网段 ≠ 别名网段：ap_addr() 会优先返回别名 192.168.1.1，
-  # 但 DHCP 发给客户端的是 ROM tethering 的 172.x/192.x。这里挑「非别名」那个，
-  # 否则只认别名网段 → 客户端流量全漏、手机侧流量反被算成「其它」。
-  addrs=$(ip -4 addr show dev "$ifc" 2>/dev/null | awk '/inet /{split($2,p,"/"); print p[1]}')
-  alias=${PHONE_ALIAS_IP:-192.168.1.1}
-  addr=""
-  for a in $addrs; do [ "$a" != "$alias" ] && { addr=$a; break; }; done
-  [ -z "$addr" ] && addr=$(echo "$addrs" | head -1)
-  [ -z "$addr" ] && return 0
-  pre=$(subnet_of "$addr")
+  local nets self day alias
+  nets=$(client_prefixes | tr '\n' ' ')
+  self=$(self_addrs | tr '\n' ' ')
+  [ -z "$nets" ] && return 0
   day=$(date +%Y-%m-%d)
+  alias=${PHONE_ALIAS_IP:-192.168.1.1}
   [ -r /proc/net/nf_conntrack ] || return 0
-  awk -v ST="$DIR/ct.state" -v DAY="$DIR/ip-$day.tsv" -v PRE="$pre" \
-      -v AIP="$addr" -v ALIAS="$alias" -v KEEP=40 '
+  awk -v ST="$DIR/ct.state" -v DAY="$DIR/ip-$day.tsv" -v CLI="$DIR/cli-ip-$day.tsv" \
+      -v NETS="$nets" -v SELF="$self" -v ALIAS="$alias" -v KEEP=40 '
     BEGIN {
+      nn = split(NETS, NETA, " ")
+      ns = split(SELF, SELF_A, " ")
       while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3]; last_a[a[1]] = a[4] + 0 }
       close(ST)
       while ((getline l < DAY) > 0) { split(l, a, "\t"); dtx[a[1]] = a[2]; drx[a[1]] = a[3] }
       close(DAY)
+      while ((getline l < CLI) > 0) { split(l, a, "\t"); ctx[a[1]] = a[2]; crx[a[1]] = a[3] }
+      close(CLI)
+    }
+    function in_net(ip,   j) {
+      for (j = 1; j <= nn; j++) if (NETA[j] != "" && index(ip, NETA[j]) == 1) return 1
+      return 0
+    }
+    function is_self(ip,   j) {
+      for (j = 1; j <= ns; j++) if (SELF_A[j] == ip) return 1
+      return 0
+    }
+    function private(ip) {
+      return ip ~ /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/
     }
     /bytes=/ {
       n = 0; delete f
@@ -147,32 +178,35 @@ tick_flows() {
         if ($i ~ /^bytes=/) f[n, "b"]   = substr($i, 7) + 0
       }
       if (n < 2) next
-      if (index(f[1, "src"], PRE) != 1) next          # 只算热点客户端发起的
+      src = f[1, "src"]
+      if (!in_net(src)) next                       # 只算共享网段里的源
+      if (is_self(src)) next                       # 手机自己的地址不是客户端
       peer = f[1, "dst"]
-      # 本地/私网对端不是域名流量：别把手机自己（别名、AP 地址）或客户端互访
-      # 算进「其它」，否则一个错网段就能把榜刷成几十 GB
-      if (peer == AIP || peer == ALIAS || index(peer, PRE) == 1) next
-      key = $3 ":" f[1, "src"] ":" f[1, "sp"] "-" f[1, "dst"] ":" f[1, "dp"]
+      # 本地/私网对端不是域名流量：别把手机自己或客户端互访算进「其它」
+      if (peer == ALIAS || private(peer) || in_net(peer)) next
+      key = $3 ":" src ":" f[1, "sp"] "-" peer ":" f[1, "dp"]
       ob = f[1, "b"]; rb = f[2, "b"]
       dt = 0; dr = 0
       if (key in last_t) {
         if (ob >= last_t[key] && rb >= last_r[key]) { dt = ob - last_t[key]; dr = rb - last_r[key] }
-        else { dt = ob; dr = rb }                     # conntrack 重建 → 计数归零，按新流算
+        else { dt = ob; dr = rb }                  # conntrack 重建 → 计数归零，按新流算
       }
-      # 第一次见到某条流：只落基线、不计增量。之前 state 一丢就把整量重加一遍，
-      # 长连接能把「其它」刷到几十 GB。
+      # 第一次见到某条流：只落基线、不计增量，避免长连接把量级刷爆
       cur_t[key] = ob; cur_r[key] = rb; seen[key] = 1
       dtx[peer] += dt; drx[peer] += dr
+      ctx[src] += dt;  crx[src] += dr
     }
     END {
       printf "" > ST
       for (k in cur_t) printf "%s %s %s 0\n", k, cur_t[k], cur_r[k] > ST
-      # 暂时没出现的流保留基线（最多 KEEP 轮），避免一次抖动就重置增量
       for (k in last_t) if (!(k in seen)) { ag = last_a[k] + 1; if (ag <= KEEP) printf "%s %s %s %d\n", k, last_t[k], last_r[k], ag > ST }
       close(ST)
       printf "" > DAY
       for (p in dtx) printf "%s\t%s\t%s\n", p, dtx[p], drx[p] > DAY
       close(DAY)
+      printf "" > CLI
+      for (p in ctx) printf "%s\t%s\t%s\n", p, ctx[p], crx[p] > CLI
+      close(CLI)
     }' /proc/net/nf_conntrack 2>/dev/null
 }
 
@@ -376,29 +410,73 @@ tick_dns() {
   echo "$total" > "$DNSOFF"
 }
 
+# ---------------------------------------------------------------- 域名补全（sing-box）
+# Clash API 的 /connections 里每个连接都带 sniff 到的 host + destinationIP。
+# 比 DNS 反查更准（客户端用 DoH 时也能覆盖 SNI 仍明文的流量）。
+clash_hosts() {
+  [ "$NETMON_SNIFF" = "1" ] || return 0
+  local host port body tmp
+  host=${NETMON_CLASH%:*}; port=${NETMON_CLASH##*:}
+  body=$(printf 'GET /connections HTTP/1.0\r\nHost: %s\r\n\r\n' "$host" \
+    | nc "$host" "$port" 2>/dev/null | head -c 500000)
+  [ -n "$body" ] || return 0
+  tmp="$DIR/.sb-hosts.new"
+  printf '%s' "$body" | tr -d '\r\n' | awk '
+    {
+      n = split($0, a, "\"id\":\"")
+      for (i = 2; i <= n; i++) {
+        o = a[i]; h = ""; d = ""
+        if (match(o, /"host":"[^"]*"/))          h = substr(o, RSTART + 8,  RLENGTH - 9)
+        if (match(o, /"destinationIP":"[^"]*"/)) d = substr(o, RSTART + 17, RLENGTH - 18)
+        if (h != "" && d != "") print d "\t" h
+      }
+    }' > "$tmp" 2>/dev/null
+  [ -s "$tmp" ] || { rm -f "$tmp"; return 0; }
+  {
+    cat "$DIR/sb-hosts.tsv" 2>/dev/null
+    cat "$tmp"
+  } | awk -F'\t' 'NF == 2 && $1 != "" && $2 != "" {m[$1] = $2} END {for (i in m) print i "\t" m[i]}' \
+    | tail -n 20000 > "$DIR/.sb-hosts.all" 2>/dev/null \
+    && mv -f "$DIR/.sb-hosts.all" "$DIR/sb-hosts.tsv"
+  rm -f "$tmp"
+}
+
 # ---------------------------------------------------------------- 报告
 # 输出约定：up=客户端发出去的（上行），down=客户端收到的（下行）
 report() {
-  local days="${1:-1}" day
+  local day dns sb
   day=$(date +%Y-%m-%d)
+  dns="$DIR/dns.tsv";  [ -f "$dns" ] || dns=/dev/null
+  sb="$DIR/sb-hosts.tsv"; [ -f "$sb" ] || sb=/dev/null
   echo "#cli"
-  [ -f "$DIR/$day.tsv" ] && awk -F'\t' '{printf "cli|%s|%s|%s\n", $1, $2, $3}' "$DIR/$day.tsv"
-  echo "#dom"
-  if [ -f "$DIR/ip-$day.tsv" ] && [ -f "$DIR/dns.tsv" ]; then
+  if [ -f "$DIR/cli-ip-$day.tsv" ]; then
     awk -F'\t' '
-      FNR == NR { ip2dom[$1] = $2; next }
+      FNR == NR { mac[$1] = $2; next }
+      { m = ($1 in mac) ? mac[$1] : $1; up[m] += $2; down[m] += $3 }
+      END { for (m in up) printf "cli|%s|%s|%s\n", m, up[m], down[m] }
+    ' "$DIR/macs.tsv" "$DIR/cli-ip-$day.tsv" 2>/dev/null
+  fi
+  echo "#dom"
+  if [ -f "$DIR/ip-$day.tsv" ]; then
+    awk -F'\t' '
+      FILENAME ~ /dns\.tsv$/ || FILENAME ~ /sb-hosts\.tsv$/ { dom[$1] = $2; next }
       $1 ~ /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ { next }
-      { dom = ($1 in ip2dom) ? ip2dom[$1] : "其它"; up[dom] += $2; down[dom] += $3 }
-      END { for (d in up) printf "dom|%s|%s|%s\n", d, up[d], down[d] }
-    ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -30
+      { d = ($1 in dom) ? dom[$1] : "其它"; up[d] += $2; down[d] += $3 }
+      END { for (d in up) if (up[d] + down[d] > 0) printf "dom|%s|%s|%s\n", d, up[d], down[d] }
+    ' "$dns" "$sb" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -30
   fi
   echo "#sum"
-  # 总量用 L0（station 计数）而不是 conntrack：两个口径本来就不完全一致，
-  # 用同一个来源才不会出现"总量 8.4 MB，客户端却是 5.8 MB"的困惑
-  [ -f "$DIR/$day.tsv" ] && awk -F'\t' '
-    { up += $2; down += $3 }
-    END { printf "sum|%d|%d\n", up, down }
-  ' "$DIR/$day.tsv"
+  if [ -f "$DIR/cli-ip-$day.tsv" ]; then
+    awk -F'\t' '
+      { up += $2; down += $3 }
+      END { printf "sum|%d|%d\n", up, down }
+    ' "$DIR/cli-ip-$day.tsv"
+  elif [ -f "$DIR/ip-$day.tsv" ]; then
+    awk -F'\t' '
+      { up += $2; down += $3 }
+      END { printf "sum|%d|%d\n", up, down }
+    ' "$DIR/ip-$day.tsv"
+  fi
 }
 
 prune() {
@@ -420,25 +498,25 @@ dns_status() {
 
 # 明细钻取：某域名解析到的 IP / 「其它」里未映射的公网 IP，各自 up/down
 detail() {
-  local day kind arg dn
+  local day kind arg dns sb
   day=$(date +%Y-%m-%d)
   kind="${1:-}"; arg="${2:-}"
   [ -f "$DIR/ip-$day.tsv" ] || return 0
-  dn="$DIR/dns.tsv"; [ -f "$dn" ] || dn=/dev/null
+  dns="$DIR/dns.tsv";      [ -f "$dns" ] || dns=/dev/null
+  sb="$DIR/sb-hosts.tsv";  [ -f "$sb" ] || sb=/dev/null
   case "$kind" in
     dom)
-      [ -f "$DIR/dns.tsv" ] || return 0
       awk -F'\t' -v want="$arg" '
-        FNR == NR { ip2dom[$1] = $2; next }
-        { if (($1 in ip2dom) && ip2dom[$1] == want) printf "ip|%s|%s|%s\n", $1, $2, $3 }
-      ' "$DIR/dns.tsv" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
+        FILENAME ~ /dns\.tsv$/ || FILENAME ~ /sb-hosts\.tsv$/ { dom[$1] = $2; next }
+        { if (($1 in dom) && dom[$1] == want) printf "ip|%s|%s|%s\n", $1, $2, $3 }
+      ' "$dns" "$sb" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
       ;;
     other)
       awk -F'\t' '
-        FNR == NR { known[$1] = 1; next }
+        FILENAME ~ /dns\.tsv$/ || FILENAME ~ /sb-hosts\.tsv$/ { known[$1] = 1; next }
         $1 ~ /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ { next }
         !($1 in known) { printf "ip|%s|%s|%s\n", $1, $2, $3 }
-      ' "$dn" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
+      ' "$dns" "$sb" "$DIR/ip-$day.tsv" 2>/dev/null | sort -t'|' -k4,4 -nr | head -50
       ;;
   esac
 }
@@ -448,8 +526,9 @@ case "${1:-tick}" in
     [ "$NETMON" = "1" ] || exit 0
     dns_start
     acct_ensure
-    tick_clients
+    tick_macs
     tick_flows
+    clash_hosts
     tick_dns
     prune
     ;;
@@ -476,16 +555,16 @@ case "${1:-tick}" in
     echo "nf_conntrack_acct=$(cat "$ACCT" 2>/dev/null || echo '?')"
     ;;
   status)
-    echo "开关      NETMON=$NETMON DNS=$NETMON_DNS 保留 ${NETMON_KEEP_DAYS} 天"
+    echo "开关      NETMON=$NETMON DNS=$NETMON_DNS SNIFF=$NETMON_SNIFF 保留 ${NETMON_KEEP_DAYS} 天"
     if [ "$(cat "$ACCT" 2>/dev/null)" = "1" ]; then
       echo "按流计费  nf_conntrack_acct=1"
     else
-      echo "按流计费  nf_conntrack_acct=$(cat "$ACCT" 2>/dev/null)（NETMON_ACCT=$NETMON_ACCT，域名榜会缺流量）"
+      echo "按流计费  nf_conntrack_acct=$(cat "$ACCT" 2>/dev/null)（NETMON_ACCT=$NETMON_ACCT，统计会没有字节）"
     fi
     echo "数据目录  $DIR"
-    echo "客户端    $(wc -l < "$DIR/$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 条记录"
+    echo "客户端    $(wc -l < "$DIR/cli-ip-$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 个 IP"
     echo "流        $(wc -l < "$DIR/ip-$(date +%Y-%m-%d).tsv" 2>/dev/null || echo 0) 个对端 IP"
-    echo "域名映射  $(cut -f2 "$DIR/dns.tsv" 2>/dev/null | sort -u | wc -l) 个域名"
+    echo "域名映射  $(cat "$DIR/dns.tsv" "$DIR/sb-hosts.tsv" 2>/dev/null | cut -f2 | sort -u | wc -l) 个域名（含 SNI）"
     dns_status ;;
   detail)  shift; detail "$@" ;;
   reset) rm -f "$DIR"/*.tsv "$DIR"/state "$DIR"/ct.state; echo "已清空" ;;

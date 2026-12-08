@@ -107,6 +107,8 @@ export const SCHEMA = [
       hint: '流量记录保留天数。' },
     { k: 'NETMON_DETAIL', label: '行明细（点击查看）', type: 'bool', def: '0',
       hint: '开启后，域名行和「其它」可以点开看 IP 明细（默认关）。' },
+    { k: 'NETMON_SNIFF', label: 'sing-box 域名嗅探', type: 'bool', def: '1',
+      hint: '用 sing-box 的 SNI 嗅探补域名（Clash API），比只靠 DNS 反查更准；关掉则只用 dnsmasq 的域名表。' },
   ]},
   { id: 'apmac', title: '热点 MAC', items: [
     { k: 'PHONE_AP_MAC_STABLE', label: '固定 AP MAC', type: 'bool', def: '1',

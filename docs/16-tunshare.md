@@ -41,7 +41,7 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | 文件 | 作用 |
 | :-- | :-- |
 | `tunshare.sh` | 守护：每 10 秒巡检，幂等下发/撤销规则，崩溃自愈，模块升级后从备份恢复 |
-| `conf/singbox.json` | sing-box 配置（仅 tun 入站 + direct 出站，不做分流） |
+| `conf/singbox.json` | sing-box 配置（tun 入站 + direct 出站，不做分流；带本地 Clash API 供统计读 SNI） |
 | `bin/sing-box` | 静态二进制，**不入库**，用 `tools/fetch-singbox.sh` 下载 |
 | `bin/sbwrap` + `src/sbwrap.c` | 降权启动器（8 KB）：`tools/build-sbwrap.sh` 可重新编译 |
 | `tools/fetch-singbox.sh` | `curl` 下载对应架构的官方 release 并解压到 `bin/` |
@@ -69,6 +69,7 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | `mtu` | `1340` | 与 `VPN_SHARE_MSS` 对齐，双层 tun 下避免 UDP 分片异常 |
 | `interface_name` | `sb0` | 避开上游 VPN 的 `tun0` |
 | `outbounds` | `direct` | 出口不自己选，交给内核 uid 规则落进上游 VPN |
+| `experimental.clash_api` | `127.0.0.1:9090` | 给 netmon 读 `connections.host` / `destinationIP` 做域名统计；只监听回环，不对外 |
 
 ### 4.1 运行身份与出口自检（`SB_UID` / `SB_PATH_CHECK`）
 

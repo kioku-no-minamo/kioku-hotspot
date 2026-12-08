@@ -62,6 +62,8 @@ NETMON_ACCT=1
 NETMON_KEEP_DAYS=30
 # 1 = 域名统计每一行（含「其它」）可点开看 IP 明细（WebUI 设备页）；0 = 关闭（默认）
 NETMON_DETAIL=0
+# 1 = 用 sing-box 的 SNI 嗅探补域名（Clash API 127.0.0.1:9090）；0 = 只用 dnsmasq 的域名表
+NETMON_SNIFF=1
 
 # ============ 热点流量走 VPN（vpnshare.sh）============
 # auto = 检测到 Android 上有 VPN（tun*/wg*/ppp*/tap* 且带默认路由）时，自动把热点
