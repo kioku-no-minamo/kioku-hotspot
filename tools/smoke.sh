@@ -40,9 +40,14 @@ for f in module.prop daemon.sh service.sh post-fs-data.sh vpnshare.sh \
 done
 
 for f in webroot/index.html webroot/api.sh portal/index.html \
-         getloc/classes.dex tether/classes.dex; do
+         getloc/classes.dex tether/classes.dex conf/cn-domains.txt; do
   if [ -f "$ROOT/$f" ]; then ok "$f"; else bad "缺 $f"; fi
 done
+
+if [ -f "$ROOT/conf/cn-domains.txt" ]; then
+  n=$(grep -vcE '^[[:space:]]*(#|$)' "$ROOT/conf/cn-domains.txt" 2>/dev/null)
+  [ "${n:-0}" -ge 50 ] && ok "国内域名库 $n 条" || bad "国内域名库条目过少（$n）"
+fi
 
 for t in ah restart status netmon vpn clients forceap portal stats backup; do
   if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi

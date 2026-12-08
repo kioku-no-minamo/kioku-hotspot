@@ -31,6 +31,12 @@ SPLIT_DIRECT=""
 SPLIT_CELL_IFACE=""
 CELL_WARNED=0
 LAST_SPLIT=""
+SPLIT_CN_LIST=1
+CN_LIST_FILE="$MODDIR/conf/cn-domains.txt"
+SPLIT_JSON=""
+SPLIT_COUNT=0
+SPLIT_SIG=""
+CN_DB_WARNED=0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
@@ -63,6 +69,46 @@ load_cfg() {
   [ -n "$VIF" ] || VIF=tun0
   SPLIT_DIRECT=${SPLIT_DIRECT:-}
   SPLIT_CELL_IFACE=${SPLIT_CELL_IFACE:-}
+  SPLIT_CN_LIST=${SPLIT_CN_LIST:-1}
+  CN_LIST_FILE=${SPLIT_CN_LIST_FILE:-$MODDIR/conf/cn-domains.txt}
+  build_split_cache
+}
+
+# 把手动 SPLIT_DIRECT + 内置 conf/cn-domains.txt 合并成 sing-box 用的
+# JSON 后缀数组。只在配置或库文件变化时重算，避免每 2 秒跑一遍 sed/sort。
+build_split_cache() {
+  local sig d list db
+  sig="$SPLIT_DIRECT|$SPLIT_CN_LIST|$(stat -c '%Y:%s' "$CN_LIST_FILE" 2>/dev/null)"
+  [ "$sig" = "$SPLIT_SIG" ] && return 0
+  SPLIT_SIG=$sig
+
+  list=""
+  for d in $(printf '%s' "$SPLIT_DIRECT" | tr ',' ' '); do
+    d=$(printf '%s' "$d" | tr -d '\r' | tr 'A-Z' 'a-z' | sed 's/^\*\.//; s/^\.//')
+    [ -n "$d" ] && list="${list}${d}
+"
+  done
+
+  if [ "$SPLIT_CN_LIST" = "1" ]; then
+    if [ -f "$CN_LIST_FILE" ]; then
+      db=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e 's/^\*\.//' -e 's/^\.//' "$CN_LIST_FILE" 2>/dev/null \
+        | tr 'A-Z' 'a-z' | grep -v '^$')
+      [ -n "$db" ] && list="${list}${db}
+"
+      CN_DB_WARNED=0
+    elif [ "$CN_DB_WARNED" = 0 ]; then
+      log "! SPLIT_CN_LIST=1 但找不到 $CN_LIST_FILE，只使用 SPLIT_DIRECT"
+      CN_DB_WARNED=1
+    fi
+  fi
+
+  list=$(printf '%s' "$list" | grep -E '^[a-z0-9._-]+$' | grep -vE '^\.|\.\.|\.$' | sort -u)
+  SPLIT_COUNT=0
+  SPLIT_JSON=""
+  if [ -n "$list" ]; then
+    SPLIT_COUNT=$(printf '%s\n' "$list" | grep -c .)
+    SPLIT_JSON=$(printf '%s\n' "$list" | awk 'BEGIN { sep="" } { printf "%s\"%s\"", sep, $0; sep="," }')
+  fi
 }
 
 # companion = 模块自带 App 的 uid。重装/恢复出厂后 uid 会变，所以每次现查并缓存。
@@ -171,32 +217,29 @@ cell_iface() {
 #   否则原样使用 conf/singbox.json（全部走 final=vpn）
 # 返回 0 表示配置变了（调用方需要重启 sing-box）。
 build_conf() {
-  local cell domains d outbounds rules tmp
+  local cell outbounds rules tmp src
   mkdir -p "$STAGE" 2>/dev/null
   chmod 755 "$STAGE" 2>/dev/null
   tmp="$STAGE/.singbox.json.new"
-  domains=""
-  for d in $(echo "$SPLIT_DIRECT" | tr ',' ' '); do
-    case "$d" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
-    domains="${domains:+$domains,}\"$d\""
-  done
   cell=${SPLIT_CELL_IFACE:-$(cell_iface)}
-  if [ -n "$domains" ] && [ -n "$cell" ] && [ -f "$TPLCONF" ]; then
+  if [ -n "$SPLIT_JSON" ] && [ -n "$cell" ] && [ -f "$TPLCONF" ]; then
     outbounds='{"type":"direct","tag":"vpn"},{"type":"direct","tag":"cn","bind_interface":"'"$cell"'"}'
-    rules='{"action":"sniff"},{"domain_suffix":['"$domains"'],"outbound":"cn"}'
+    rules='{"action":"sniff"},{"domain_suffix":['"$SPLIT_JSON"'],"outbound":"cn"}'
     sed -e "s|__OUTBOUNDS__|$outbounds|" -e "s|__RULES__|$rules|" "$TPLCONF" > "$tmp" 2>/dev/null || return 1
-    if [ "$domains" != "$LAST_SPLIT" ]; then
-      log "域名直连：$domains → $cell"
-      LAST_SPLIT=$domains
+    if [ "$SPLIT_JSON" != "$LAST_SPLIT" ]; then
+      src="SPLIT_DIRECT"
+      [ "$SPLIT_CN_LIST" = "1" ] && src="内置库 + SPLIT_DIRECT"
+      log "域名直连：${SPLIT_COUNT} 个后缀（$src） → $cell"
+      LAST_SPLIT=$SPLIT_JSON
     fi
   else
     cp -f "$CONF" "$tmp" 2>/dev/null || return 1
     if [ -n "$LAST_SPLIT" ]; then
-      log "域名直连已关闭（SPLIT_DIRECT 为空或找不到蜂窝网卡）"
+      log "域名直连已关闭（SPLIT_DIRECT/内置库为空或找不到蜂窝网卡）"
       LAST_SPLIT=""
     fi
-    if [ -n "$domains" ] && [ "$CELL_WARNED" = 0 ]; then
-      log "! SPLIT_DIRECT 已配置但找不到蜂窝网卡，暂不启用域名直连"
+    if [ "$SPLIT_COUNT" -gt 0 ] && [ "$CELL_WARNED" = 0 ]; then
+      log "! 已配置 ${SPLIT_COUNT} 个直连后缀但找不到蜂窝网卡，暂不启用域名直连"
       CELL_WARNED=1
     fi
   fi

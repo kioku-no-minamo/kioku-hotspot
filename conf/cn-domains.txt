@@ -1,0 +1,219 @@
+# 国内域名库（domain suffix）
+#
+# 用途：tunshare 把这里列出的域名后缀 + config.conf 的 SPLIT_DIRECT
+#       合并去重后，生成 sing-box 的 domain_suffix 规则，走 "cn" 出口
+#       （bind_interface=蜂窝网卡，绕过 VPN）。
+#
+# 格式：
+#   - 一行一个后缀，不带前导点，例如 baidu.com
+#   - # 开头为注释，空行忽略
+#   - 子域名自动匹配：baidu.com 覆盖 www.baidu.com / map.baidu.com
+#   - 大小写不敏感，脚本会转小写并去重
+#
+# 维护：
+#   - 这是模块自带库，升级模块会覆盖；个人补充请写进 config.conf 的 SPLIT_DIRECT
+#   - 新增条目尽量按"注册域"收录，不要收单条 CDN 子域
+#   - 不确定是否国内的域名不要收；误收会把本应走 VPN 的流量切到直连
+#
+# Version: 2026-12-08
+# Entries: 185 (2026-12-08；脚本运行时会打印实际去重后的数量)
+
+# ---- 门户 / 搜索 / 新闻 ----
+baidu.com
+hao123.com
+so.com
+sogou.com
+360.cn
+360.com
+toutiao.com
+ifeng.com
+sina.com.cn
+sina.cn
+sohu.com
+163.com
+126.com
+qq.com
+weibo.com
+weibo.cn
+zhihu.com
+douban.com
+xinhuanet.com
+people.com.cn
+cctv.com
+cctv.cn
+chinadaily.com.cn
+china.com
+china.org.cn
+thepaper.cn
+caixin.com
+yicai.com
+wallstreetcn.com
+cls.cn
+eastmoney.com
+hexun.com
+cnstock.com
+nbd.com.cn
+stcn.com
+10jqka.com.cn
+jrj.com.cn
+xueqiu.com
+cs.com.cn
+
+# ---- 电商 / 生活 / 出行 / 物流 ----
+taobao.com
+tmall.com
+jd.com
+pinduoduo.com
+suning.com
+vip.com
+dangdang.com
+1688.com
+alibaba.com
+alipay.com
+cainiao.com
+meituan.com
+meituan.net
+dianping.com
+ele.me
+ctrip.com
+qunar.com
+ly.com
+12306.cn
+amap.com
+autohome.com.cn
+guazi.com
+58.com
+ganji.com
+anjuke.com
+ke.com
+lianjia.com
+fang.com
+soufun.com
+zhaopin.com
+51job.com
+lagou.com
+zhipin.com
+liepin.com
+maimai.cn
+sf-express.com
+yto.net.cn
+zto.com
+sto.cn
+yundaex.com
+ems.com.cn
+chinapost.com.cn
+
+# ---- 社交 / 视频 / 阅读 / 游戏 ----
+douyin.com
+kuaishou.com
+bilibili.com
+iqiyi.com
+qiyi.com
+youku.com
+mgtv.com
+douyu.com
+huya.com
+ixigua.com
+acfun.cn
+xiaohongshu.com
+pipix.com
+huoshan.com
+fanqienovel.com
+qidian.com
+jjwxc.net
+hongxiu.com
+4399.com
+7k7k.com
+37.com
+9game.cn
+cmge.com
+perfectworld.com.cn
+
+# ---- 手机 / 云 / 开发者 / 静态资源 ----
+huawei.com
+huaweicloud.com
+xiaomi.com
+mi.com
+oppo.com
+vivo.com
+lenovo.com.cn
+zte.com.cn
+honor.com
+realme.com
+oneplus.com
+meizu.com
+aliyun.com
+alicdn.com
+aliyuncs.com
+qcloud.com
+tencent.com
+tencentcloud.com
+bytedance.com
+volcengine.com
+baiducloud.com
+jdcloud.com
+ucloud.cn
+qingcloud.com
+qiniu.com
+upyun.com
+jianguoyun.com
+wps.cn
+kingsoft.com
+csdn.net
+cnblogs.com
+oschina.net
+gitee.com
+juejin.cn
+segmentfault.com
+51cto.com
+iteye.com
+chinaunix.net
+bdstatic.com
+bdimg.com
+gtimg.com
+qpic.cn
+sinaimg.cn
+weibocdn.com
+zhimg.com
+hdslb.com
+bilivideo.com
+douyincdn.com
+douyinpic.com
+byteimg.com
+pstatp.com
+toutiaoimg.com
+360buyimg.com
+kwaicdn.com
+myqcloud.com
+
+# ---- 运营商 / 银行 / 支付 ----
+10086.cn
+10010.com
+189.cn
+chinaunicom.com.cn
+chinatelecom.com.cn
+icbc.com.cn
+ccb.com
+abchina.com
+boc.cn
+bankcomm.com
+cmbchina.com
+spdb.com.cn
+cib.com.cn
+pingan.com
+unionpay.com
+95516.com
+
+# ---- 教育 / 工具 ----
+chsi.com.cn
+kaoyan.com
+koolearn.com
+xdf.cn
+100tal.com
+zuoyebang.com
+yuanfudao.com
+2345.com
+
+# ---- .cn 全域 ----
+# sing-box 的 domain_suffix 按后缀匹配；cn 覆盖 .cn / .com.cn / .gov.cn / .edu.cn 等
+cn

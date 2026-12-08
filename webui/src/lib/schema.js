@@ -82,7 +82,9 @@ export const SCHEMA = [
     { k: 'SB_PATH_CHECK', label: '出口自检', type: 'bool', def: '1', on: '开启', off: '关闭',
       hint: '每轮检查上面那个 uid 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。上游 VPN 未连接时不干预。' },
     { k: 'SPLIT_DIRECT', label: '直连域名后缀', type: 'text',
-      hint: '空格分隔的域名后缀；命中后由 sing-box 绑定蜂窝网卡直连，其余走 VPN。例：deepseek.com baidu.com。留空 = 全部走 VPN。' },
+      hint: '空格分隔的域名后缀；命中后由 sing-box 绑定蜂窝网卡直连，其余走 VPN。例：deepseek.com baidu.com。留空 = 只用内置库；与内置库都空 = 全部走 VPN。' },
+    { k: 'SPLIT_CN_LIST', label: '内置国内域名库', type: 'bool', def: '1', on: '开启', off: '关闭',
+      hint: '加载模块 conf/cn-domains.txt（约 185 个常用国内后缀 + .cn），与上面的手写列表合并去重；关闭后只用手写列表。' },
   ]},
   { id: 'airplane', title: '飞行模式守护', items: [
     { k: 'AIRPLANE_GUARD', label: '接管飞行模式', type: 'bool', def: '1',

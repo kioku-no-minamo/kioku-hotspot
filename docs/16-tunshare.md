@@ -42,7 +42,8 @@ DNS 仍由 `daemon.sh` 的 dnsmasq 在 `192.168.1.1:5353` 应答，上游 `1.1.1
 | :-- | :-- |
 | `tunshare.sh` | 守护：每 10 秒巡检，幂等下发/撤销规则，崩溃自愈，模块升级后从备份恢复 |
 | `conf/singbox.json` | 基础配置（tun 入站 + direct 出站，不做分流；带本地 Clash API 供统计读 SNI） |
-| `conf/singbox.template.json` | 有 `SPLIT_DIRECT` 时的模板：`__OUTBOUNDS__` / `__RULES__` 由 tunshare 渲染 |
+| `conf/singbox.template.json` | 有直连后缀时的模板：`__OUTBOUNDS__` / `__RULES__` 由 tunshare 渲染 |
+| `conf/cn-domains.txt` | 内置国内域名库（一行一个后缀，随模块升级维护） |
 | `bin/sing-box` | 静态二进制，**不入库**，用 `tools/fetch-singbox.sh` 下载 |
 | `bin/sbwrap` + `src/sbwrap.c` | 降权启动器（8 KB）：`tools/build-sbwrap.sh` 可重新编译 |
 | `tools/fetch-singbox.sh` | `curl` 下载对应架构的官方 release 并解压到 `bin/` |
@@ -108,18 +109,25 @@ ip route get 1.1.1.1 uid 10100    # 期望 dev tun0
 
 WebUI 入口：**配置 → 热点中转（sing-box） → 运行 uid / 必须走 VPN / 出口自检 / 直连域名后缀**。
 
-## 4.2 域名直连（最小版）
+## 4.2 域名直连
 
 `config.conf`：
 
 ```ini
-# 命中的域名后缀走蜂窝直连，其余走 VPN
-SPLIT_DIRECT="deepseek.com baidu.com"
+# 个人增量：命中的域名后缀走蜂窝直连，其余走 VPN
+SPLIT_DIRECT="deepseek.com example.cn"
+# 1 = 叠加模块自带的 conf/cn-domains.txt；0 = 只用 SPLIT_DIRECT
+SPLIT_CN_LIST=1
 # 可选：手动指定蜂窝网卡，不填自动找 rmnet*/ccmni* 里有默认路由的那个
 SPLIT_CELL_IFACE=""
 ```
 
-`tunshare.sh` 每 10 秒把 `conf/singbox.template.json` 渲染成运行配置：
+模块自带一份**国内域名库** `conf/cn-domains.txt`：一行一个后缀，`#` 注释，
+约 185 个常用国内站点 + `cn` 全域（覆盖 `.cn` / `.com.cn` / `.gov.cn` 等）。
+`tunshare.sh` 启动/配置变化时把 `SPLIT_DIRECT` 与库合并、转小写、去重，缓存成
+JSON 后缀数组，不会每轮重复扫描文件。
+
+`tunshare.sh` 每轮把 `conf/singbox.template.json` 渲染成运行配置：
 
 ```
 outbounds: vpn (direct, 走 uid→tun0)
@@ -128,9 +136,11 @@ route.rules: sniff → { domain_suffix: [...], outbound: cn }
 final: vpn
 ```
 
-- 域名列表或蜂窝网卡一变，配置就重建并**自动重启 sing-box**；
-- 没有配置 `SPLIT_DIRECT`、或找不到蜂窝网卡时，退回 `conf/singbox.json`（全部走 VPN），日志里会说明；
-- 只对热点/USB 客户端生效，手机自己的流量不受影响。
+- 域名列表、`SPLIT_CN_LIST` 或库文件一变，配置就重建并**自动重启 sing-box**；
+- 两者都为空、或找不到蜂窝网卡时，退回 `conf/singbox.json`（全部走 VPN），日志里会说明；
+- 只对热点/USB 客户端生效，手机自己的流量不受影响；
+- 升级模块会覆盖 `conf/cn-domains.txt`；自己的补充写进 `SPLIT_DIRECT`，或用
+  `SPLIT_CN_LIST_FILE` 指向自己的库文件。
 
 限制：
 
