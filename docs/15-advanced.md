@@ -384,6 +384,11 @@ sh tools/netmon.sh reset         # 清空当天的统计
 IDLE_OFF_MIN=30      # 分钟；0 或留空 = 不启用
 ```
 
+> 还有**系统级**的 SoftAP 空闲超时（`soft_ap_timeout_enabled`，默认 10 分钟没有
+> Wi-Fi 客户端就关 AP）。它和 `IDLE_OFF_MIN` 是两套逻辑；1.51 起模块默认设
+> `HOTSPOT_NO_IDLE_OFF=1` 关掉系统超时，否则「电脑切到 USB、Wi-Fi 没客户端」
+> 会把热点连 USB 共享一起关掉。
+
 关掉之后进入**挂起**状态（`/data/local/tmp/auto_hotspot.suspend`），
 热点的条件判定整轮跳过。解除只有两种情况：
 

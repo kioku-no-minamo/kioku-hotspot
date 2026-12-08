@@ -30,6 +30,7 @@
 | `PHONE_AP_MAC` | 空 | 手动指定 AP 的 MAC；留空 = 用系统记住的持久随机 MAC |
 | `CLOSE_CONFIRM` | `2` | 非温度类条件连续失败几轮才关闭热点（防抖动误关） |
 | `POLL_INTERVAL` | `30` | 轮询间隔（秒） |
+| `HOTSPOT_NO_IDLE_OFF` | `1` | 关掉 Android SoftAP 的 10 分钟空闲超时（热点被系统关掉会连带断 USB 共享）；`0` = 保留系统省电行为 |
 | `AIRPLANE_GUARD` | `1` | 飞行模式守护：飞行模式打开时接管，**优先级高于强制模式** |
 | `AIRPLANE_OFF_HOTSPOT` | `1` | 飞行模式下关闭热点（`0` = 只关射频，保留热点） |
 | `AIRPLANE_OFF_WIFI` | `1` | 飞行模式下关闭 Wi-Fi 射频 |

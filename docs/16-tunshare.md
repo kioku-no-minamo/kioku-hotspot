@@ -138,6 +138,17 @@ final: vpn
 - 域名解析仍由 dnsmasq 走 VPN 上游，可能拿到海外 CDN 的 IP，再从蜂窝直连不一定是最近路径（后续可做按域名 DNS）；
 - `bind_interface` 需要 root 或 `CAP_NET_ADMIN`（默认 `SB_UID=0` 满足）。
 
+## 4.3 可用性（1.51）
+
+| 故障 | 行为 |
+| :--- | :--- |
+| 系统 SoftAP 10 分钟空闲关闭 | 默认 `HOTSPOT_NO_IDLE_OFF=1` 关掉；AP 真掉了 daemon 会重开 |
+| 热点 `wlan2` 消失、USB 还在 | 只撤 wlan2 的 20450，`rndis0` 与 sing-box 继续，USB 不断网 |
+| sing-box 退出 | 2 秒内撤 `20450/2001`，重启 sing-box 后再下发；期间客户端回直连 |
+| tunshare 进程被杀 | daemon 30 秒内撤 `20450/2001/20500` 并重新拉起 tunshare |
+| Astrill 丢无 uid 转发包 | 20500 在 tunshare 接管时指向蜂窝直连表，失败时先回直连，不会黑洞 |
+| 需要看当前状态 | WebUI「可用性」卡：转发接口 / sing-box PID / VPN / 直连域名 |
+
 ## 5. 运维
 
 ```sh
@@ -163,9 +174,13 @@ ip rule del pref 20450; ip route flush table 2001
   所以守护会把这三样从 `/data/adb/tunshare.bak/` 自动补回来（安装脚本会在刷入时建好这份备份）。
 - **共享接口**：自动取 Wi-Fi 热点（`wlan2` 等）和 USB 网络共享（`rndis0` / `usb0` / `ncm0`，
   可用 `VPN_SHARE_USB=0` 关掉）；每个接口各一条 `ip rule 20450` 和一对 FORWARD 放行。
-  但要求热点仍在（别名 `PHONE_ALIAS_IP` 存在），因为客户端 DNS 走的是别名上的代理；
-  只有 USB、没开热点时脚本不会动作。
-- 热点接口名或别名网段若不是自动识别的那几个，脚本不会动作，需要改 `tunshare.sh` 顶部的匹配规则。
+  **1.51 起不再要求热点/别名存在**：只剩 USB 时继续中转，`wlan2` 掉了只撤 `wlan2` 的规则。
+- 热点接口名不是自动识别的那几个时，脚本不会动作，需要改 `tunshare.sh` 顶部的匹配规则。
+- **可用性兜底**：daemon 每轮检查 tunshare 存活，进程不在就先撤 `20450/2001/20500`
+  （客户端回直连）再重新拉起；vpnshare 的 `20500` 在 tunshare 接管时改成直连表，
+  sing-box 异常退出时不会把客户端留在 Astrill 会丢包的 `tun0` 上。
+- Android 的 SoftAP 10 分钟空闲超时由 `HOTSPOT_NO_IDLE_OFF=1`（默认）关闭；
+  AP 消失时 daemon 会按 `force mode / 条件满足` 重新拉起。
 
 ## 7. DoH 建议
 

@@ -6,6 +6,9 @@ MODDIR=${0%/*}
 : "${IDLE_OFF_MIN:=0}"
 : "${PHONE_AP_MAC_STABLE:=1}"
 : "${PHONE_AP_MAC:=}"
+# 1 = 关掉 Android 的 SoftAP 空闲超时（默认 10 分钟无客户端就关热点）。
+# 模块持有热点时这是可用性问题：USB 共享还在，热点却被系统关掉。
+: "${HOTSPOT_NO_IDLE_OFF:=1}"
 
 LOG=/data/local/tmp/auto_hotspot.log
 OWNED=/data/local/tmp/auto_hotspot.owned          # 存在 => 热点由本脚本开启
@@ -14,6 +17,8 @@ STATE_DIR=/data/local/tmp/auto_hotspot.state      # 每组上次状态键（日�
 LASTFIX=/data/local/tmp/auto_hotspot.lastfix      # "ts lat lon"
 DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
 TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器（uid 1000）
+TUNSHARE_SH="$MODDIR/tunshare.sh"                 # 热点/USB 中转守护
+TUNSHARE_PID=/data/local/tmp/tunshare.pid
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
 AP_MAC_STATE=/data/local/tmp/auto_hotspot.apmac   # 上次钉住的 AP MAC（免得每轮 dumpsys wifi）
@@ -79,8 +84,7 @@ cmd_wifi_has() {
 # Android 的 sed 是 toybox 版，不支持 \{1,\} 之类 BRE 扩展，用 grep+cut
 ap_iface() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
     | head -1 \
     | cut -d: -f2 \
     | tr -d ' '
@@ -89,8 +93,8 @@ ap_iface() {
 # USB 网络共享的网卡（rndis0 / usb0 / ncm0），只认 UP 且有 IPv4 的
 usb_ifaces() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+):' \
-    | grep 'state UP' | cut -d: -f2 | tr -d ' ' \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
         [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
       done
@@ -110,12 +114,51 @@ share_ifaces() {
 
 is_hotspot_on() {
   [ -n "$(ap_iface)" ] && return 0
-  # 兜底：只解析 "Tether state:" 小节（事件历史里也有 TetheredState，不能全局 grep）
+  # 兜底只认「AP 接口的 TetheredState」。不能看到任意 TetheredState 就返回真：
+  # USB 共享（rndis0）也会出现在 Tether state 里，之前就是它让守护误以为
+  # 热点还开着，AP 被系统关掉后一直不重建。
   dumpsys tethering 2>/dev/null | awk '
-    /Tether state:/ { f=1; n=0; next }
-    f { n++; if (n>8) f=0; if ($0 ~ /- TetheredState/) { found=1; f=0 } }
+    /Tether state:/ { f=1; next }
+    f && /- TetheredState/ && /(^| )(wlan[0-9]+|ap[0-9]+|softap[0-9]+|swlan[0-9]+)( |$)/ { found=1; f=0 }
+    f && /^[^ ]/ { f=0 }
     END { exit !found }' && return 0
   return 1
+}
+
+# Android/ColorOS 的 SoftAP 空闲超时：默认 10 分钟没有 Wi-Fi 客户端就关热点。
+# 模块持有热点时这会把「USB 还在用」的场景误伤，所以默认关掉这个超时。
+softap_no_idle_off() {
+  [ "${HOTSPOT_NO_IDLE_OFF:-1}" = "1" ] || return 0
+  local cur
+  cur=$(settings get global soft_ap_timeout_enabled 2>/dev/null | tr -d ' \r\n')
+  [ "$cur" = "0" ] && return 0
+  if settings put global soft_ap_timeout_enabled 0 >/dev/null 2>&1; then
+    log "· SoftAP idle timeout disabled (soft_ap_timeout_enabled=0)"
+  fi
+}
+
+# tunshare 自己也是一个守护进程，被杀/崩溃后没人拉起；规则会残留，
+# 客户端一直往死 sb0 送包。这里做最外层的存活检查：进程不在就先撤
+# 20450/2001（客户端回直连），再重新拉起。
+tunshare_guard() {
+  [ -x "$TUNSHARE_SH" ] || return 0
+  local p
+  p=$(cat "$TUNSHARE_PID" 2>/dev/null)
+  if [ -n "$p" ] && [ -d "/proc/$p" ] \
+     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare; then
+    return 0
+  fi
+  if ip rule 2>/dev/null | grep -q '^20450:'; then
+    while ip rule del pref 20450 2>/dev/null; do :; done
+    ip route flush table 2001 2>/dev/null
+    # tunshare 不在时 20500 可能还指向 tun0；Astrill 会丢弃无 uid 的转发包，
+    # 留着它就是死路。先撤掉，让客户端回系统 tethering 直连。
+    while ip rule del pref 20500 2>/dev/null; do :; done
+    log "⚠ tunshare 进程不在，已撤销 20450/2001/20500（客户端回直连）"
+  fi
+  rm -f "$TUNSHARE_PID"
+  setsid "$TUNSHARE_SH" >/dev/null 2>&1 &
+  log "· tunshare 守护已重新拉起"
 }
 
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
@@ -652,6 +695,7 @@ ensure_wifi_on() {
 
 enable_hotspot() {
   is_hotspot_on && { log_group act "enable-skip" "· hotspot already running, skipping enable"; return 0; }
+  softap_no_idle_off
   ensure_wifi_on
   apply_forced_channel   # 必须在 softap 启动前下发，启动时才会采用
 
@@ -902,6 +946,7 @@ limit_on "$MIN_BATTERY_LEVEL" && _bat_desc=">${MIN_BATTERY_LEVEL}%"
 _t_desc() { limit_on "$1" && echo "$1" || echo off; }
 log "geofence ${_geo_desc} | battery ${_bat_desc} | batt$(_t_desc "$MAX_BATTERY_TEMP_C")℃ skin$(_t_desc "$MAX_SKIN_TEMP_C")℃ die$(_t_desc "$MAX_DIE_TEMP_C")℃ | interval ${POLL_INTERVAL}s"
 
+softap_no_idle_off
 is_hotspot_on && apply_alias
 
 [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
@@ -919,6 +964,8 @@ while true; do
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
   if [ -f "$FORCE_FILE" ]; then
     fail_count=0
+    softap_no_idle_off
+    tunshare_guard
     log_group act "force" "· force mode (ignoring charge/temperature/location conditions)"
     ensure_wifi_on
     if is_hotspot_on; then
@@ -939,6 +986,9 @@ while true; do
     sleep "$POLL_INTERVAL"
     continue
   fi
+
+  # ---------- 非强制模式也要保证 tunshare 活着 ----------
+  tunshare_guard
 
   # ---------- 空闲自动关闭后的挂起 ----------
   # 只有"拔掉充电器"才解除：下次插上算新的一次使用，会重新尝试开热点

@@ -314,8 +314,38 @@ do_net() {
   sh "$MOD/tools/netmon.sh" report "${1:-1}" 2>/dev/null
 }
 
+# 可用性快照：转发规则是否存在、sing-box/VPN 是否健康、直连域名
+do_avail() {
+  local p alive ifcs relay sb vpn split
+  p=$(cat "$T/tunshare.pid" 2>/dev/null)
+  alive=0
+  if [ -n "$p" ] && [ -d "/proc/$p" ] \
+     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare; then
+    alive=1
+  fi
+  ifcs=$(/system/bin/ip rule 2>/dev/null \
+    | awk '/^20450:/ { for (i = 1; i <= NF; i++) if ($i == "iif") { print $(i+1); break } }' \
+    | sort -u | tr '\n' ' ')
+  ifcs=$(printf '%s' "$ifcs" | sed 's/ *$//')
+  if [ -n "$ifcs" ] && [ "$alive" = "1" ]; then relay=up
+  elif [ -n "$ifcs" ]; then relay=stale
+  elif [ "$alive" = "1" ]; then relay=idle
+  else relay=down
+  fi
+  sb=$(pidof sing-box 2>/dev/null | tr ' ' ',')
+  if /system/bin/ip link show tun0 >/dev/null 2>&1; then vpn=up; else vpn=down; fi
+  split=$(sed -n 's/^SPLIT_DIRECT=//p' "$CFG" 2>/dev/null | head -1 | tr -d '"' | tr -d "'")
+  kv relay "$relay"
+  kv relay_alive "$alive"
+  kv sb "$sb"
+  kv vpn "$vpn"
+  kv ifaces "$ifcs"
+  kv split "$split"
+}
+
 case "$1" in
   status)   do_status ;;
+  avail)    do_avail ;;
   config)   cat "$CFG" 2>/dev/null ;;
   save)     do_save ;;
   clients)  do_clients ;;

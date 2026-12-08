@@ -39,7 +39,9 @@ export const SCHEMA = [
     { k: 'HOTSPOT_CHANNEL_FREQ', label: '强制信道频率', unit: 'MHz', type: 'int',
       hint: '留空 = 固件自动选。5745 = ch149。' },
     { k: 'HOTSPOT_CHANNEL_WIDTH', label: '信道带宽', unit: 'MHz', type: 'enum',
-      options: ['20', '40', '80', '160'] }
+      options: ['20', '40', '80', '160'] },
+    { k: 'HOTSPOT_NO_IDLE_OFF', label: '禁用热点空闲关闭', type: 'bool', def: '1', on: '开启', off: '关闭',
+      hint: '系统默认 10 分钟没有 Wi-Fi 客户端就关热点；模块持有热点时关掉这个超时，避免 USB 共享被连带断网。' }
   ]},
   { id: 'addr', title: '手机固定地址', items: [
     { k: 'PHONE_ALIAS_IP', label: '别名 IP', type: 'text',

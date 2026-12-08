@@ -144,11 +144,9 @@ share_ifaces() {
   fi
   echo $list
 }
-# 别名是客户端 DNS（netmon 代理）的监听地址，热点没带别名就别接管
+# 只要还有任一共享接口（哪怕热点关了、只剩 USB）就继续中转。
+# 以前要求热点别名存在，AP 一消失就把 USB 也一起停掉了。
 share_up() {
-  local a
-  a=$(ap_iface); [ -n "$a" ] || return 1
-  ip -4 addr show "$a" 2>/dev/null | grep -q "inet ${ALIAS}/" || return 1
   [ -n "$IFACES" ]
 }
 
@@ -321,6 +319,12 @@ while true; do
     state=""
   fi
   if share_up; then
+    # sing-box 已经不在了：先把客户端从 sb0 摘出去再尝试重启，
+    # 否则 15 秒启动等待期间客户端会一直往死 sb0 里送包（黑网）。
+    if ! sb_up || ! ip link show sb0 >/dev/null 2>&1; then
+      clear_rules
+      state=""
+    fi
     if [ "$conf_changed" = 1 ] && sb_up; then
       log "· 分流配置变更，重启 sing-box"
       killall sing-box 2>/dev/null; sleep 2
@@ -359,5 +363,6 @@ while true; do
       state=down
     fi
   fi
-  sleep 10
+  # 共享生效时 2 秒一轮，sing-box 挂掉最迟 2 秒就撤规则；空闲时 10 秒够用。
+  if [ "$state" = up ]; then sleep 2; else sleep 10; fi
 done

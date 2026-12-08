@@ -31,6 +31,7 @@ const S = {
   lang: 'auto',
   theme: 'auto',
   st: null,
+  avail: null,          // 可用性快照（转发规则 / sing-box / VPN / 直连域名）
   dev: null,
   net: null,
   domAll: false,        // 域名列表默认只显示 Top10
@@ -158,9 +159,15 @@ function watchSystemTheme() {
 
 /* ------------------------------------------------------------------ 数据 -- */
 async function refreshStatus() {
-  if (!inManager) { S.st = parseKV(demoStatus()); paint(); return; }
-  const r = await A.api('status');
+  if (!inManager) {
+    S.st = parseKV(demoStatus());
+    S.avail = parseKV('relay=up\nsb=1234\nvpn=up\nifaces=wlan2 rndis0\nsplit=deepseek.com');
+    paint();
+    return;
+  }
+  const [r, a] = await Promise.all([A.api('status'), A.api('avail')]);
   S.st = parseKV(r);
+  S.avail = parseKV(a);
   paint();
 }
 
@@ -413,7 +420,7 @@ function statusView() {
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
     </div>
 
-
+    ${availCard()}
 
     ${ctrlCards()}`;
 }
@@ -435,6 +442,22 @@ function clientsBlock(raw) {
       ? html`${sect(t('邻居表'))}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
           .map((n) => kvRow(n[0], n[1] && n[1] !== '-' ? n[1] : '未解析'))}`
       : nothing}`;
+}
+
+function availCard() {
+  const a = S.avail;
+  if (!a || !a.relay) return nothing;
+  const ok = a.relay === 'up';
+  const relayTxt = ok ? t('转发中')
+    : (a.relay === 'idle' ? t('空闲') : (a.relay === 'stale' ? t('规则残留') : t('未运行')));
+  const vpnTxt = a.vpn === 'up' ? t('在线') : t('离线');
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</div>
+      ${kvRow(t('转发路径'), html`<span class="mono">${a.ifaces || '—'}</span>`)}
+      ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
+      ${kvRow(t('直连域名'), html`<span class="mono">${a.split || t('无')}</span>`)}
+    </div>`;
 }
 
 /* ================================================================ 视图：控制 -- */

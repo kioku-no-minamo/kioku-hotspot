@@ -39,6 +39,7 @@ TAG=autohs-vpn
 PREF_LAN=20400          # LAN 例外（客户端方向）：必须比 PREF_VPN 先命中
 PREF_LAN_SELF=12500     # LAN 例外（手机自己方向）：必须小于 Astrill 的 13000 才抢得过
 PREF_VPN=20500          # 必须小于系统 tethering 规则（21000）
+PREF_TUNSHARE=20450     # tunshare 自己的规则；它接管时 20500 只做直连兜底
 IP=/system/bin/ip
 IPT="/system/bin/iptables -w 5"     # -w：撞到 xtables 锁时等 5 秒，而不是直接失败
 IPT6="/system/bin/ip6tables -w 5"
@@ -146,6 +147,30 @@ vs_tblid() {
     [ -n "$id" ] && { echo "$id"; return 0; }
   fi
   return 1
+}
+
+# 非隧道的默认路由表（蜂窝/上行）：tunshare 接管转发时，20500 指向它做兜底。
+# 这样 tunshare 一停，客户端立刻回直连，而不是掉进没有 uid 的 tun0。
+vs_direct_tbl() {
+  $IP route show table all 2>/dev/null | awk '
+    $1 == "default" {
+      dev=""; tbl=""
+      for (i = 1; i <= NF; i++) {
+        if ($i == "dev") dev = $(i+1)
+        if ($i == "table") tbl = $(i+1)
+      }
+      if (dev ~ /^(rmnet|ccmni|wwan|pdp|seth)/ && tbl != "" && tbl !~ /^(tun|wg|ppp|tap)/) {
+        print tbl; exit
+      }
+    }'
+}
+
+# tunshare 守护是否还活着（pid 文件跨重启可能被复用，核 cmdline）
+vs_ts_alive() {
+  local p
+  p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare
 }
 
 # 探针源：热点网段里一个"非本机"地址（本机地址做源会让内核直接报 EINVAL）
@@ -316,6 +341,7 @@ vs_ins() {
 
 vs_apply() {
   local ifcs ifc tun tbl tblid dns net err dohip ndoh lans lans_all prox dnstgt
+  local dtbl dtblid ts_fb rtbl
 
   vs_lock || { vs_log "· lock busy, skipping this apply"; return 0; }
 
@@ -328,6 +354,17 @@ vs_apply() {
   tbl=$(vs_table "$tun")
   if [ -z "$tbl" ]; then vs_log "✗ $tun has no default-route table, skipping"; return 1; fi
   tblid=$(vs_tblid "$tbl") || tblid="$tbl"
+
+  # tunshare 在跑（或已经下发 20450）时，转发由它接管；20500 只保留为
+  # 「直连兜底」：tunshare 一停/一暂停，客户端直接回落蜂窝，而不是进
+  # 没有 uid 的 tun0 被 Astrill 丢弃。
+  dtbl=""
+  if vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:"; then
+    dtbl=$(vs_direct_tbl)
+    if [ -n "$dtbl" ]; then
+      dtblid=$(vs_tblid "$dtbl") || dtblid="$dtbl"
+    fi
+  fi
 
   dns=$(vs_dns "$tun")
 
@@ -352,11 +389,18 @@ vs_apply() {
     done
   fi
 
-  # ② 主规则：来自每个共享接口的流量都查 VPN 的表
+  # ② 主规则：来自每个共享接口的流量都查 VPN 的表；
+  #    tunshare 接管时改查直连表（20450 优先级更高，正常情况下不会走到这里）
+  ts_fb=0
   for ifc in $ifcs; do
-    err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$tblid" 2>&1) || {
+    rtbl="$tblid"
+    if [ -n "$dtblid" ] && { vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:.*iif $ifc"; }; then
+      rtbl="$dtblid"; ts_fb=1
+    fi
+    err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$rtbl" 2>&1) || {
       vs_log "✗ failed to install ip rule for $ifc: $err"; vs_remove; return 1; }
   done
+  [ "$ts_fb" = 1 ] && vs_log "· tunshare 接管转发；20500 已降级为直连兜底（$dtbl）"
 
   # ③ 防火墙：放行 + 反向回包 + 源 NAT（每个共享接口各一套）
   if ! $IPT -S tetherctrl_FORWARD >/dev/null 2>&1; then
