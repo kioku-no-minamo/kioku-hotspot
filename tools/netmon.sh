@@ -418,7 +418,8 @@ clash_hosts() {
   local host port body tmp
   host=${NETMON_CLASH%:*}; port=${NETMON_CLASH##*:}
   body=$(printf 'GET /connections HTTP/1.0\r\nHost: %s\r\n\r\n' "$host" \
-    | nc "$host" "$port" 2>/dev/null | head -c 500000)
+    | { if command -v timeout >/dev/null 2>&1; then timeout 2 nc "$host" "$port"; else nc "$host" "$port"; fi; } 2>/dev/null \
+    | head -c 500000)
   [ -n "$body" ] || return 0
   tmp="$DIR/.sb-hosts.new"
   printf '%s' "$body" | tr -d '\r\n' | awk '
