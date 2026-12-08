@@ -150,7 +150,7 @@ tick_flows() {
     BEGIN {
       nn = split(NETS, NETA, " ")
       ns = split(SELF, SELF_A, " ")
-      while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3]; last_a[a[1]] = a[4] + 0 }
+      while ((getline l < ST) > 0) { split(l, a, " "); last_t[a[1]] = a[2]; last_r[a[1]] = a[3]; last_a[a[1]] = a[4] + 0; nstate++ }
       close(ST)
       while ((getline l < DAY) > 0) { split(l, a, "\t"); dtx[a[1]] = a[2]; drx[a[1]] = a[3] }
       close(DAY)
@@ -190,8 +190,12 @@ tick_flows() {
       if (key in last_t) {
         if (ob >= last_t[key] && rb >= last_r[key]) { dt = ob - last_t[key]; dr = rb - last_r[key] }
         else { dt = ob; dr = rb }                  # conntrack 重建 → 计数归零，按新流算
+      } else if (nstate > 0) {
+        # 状态文件已有内容，这条流是两轮之间新建的：整段都发生在本轮区间内，
+        # 必须全量计入；否则「下载完就关」的短连接会被首见基线吞掉。
+        dt = ob; dr = rb
       }
-      # 第一次见到某条流：只落基线、不计增量，避免长连接把量级刷爆
+      # 状态文件为空 = netmon 首次启动/被清空：只落基线，避免把历史流量重算一遍
       cur_t[key] = ob; cur_r[key] = rb; seen[key] = 1
       dtx[peer] += dt; drx[peer] += dr
       ctx[src] += dt;  crx[src] += dr
