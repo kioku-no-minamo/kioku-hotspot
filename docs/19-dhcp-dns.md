@@ -51,3 +51,4 @@ DHCP_DNS_ADDR=192.168.1.1
 - 如果客户端使用 DoH/DoT 完全绕过 53，DNAT 和 option 6 都无效。
 
 ## 1.63 补充\n\n- 5353 只保留一个 dnsmasq：优先保留带 --server=/... 的 netmon 分流实例，杀掉直补旧实例；旧实例可能还指向已断开的 198.19.255.254，导致客户端 DNS 随机超时。\n
+## 1.64 补充\n\n- dns_alive / dns5353_alive 不只检查 PID/cmdline，还检查 UDP 5353 是否真的在 listen；dnsmasq 进程活着但没 bind 时会被重启。\n

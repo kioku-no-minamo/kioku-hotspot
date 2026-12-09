@@ -174,7 +174,8 @@ dns5353_alive() {
   p=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null)
   pid_alive "$p" dnsmasq && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
     | grep -q -- "--port=5353" \
-    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--listen-address=$ALIAS"
+    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--listen-address=$ALIAS" \
+    && { command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ':5353 ' || grep -qi ':14F1 ' /proc/net/udp 2>/dev/null; }
 }
 # 5353 只允许一个实例：优先保留带 --server=/... 国内分流的 netmon 实例，
 # 杀掉 stabilityd 直补的旧实例（旧实例可能还指着已断开的 Astrill DNS）。

@@ -295,7 +295,14 @@ dns_alive() {
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
   tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
-    | grep -q -- "dnsmasq.*--port=$NETMON_DNS_PORT"
+    | grep -q -- "dnsmasq.*--port=$NETMON_DNS_PORT" || return 1
+  # 进程活着不等于在监听：dnsmasq 可能卡在 bind/初始化。
+  if command -v ss >/dev/null 2>&1; then
+    ss -lun 2>/dev/null | grep -q ":$NETMON_DNS_PORT "
+  else
+    port_hex=$(printf '%04X' "$NETMON_DNS_PORT")
+    grep -qi ":$port_hex " /proc/net/udp 2>/dev/null
+  fi
 }
 
 dns_stop() {

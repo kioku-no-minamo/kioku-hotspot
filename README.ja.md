@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.64 | **DNS リスナー健康**：`dns_alive`/`dns5353_alive` は PID/cmdline だけでなく 5353 の UDP バインドを確認。プロセスは生きているが listen していない場合は再起動。1.63 の重複整理を補完 |
 | 1.63 | **DNS 重複インスタンス修正**：5353 は 1 つだけ。netmon の分流インスタンスを優先し、切断済み Astrill DNS を指す古い直補インスタンスを停止。VPN 切断後のクライアント DNS タイムアウトを修正 |
 | 1.62 | **DHCP DNS 配布**：`DHCP_DNS=1` で Android tether DNS / DHCP option 6 により `DHCP_DNS_ADDR`（既定 192.168.1.1）を配布。53 DNAT はフォールバックとして維持。USB のみでも同じ。WebUI にスイッチと状態行を追加 |
 | 1.61 | **PC/DeepSeek 分流修正**：dnsmasq は中国ドメイン（`deepseek.com` など）を 223.5.5.5 で解決。sb0 中継に MSS クランプ（MTU 1340）を追加。プローブ 5 秒・連続失敗 2 回・fail-open 10 秒遅延で遅い Astrill の誤判定を防止。重複 5353 resolver を整理 |
@@ -241,4 +242,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-09（v1.63）*
+*最終更新：2026-12-09（v1.64）*
