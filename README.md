@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.61 | **PC/DeepSeek split fixes**: dnsmasq split DNS for CN suffixes (`deepseek.com` etc. via 223.5.5.5), MSS clamp on the sb0 relay path (MTU 1340), 5 s probe timeout + 2 failures + 10 s fail-open grace so slow Astrill isn't treated as dead, duplicate 5353 resolver cleanup |
 | 1.60 | **Follow-up audit fixes**: USB-only DNS/LAN path (alias on USB, DNS proxy rebind), atomic daemon/tunshare locks, service-level daemon supervisor, adaptive 2 s healthy watchdog, sing-box Clash API check, MAC/IP/port validation + newline-safe appends, captive portal nc backoff, WebUI live-log timer/busy overlay, docs/config-example sync |
 | 1.59 | **Audit hardening**: fixed the dead geofence `live` branch and missing fresh-install `config.conf`; no-VPN (`absent`) no longer flaps `20450`; auto-detect `tun/wg/ppp/tap`; only manage our own sing-box; rebind DNS when the AP address changes; ordered restart/uninstall; WebUI confirm dialog and shell-safe config quoting |
 | 1.58 | **Battery hotfix**: the 5354 cellular DNS instance could spin at 100% CPU because dnsmasq 2.51 treats stdin EOF as readable. It now starts with a write-open FIFO (same as netmon 5353) and has a 3-second CPU watchdog; spinning instances are restarted and recorded as `dns_cell_spin` |
@@ -245,4 +246,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.60)*
+*Last updated: 2026-12-09 (v1.61)*

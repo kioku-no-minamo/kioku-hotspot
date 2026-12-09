@@ -178,8 +178,17 @@ sh /data/adb/modules/auto_hotspot/tools/stability-test.sh --yes
 > 快速失败切换的边界：只保证“客户端不静默黑洞 + 国内直连兜底”；
 > 手机自己的 Android resolver、Astrill 服务器本身、物理链路不在模块控制范围内。
 
-## 5. 运维
+## 4.4 DNS 分流与 MSS（1.61）
 
+- 5353 的 dnsmasq 默认上游是隧道 DNS；`SPLIT_DIRECT` + 内置 `cn-domains.txt`
+  中的后缀用 `VPN_SHARE_DNS_CN`（默认 `223.5.5.5`）解析。这样 `api.deepseek.com`
+  不会拿到 Astrill 代理侧地址，随后 `cn` 直连不会超时。
+- sb0 的 MTU 是 1340；tunshare 对客户端 → sb0 的 SYN 统一压到 MSS 1300。
+  没有这条规则时表现为 TCP 443 能握手、TLS 大包卡死。
+- 健康探测 `--max-time 5`、连续失败阈值 2、down 后 10 秒才 fail-open；
+  慢速 Astrill 不再被单次 2 秒超时误判。
+
+## 5. 运维
 ```sh
 # 状态
 ip rule | grep 20450

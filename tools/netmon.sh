@@ -37,6 +37,7 @@ MODDIR=$(cd "${0%/*}/.." && pwd)
 : "${NETMON_DNS_PORT:=5353}"
 : "${NETMON_SNIFF:=1}"          # 1 = 用 sing-box Clash API 的 SNI 补域名
 : "${NETMON_CLASH:=127.0.0.1:9090}"
+: "${VPN_SHARE_DNS_CN:=223.5.5.5}"  # 国内域名用这个 DNS（走蜂窝）
 
 DIR=/data/local/tmp/ah_net
 ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
@@ -46,6 +47,7 @@ DNSPID="$DIR/dns.pid"
 DNSOFF="$DIR/dns.off"
 DNSUP="$DIR/dns.up"
 DNSADDR="$DIR/dns.addr"
+DNSSPLIT="$DIR/dns.split"
 VPNSTATE=/data/local/tmp/auto_hotspot.vpn
 LOG=/data/local/tmp/auto_hotspot.log
 
@@ -308,7 +310,7 @@ dns_stop() {
     kill "$p" 2>/dev/null && killed=1
   done
   dns_flush_rules
-  rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR"
+  rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
   [ "$killed" = "1" ] && log "dns proxy stopped"
   return 0
 }
@@ -316,15 +318,41 @@ dns_stop() {
 
 # 起一台 dnsmasq（stdin 用「写端常开但没数据」的 FIFO，避免 100% CPU 空转）。
 # dnsmasq 2.51 前台模式会把 stdin 放进 select 集：/dev/null 会立刻 EOF→空转。
+# 国内域名的 dnsmasq 分流参数。SPLIT_DIRECT + 内置 cn-domains.txt。
+dns_split_domains() {
+  local f="${SPLIT_CN_LIST_FILE:-$MODDIR/conf/cn-domains.txt}"
+  {
+    printf '%s\n' "$SPLIT_DIRECT" | tr ',' '\n'
+    [ "${SPLIT_CN_LIST:-1}" = "1" ] && [ -f "$f" ] && grep -vE '^[[:space:]]*(#|$)' "$f"
+  } | tr 'A-Z' 'a-z' | tr -d ' \r\t' \
+    | sed 's/^\*\.//; s/^\.//' \
+    | grep -E '^[a-z0-9][a-z0-9.-]*$' | sort -u
+}
+dns_split_args() {
+  local d
+  for d in $(dns_split_domains); do
+    printf -- '--server=/%s/%s#53 ' "$d" "${VPN_SHARE_DNS_CN:-223.5.5.5}"
+  done
+}
+dns_split_sig() {
+  local f="${SPLIT_CN_LIST_FILE:-$MODDIR/conf/cn-domains.txt}"
+  printf '%s|%s|%s' "$SPLIT_DIRECT" "${SPLIT_CN_LIST:-1}" "$(stat -c '%Y:%s' "$f" 2>/dev/null)"
+}
+
 dns_spawn() { # $1=listen addr  $2=upstream
   : > "$DNSLOG"
   echo 0 > "$DNSOFF"
   [ -p "$DNSFIFO" ] || { rm -f "$DNSFIFO"; mkfifo "$DNSFIFO" 2>/dev/null; }
   chmod 600 "$DNSFIFO" 2>/dev/null
+  # 国内域名单独走国内 DNS：Astrill 的 DNS 会把 deepseek 等解析到
+  # 代理侧地址，随后 cn 直连就会超时。dnsmasq 的 /domain/server 规则
+  # 只覆盖匹配后缀，其余仍走隧道 DNS。
+  local split_args
+  split_args=$(dns_split_args)
   # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
   /system/bin/dnsmasq --no-daemon --port="$NETMON_DNS_PORT" \
       --listen-address="$1" --bind-interfaces --no-resolv \
-      --server="$2#53" --cache-size=1000 --log-queries --user=root \
+      --server="$2#53" $split_args --cache-size=1000 --log-queries --user=root \
       0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
   echo "$!" > "$DNSPID"
 }
@@ -381,20 +409,24 @@ dns_start() {
   rm -f "$DIR/dns.err"
   [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
   oldaddr=$(cat "$DNSADDR" 2>/dev/null)
-  # 上游或热点地址变了都要重启：AP 重建后地址会变，dnsmasq 仍监听旧地址
-  # 会让客户端 DNS 全部黑掉（历史故障）。
+  split_sig=$(dns_split_sig)
+  oldsplit=$(cat "$DNSSPLIT" 2>/dev/null)
+  # 上游、热点地址、国内域名分流表任一变化都要重启。
   if dns_alive; then
-    [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && return 0
+    [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && [ "$oldsplit" = "$split_sig" ] && return 0
     kill "$(cat "$DNSPID")" 2>/dev/null
     sleep 1
   fi
+  # 没有认领的 5353 进程（例如 stabilityd 的直补实例）也要收掉，
+  # 否则两个 dnsmasq 会同时 bind 5353，查询随机命中错误的 resolver。
+  for p in $(dns_procs); do kill "$p" 2>/dev/null; done
   rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
   dns_spawn "$addr" "$up"; sleep 1
   # 起不来就别插规则：规则在而代理死 = 热点里所有客户端 DNS 全挂
   if ! dns_alive; then
     log "dns proxy failed to start (upstream $up), no rules installed"
-    rm -f "$DNSPID" "$DNSUP"
+    rm -f "$DNSPID" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
     dns_flush_rules
     return 0
   fi
@@ -406,13 +438,14 @@ dns_start() {
     dns_spawn "$addr" "$up"; sleep 1
     if ! dns_alive; then
       log "dns proxy failed to restart (upstream $up), no rules installed"
-      rm -f "$DNSPID" "$DNSUP"
+      rm -f "$DNSPID" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
       dns_flush_rules
       return 0
     fi
   fi
   echo "$up" > "$DNSUP"
   echo "$addr" > "$DNSADDR"
+  echo "$split_sig" > "$DNSSPLIT"
   # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
   dns_flush_rules
   iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \

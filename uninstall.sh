@@ -46,6 +46,10 @@ iptables -w 5 -S FORWARD 2>/dev/null \
   | grep -F -- '--comment tunshare' \
   | sed 's/^-A /-D /' \
   | while read -r line; do iptables -w 5 $line 2>/dev/null; done
+iptables -w 5 -t mangle -S FORWARD 2>/dev/null \
+  | grep -F -- '--comment tunshare' \
+  | sed 's/^-A /-D /' \
+  | while read -r line; do iptables -w 5 -t mangle $line 2>/dev/null; done
 for i in wlan2 rndis0 usb0 ncm0; do
   iptables -w 5 -D FORWARD -i "$i" -o sb0 -j ACCEPT 2>/dev/null
   iptables -w 5 -D FORWARD -i sb0 -o "$i" -j ACCEPT 2>/dev/null

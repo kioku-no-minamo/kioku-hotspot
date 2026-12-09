@@ -374,6 +374,12 @@ apply_rules() {
       || iptables -w 5 -I FORWARD 1 -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT
     iptables -w 5 -C FORWARD -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT 2>/dev/null \
       || iptables -w 5 -I FORWARD 1 -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT
+    # 客户端 → sb0 的 SYN 必须压 MSS：sb0 MTU 1340，客户端按 1500 发的
+    # 大 TLS 包会被丢，表现为 TCP 443 能连、TLS 卡死。
+    iptables -w 5 -t mangle -C FORWARD -i "$i" -o sb0 -p tcp \
+      --tcp-flags SYN,RST SYN -m comment --comment tunshare -j TCPMSS --set-mss 1300 2>/dev/null \
+      || iptables -w 5 -t mangle -I FORWARD 1 -i "$i" -o sb0 -p tcp \
+        --tcp-flags SYN,RST SYN -m comment --comment tunshare -j TCPMSS --set-mss 1300 2>/dev/null
   done
   return 0
 }
@@ -387,6 +393,8 @@ clear_rules() {
   # 按注释清，接口名变了/USB 拔了也能收干净
   iptables -w 5 -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
     | while read -r line; do iptables -w 5 $line 2>/dev/null; done
+  iptables -w 5 -t mangle -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
+    | while read -r line; do iptables -w 5 -t mangle $line 2>/dev/null; done
   # 兼容 1.45 及以前的无注释规则（只在升级/接口变化时命中，失败无所谓）
   for i in $IFACES wlan2 rndis0 usb0 ncm0; do
     [ -n "$i" ] || continue
@@ -478,6 +486,15 @@ path_gate() {
       if [ -n "$hstate" ] && [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le 10 ]; then
         case "$hstate" in
           up) clear_failopen; return 0 ;;
+          down)
+            # 慢速隧道短暂 down 时先保留中转；stabilityd 超过延迟会写
+            # FAILOPEN，届时这里才暂停，避免 PC 被每几秒切断。
+            if [ -f "$FAILOPEN" ]; then
+              PAUSE_WHY="VPN 已持续异常（fail-open）"
+              return 1
+            fi
+            return 0
+            ;;
           *)
             set_failopen
             PAUSE_WHY="VPN 健康状态=$hstate（${hwhy:-无详情}）"

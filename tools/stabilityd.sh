@@ -29,13 +29,14 @@ ALIAS=192.168.1.1
 VIF=""
 DNS_FALLBACK=223.5.5.5
 SB_PATH_PROBE=1
-SB_PATH_PROBE_FAILS=1
+SB_PATH_PROBE_FAILS=2
 PROXY_PKG=""
 PROXY_RESTART_ON_STALE=0
 
 PROBE_TS=0
 FAILS=0
 OKS=0
+DOWN_SINCE=0
 SB_API_TS=0
 SB_API_OK=1
 HEALTH_STATE=""
@@ -67,7 +68,7 @@ event() {
 read_cfg() {
   # 重置默认值，避免 WebUI 删除键后继续使用上一轮的值。
   SB_PATH_PROBE=1
-  SB_PATH_PROBE_FAILS=1
+  SB_PATH_PROBE_FAILS=2
   PROXY_PKG=""
   PROXY_RESTART_ON_STALE=0
   VPN_SHARE_IFACE=""
@@ -89,9 +90,10 @@ read_cfg() {
     ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
   esac
   SB_PATH_PROBE=${SB_PATH_PROBE:-1}
-  SB_PATH_PROBE_FAILS=${SB_PATH_PROBE_FAILS:-1}
-  case "$SB_PATH_PROBE_FAILS" in ''|*[!0-9]*) SB_PATH_PROBE_FAILS=1 ;; esac
-  [ "$SB_PATH_PROBE_FAILS" -ge 1 ] 2>/dev/null || SB_PATH_PROBE_FAILS=1
+  SB_PATH_PROBE_FAILS=${SB_PATH_PROBE_FAILS:-2}
+  SB_FAILOPEN_DELAY=${SB_FAILOPEN_DELAY:-10}
+  case "$SB_PATH_PROBE_FAILS" in ''|*[!0-9]*) SB_PATH_PROBE_FAILS=2 ;; esac
+  [ "$SB_PATH_PROBE_FAILS" -ge 1 ] 2>/dev/null || SB_PATH_PROBE_FAILS=2
   PROXY_PKG=${PROXY_PKG:-}
   PROXY_RESTART_ON_STALE=${PROXY_RESTART_ON_STALE:-0}
 }
@@ -390,7 +392,7 @@ probe_vpn() {
   fi
   ok=0; code=""; why=""
   for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
-    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 2 "$url" 2>/dev/null)
+    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)
     why="$why ${url##*/}=${code:-timeout}"
     case "$code" in
       2??|3??|401|403|404) ok=1; break ;;
@@ -423,6 +425,10 @@ write_health() {
   if [ "${HEALTH_STATE:-}" != "${LAST_HEALTH:-}" ]; then
     event "vpn_${HEALTH_STATE:-unknown}"
     LAST_HEALTH=$HEALTH_STATE
+    case "$HEALTH_STATE" in
+      down) : ;;
+      *) DOWN_SINCE=0 ;;
+    esac
     [ "$HEALTH_STATE" = "down" ] && maybe_restart_proxy
   fi
 }
@@ -530,7 +536,14 @@ while true; do
 
   need=0
   case "${HEALTH_STATE:-}" in
-    down|"") need=1 ;;
+    down)
+      now=$(date +%s)
+      [ "$DOWN_SINCE" = 0 ] && DOWN_SINCE=$now
+      # Astrill/慢速隧道一次 5 秒探测失败不等于死；先保留中转，
+      # 连续 down 超过 SB_FAILOPEN_DELAY 才撤 20450，避免 PC 每几秒断一次。
+      [ $((now - DOWN_SINCE)) -ge "${SB_FAILOPEN_DELAY:-10}" ] && need=1
+      ;;
+    "") need=1 ;;
   esac
   [ "$ts_ok" = 0 ] || [ "$sb_ok" = 0 ] && need=1
   need_dns=0
