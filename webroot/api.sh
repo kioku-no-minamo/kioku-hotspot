@@ -107,6 +107,15 @@ do_status() {
   kv vpn_iface "$tun"
   [ -f "$T/auto_hotspot.vpn" ] && kv vpn_state "$(cat "$T/auto_hotspot.vpn" 2>/dev/null)" || kv vpn_state ""
 
+  # ---- DHCP DNS 下发 ----
+  df=$(sed -n 's/^DHCP_DNS=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$df" ] || df=1
+  da=$(sed -n 's/^DHCP_DNS_ADDR=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$da" ] || da=192.168.1.1
+  kv dhcp_dns "$df"
+  kv dhcp_addr "$da"
+  [ -f "$T/ah_dhcpdns.on" ] && kv dhcp_state on || kv dhcp_state off
+
   # ---- 配置 / 日志元信息 ----
   kv cfg_mtime "$(stat -c %Y "$CFG" 2>/dev/null)"
   kv log_lines "$(num "$(wc -l < "$LOG" 2>/dev/null)" 0)"

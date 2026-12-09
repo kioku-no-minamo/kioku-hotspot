@@ -39,6 +39,7 @@ OKS=0
 DOWN_SINCE=0
 SB_API_TS=0
 SB_API_OK=1
+DHCPDNS_TS=0
 HEALTH_STATE=""
 HEALTH_CODE=""
 HEALTH_WHY=""
@@ -552,6 +553,12 @@ while true; do
     *) need_dns=1 ;;
   esac
   [ "$d53" = 0 ] && alias_up && need_dns=1
+
+  # Tethering 重建会覆盖 netd tether DNS；每 5 秒重放一次 DHCP option6。
+  if [ $((now - DHCPDNS_TS)) -ge 5 ]; then
+    DHCPDNS_TS=$now
+    [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
+  fi
 
   if [ "$need" = 1 ]; then
     failopen_on

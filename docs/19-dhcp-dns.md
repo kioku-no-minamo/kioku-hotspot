@@ -1,0 +1,51 @@
+# DHCP option 6 DNS 下发（1.62）
+
+## 目标
+
+热点/USB 客户端通过 DHCP 直接拿到模块的 DNS 地址（默认 `192.168.1.1`），
+同时保留 53 端口 DNAT，防止客户端自带静态 DNS 绕过。
+
+## 实现
+
+Android 16 的 tether DNS 由 netd 管理，`ndc tether dns set` 会设置
+DHCP option 6 的 forwarder：
+
+```sh
+ndc tether dns set 0 192.168.1.1
+```
+
+模块在 `tools/dhcpdns.sh` 中做三件事：
+
+1. 热点/USB 接口出现时设置 `DHCP_DNS_ADDR`（默认 `192.168.1.1`）；
+2. 每 5 秒重放一次，防止 Tethering 重建后覆盖回 upstream；
+3. 关闭/卸载时恢复下发前的 upstream tether DNS。
+
+`daemon.sh`、`stabilityd.sh`、`service.sh` 和 `uninstall.sh` 都已接入。
+PC 真机验证：DHCP 租约 DNS = `192.168.1.1`，YouTube/DeepSeek 正常。
+
+## 与 DNAT 的关系
+
+- DHCP option 6：客户端主动把 DNS 指向 `192.168.1.1`；
+- 53 DNAT：无论客户端用 DHCP DNS、`223.5.5.5`、`8.8.8.8` 还是静态 DNS，
+  都会被 `-i wlan2/rndis0 --dport 53` 改写到本机 DNS 代理。
+
+两层同时存在，DHCP 只是让客户端少走一次改写，DNAT 是绕过兜底。
+
+## 配置
+
+```ini
+DHCP_DNS=1
+DHCP_DNS_ADDR=192.168.1.1
+```
+
+- `DHCP_DNS=0`：恢复系统原 tether DNS；已连接的客户端可能需要重新
+  DHCP/重连热点后才会刷新 option 6。
+- `DHCP_DNS_ADDR` 必须是客户端可达、且模块 DNS 在监听的地址；
+  默认别名 `192.168.1.1`。
+
+## 限制
+
+- 系统 Tethering 重启/DHCP 参数刷新由 Android 控制，模块只能重放，
+  不能强制已连接客户端立即续租；
+- 关闭后旧租约仍可能保留旧 DNS 到续租为止；
+- 如果客户端使用 DoH/DoT 完全绕过 53，DNAT 和 option 6 都无效。

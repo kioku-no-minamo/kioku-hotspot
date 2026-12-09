@@ -26,6 +26,7 @@ TUNSHARE_PID=/data/local/tmp/tunshare.pid
 PROXY_KA_SH="$MODDIR/tools/proxy_keepalive.sh"    # 代理应用保活（默认关闭）
 PROXY_KA_PID=/data/local/tmp/auto_hotspot.proxyka.pid
 STABILITY_SH="$MODDIR/tools/stabilityd-guard.sh"    # 1.55/1.56 稳定性进程树父监督
+DHCPDNS_SH="$MODDIR/tools/dhcpdns.sh"             # DHCP option6 DNS 下发
 STABILITY_PID=/data/local/tmp/stabilityd.guard.pid
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
@@ -338,6 +339,7 @@ VPN_SHARE_SH="$MODDIR/vpnshare.sh"
 NOTIFY_SH="$MODDIR/tools/notify.sh"        # 常驻通知（Termux:API），失败不影响守护
 vpn_ensure()   { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" ensure   >/dev/null 2>&1; }
 vpn_teardown() { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" teardown >/dev/null 2>&1; }
+dhcp_dns_guard() { [ -x "$DHCPDNS_SH" ] && sh "$DHCPDNS_SH" ensure >/dev/null 2>&1; }
 
 # ---------------- 可选功能（默认关闭，未启用时不产生任何副作用） ----------------
 clients_apply() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; }
@@ -784,6 +786,7 @@ enable_hotspot() {
     clients_apply
     portfwd_apply
     vpn_ensure
+    dhcp_dns_guard
     log "✓ hotspot enabled (marked as opened by this script)"
     log_group act "ours" "· hotspot state: opened by this script"
   else
@@ -793,6 +796,7 @@ enable_hotspot() {
     if [ -n "$(share_ifaces)" ]; then
       apply_alias
       vpn_ensure
+      dhcp_dns_guard
     fi
   fi
 }
@@ -1029,6 +1033,7 @@ printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 
 proxyka_guard
 stabilityd_guard
+dhcp_dns_guard
 
 [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
 
@@ -1044,6 +1049,7 @@ while true; do
 
   proxyka_guard
 stabilityd_guard
+  dhcp_dns_guard
 
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
   if [ -f "$FORCE_FILE" ]; then
@@ -1067,6 +1073,7 @@ stabilityd_guard
     if [ -n "$(share_ifaces)" ]; then
       apply_alias
       vpn_ensure
+      dhcp_dns_guard
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
   stats_tick
@@ -1169,6 +1176,7 @@ stabilityd_guard
     clients_apply
     portfwd_apply
     vpn_ensure
+    dhcp_dns_guard
   else
     vpn_teardown
   fi

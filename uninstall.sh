@@ -12,6 +12,8 @@ LOG=/data/local/tmp/auto_hotspot.log
 [ -f "$MODDIR/tools/stabilityd.sh" ] && sh "$MODDIR/tools/stabilityd.sh" stop >/dev/null 2>&1
 [ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
 [ -f "$MODDIR/tools/proxy_keepalive.sh" ] && sh "$MODDIR/tools/proxy_keepalive.sh" stop >/dev/null 2>&1
+# 恢复 DHCP option6 的 original upstream DNS
+[ -f "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" stop >/dev/null 2>&1
 
 # 2) 停 daemon，再停 tunshare 与 sing-box
 if [ -f "$MODDIR/tools/killdaemon.sh" ]; then

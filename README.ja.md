@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.62 | **DHCP DNS 配布**：`DHCP_DNS=1` で Android tether DNS / DHCP option 6 により `DHCP_DNS_ADDR`（既定 192.168.1.1）を配布。53 DNAT はフォールバックとして維持。USB のみでも同じ。WebUI にスイッチと状態行を追加 |
 | 1.61 | **PC/DeepSeek 分流修正**：dnsmasq は中国ドメイン（`deepseek.com` など）を 223.5.5.5 で解決。sb0 中継に MSS クランプ（MTU 1340）を追加。プローブ 5 秒・連続失敗 2 回・fail-open 10 秒遅延で遅い Astrill の誤判定を防止。重複 5353 resolver を整理 |
 | 1.60 | **監査フォローアップ**：USB のみの DNS/LAN 経路（USB に別名、DNS プロキシ再バインド）、daemon/tunshare の原子的ロック、service による daemon 監視、健全時 2 秒の適応ポーリング、sing-box Clash API チェック、MAC/IP/ポート検証と安全な追記、portal nc バックオフ、WebUI ライブログ/ビジーオーバーレイ、ドキュメント同期 |
 | 1.59 | **監査強化**：地理フェンスの `live` 死分岐と新規インストール時の `config.conf` 欠落を修正。VPN なし（absent）で 20450 を毎秒撤去/再追加しない。tun/wg/ppp/tap を自動検出。自モジュールの sing-box のみ管理。AP アドレス変更時に DNS を再生成。再起動/アンインストール順序、WebUI 確認ダイアログと設定の shell エスケープを修正 |
@@ -239,4 +240,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-09（v1.61）*
+*最終更新：2026-12-09（v1.62）*

@@ -311,6 +311,9 @@ async function saveCfg(restart) {
   }
   const fb = String(editedVal('VPN_SHARE_DNS_FALLBACK', '')).trim();
   if (fb && !/^(\d{1,3}\.){3}\d{1,3}$/.test(fb)) return snack('DNS 兜底地址格式不对');
+  const dhcpOn = String(editedVal('DHCP_DNS', '1')).trim() === '1';
+  const dhcpAddr = String(editedVal('DHCP_DNS_ADDR', '192.168.1.1')).trim();
+  if (dhcpOn && !/^(\d{1,3}\.){3}\d{1,3}$/.test(dhcpAddr)) return snack('下发的 DNS 地址格式不对');
   const text = buildConfig();
   busyOn('写入配置…');
   let r;
@@ -505,12 +508,16 @@ function availCard() {
   const splitTxt = nsplit > 0
     ? `${nsplit} ${t('个后缀')}${a.split ? ' · ' + a.split : ''}`
     : (a.split || t('无'));
+  const dhcpOn = (S.st && S.st.dhcp_dns === '1') || false;
+  const dhcpState = S.st ? S.st.dhcp_state : 'off';
+  const dhcpTxt = !dhcpOn ? t('关闭') : (dhcpState === 'on' ? t('已下发') : t('待下发'));
   return html`
     <div class="card">
       <div class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</div>
       ${kvRow(t('转发路径'), html`<span class="mono">${a.ifaces || '—'}</span>`)}
       ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
       ${kvRow(t('直连域名'), html`<span class="mono">${splitTxt}</span>`)}
+      ${kvRow(t('DNS 下发'), html`${badge(dhcpState === 'on' && dhcpOn ? 'ok' : 'bad', dhcpTxt)} <span class="mono">${S.st && S.st.dhcp_addr || '—'}</span>`)}
     </div>`;
 }
 

@@ -64,3 +64,7 @@
 - WebUI smoke 通过。
 - 设备端 `smoke.sh --live` 在部署后复跑。
 - 重点真机复现：无 VPN 时 20450 不再抖动；`restart.sh` 不误杀；卸载顺序；地理围栏 live 分支。
+
+
+## 1.62 DHCP DNS\n\n- 通过 
+dc tether dns set 0 <addr> 设置 tether forwarder；PC 实测 DHCP option6 拿到 192.168.1.1。\n- DHCP_DNS=1、DHCP_DNS_ADDR=192.168.1.1 默认开启；关闭时恢复原 upstream（可能需要重连热点后 DHCP 参数才刷新）。\n- 53 DNAT 保留为静态 DNS 兜底；USB-only 使用同一 tether forwarder。\n
