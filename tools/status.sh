@@ -3,7 +3,12 @@
 PIDF=/data/local/tmp/auto_hotspot.pid
 echo "== 实例 =="
 PID=$(cat "$PIDF" 2>/dev/null)
-if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then echo "运行中，PID $PID"; else echo "未运行"; fi
+if [ -n "$PID" ] && [ -d "/proc/$PID" ] \
+   && tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; then
+  echo "运行中，PID $PID"
+else
+  echo "未运行"
+fi
 echo "== 电池 =="
 echo "  $(cat /sys/class/power_supply/battery/status 2>/dev/null) / $(cat /sys/class/power_supply/battery/capacity 2>/dev/null)%"
 echo "== 热点 =="

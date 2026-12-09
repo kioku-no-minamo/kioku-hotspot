@@ -45,6 +45,7 @@ DNSLOG="$DIR/dns.log"
 DNSPID="$DIR/dns.pid"
 DNSOFF="$DIR/dns.off"
 DNSUP="$DIR/dns.up"
+DNSADDR="$DIR/dns.addr"
 VPNSTATE=/data/local/tmp/auto_hotspot.vpn
 LOG=/data/local/tmp/auto_hotspot.log
 
@@ -219,7 +220,9 @@ dns_upstream() {
   # tunshare 判定 VPN 数据面异常时会写这个标记；此时 DNS 必须走蜂窝兜底，
   # 不能再把客户端查询送进已经死掉的 VPN DNS。
   if [ -f /data/local/tmp/tunshare.failopen ]; then
-    echo "${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
+    local fb="${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
+    echo "$fb" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || fb=223.5.5.5
+    echo "$fb"
     return 0
   fi
   # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
@@ -282,7 +285,8 @@ dns_alive() {
   p=$(cat "$DNSPID" 2>/dev/null)
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
-  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'dnsmasq'
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
+    | grep -q -- "dnsmasq.*--port=$NETMON_DNS_PORT"
 }
 
 dns_stop() {
@@ -297,7 +301,7 @@ dns_stop() {
     kill "$p" 2>/dev/null && killed=1
   done
   dns_flush_rules
-  rm -f "$DNSFIFO" "$DNSUP"
+  rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR"
   [ "$killed" = "1" ] && log "dns proxy stopped"
   return 0
 }
@@ -369,10 +373,13 @@ dns_start() {
   fi
   rm -f "$DIR/dns.err"
   [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
-  # 上游变了（VPN 开关）→ 重启代理
+  oldaddr=$(cat "$DNSADDR" 2>/dev/null)
+  # 上游或热点地址变了都要重启：AP 重建后地址会变，dnsmasq 仍监听旧地址
+  # 会让客户端 DNS 全部黑掉（历史故障）。
   if dns_alive; then
-    [ "$want" = "$up" ] && return 0
+    [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && return 0
     kill "$(cat "$DNSPID")" 2>/dev/null
+    sleep 1
   fi
   rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
@@ -398,6 +405,7 @@ dns_start() {
     fi
   fi
   echo "$up" > "$DNSUP"
+  echo "$addr" > "$DNSADDR"
   # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
   dns_flush_rules
   iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \

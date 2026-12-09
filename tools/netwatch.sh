@@ -7,6 +7,12 @@ LOG=/data/local/tmp/auto_hotspot.log
 PIDF=/data/local/tmp/netwatch.pid
 TABLE=2001
 PREF=20450
+FALLBACK_DNS=223.5.5.5
+
+read_cfg() {
+  [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+  FALLBACK_DNS=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
+}
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [netwatch] $*" >> "$LOG"; }
 
@@ -39,14 +45,19 @@ clear_all() {
   while ip rule del pref "$PREF" 2>/dev/null; do :; done
   ip route flush table "$TABLE" 2>/dev/null
   [ -f /data/local/tmp/tunshare.failopen ] \
-    || printf 'dns=223.5.5.5 cell=%s\n' "$(ip route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"&&$(i+1)~/^(rmnet|ccmni|wwan|pdp)/){print $(i+1);exit}}')" \
+    || printf 'dns=%s cell=%s\n' "$FALLBACK_DNS" "$(ip route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"&&$(i+1)~/^(rmnet|ccmni|wwan|pdp)/){print $(i+1);exit}}')" \
        > /data/local/tmp/tunshare.failopen
   log "共享接口全部消失，已撤 $PREF/$TABLE"
 }
 
 if [ "${1:-}" = "stop" ]; then
   p=$(cat "$PIDF" 2>/dev/null)
-  [ -n "$p" ] && kill "$p" 2>/dev/null
+  if [ -n "$p" ]; then
+    for c in $(pgrep -P "$p" 2>/dev/null); do kill "$c" 2>/dev/null; done
+    kill "$p" 2>/dev/null
+    # netwatch 由 setsid 启动，负 PID 结束整个进程组（含 ip monitor/while）
+    kill -TERM -- "-$p" 2>/dev/null
+  fi
   rm -f "$PIDF"
   exit 0
 fi
@@ -60,9 +71,10 @@ if [ -f "$PIDF" ]; then
 fi
 echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
-trap 'rm -f "$PIDF"; exit 0' TERM INT
+trap 'for c in $(pgrep -P $$ 2>/dev/null); do kill "$c" 2>/dev/null; done; rm -f "$PIDF"; exit 0' TERM INT
 log "启动（ip monitor link）"
 
+read_cfg
 ip monitor link 2>/dev/null | while read -r _line; do
   for i in $(ip rule 2>/dev/null | awk '/^20450:/ { for (n=1; n<=NF; n++) if ($n == "iif") { print $(n+1); break } }' | sort -u); do
     if ! iface_up "$i"; then

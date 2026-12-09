@@ -162,7 +162,7 @@ SPLIT_CN_LIST=1
 # 并把代理进程 oom_score_adj 降到 -700；不会禁用任何厂商清后台服务。
 # 会增加待机耗电；ColorOS/小米等的自启动、后台运行、电池不优化仍需手动设置。
 PROXY_KEEPALIVE=0
-# 开启时必填：只填一个已安装的代理应用包名，例如 com.astrill.astrillvpn
+# 开启保活或假死重启时必填：只填一个已安装的代理应用包名，例如 com.astrill.astrillvpn
 PROXY_PKG=""
 # 1 = 进程消失约 10 秒后尝试 monkey 拉起（可能弹 UI，且不保证 VPN 自动重连）
 PROXY_RESTART=0

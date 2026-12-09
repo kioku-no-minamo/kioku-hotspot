@@ -46,8 +46,8 @@ st_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null | head -1; }
 # every AP-type interface that is UP, one per line
 ap_ifaces() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | cut -d: -f2 | tr -d ' '
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' '
 }
 
 # framework-owned AP (anything matching ap_iface() that is not ours)

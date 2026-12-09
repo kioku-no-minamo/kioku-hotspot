@@ -32,7 +32,9 @@ WebUI：**配置 → 代理应用保活**。开启但包名为空/格式不对�
 
 `oom_score_adj` 不回写：系统本来就会按进程状态不断调整，强行回写没有意义。
 
-## 17.3 自动拉起（单独开关，默认关）`PROXY_RESTART=1` 时，进程消失约 10 秒后执行：
+## 17.3 自动拉起（单独开关，默认关）
+
+`PROXY_RESTART=1` 时，进程消失约 10 秒后执行：
 
 ```sh
 monkey -p <pkg> -c android.intent.category.LAUNCHER 1

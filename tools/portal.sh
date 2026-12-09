@@ -20,8 +20,8 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] [portal] $*" >> "$LOG"; }
 ap_ip() {
   local ifc
   ifc=$(ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' ')
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' ')
   [ -z "$ifc" ] && return 1
   local want a addrs
   want=${PHONE_ALIAS_IP:-192.168.1.1}
@@ -45,7 +45,10 @@ build_resp() {
 }
 
 running() {
-  [ -f "$PID" ] && [ -d "/proc/$(cat "$PID" 2>/dev/null)" ]
+  local p
+  p=$(cat "$PID" 2>/dev/null)
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'ah_portal.run'
 }
 
 start() {
@@ -77,13 +80,15 @@ stop() {
   # 幂等且静默：本来就没在跑的时候什么都不做、不写日志。
   # 守护每轮轮询都会经过 clients.sh 的 clear 路径调一次本脚本，
   # 原先无条件 log 会让日志每 30 秒多一条 "stopped"，真事件全被埋掉。
-  local was=0 p
+  local was=0 p old
   [ -f "$PID" ] && was=1
   rm -f "$RUN"
-  if [ -f "$PID" ]; then
-    kill "$(cat "$PID")" 2>/dev/null
+  old=$(cat "$PID" 2>/dev/null)
+  if [ -n "$old" ] && [ -d "/proc/$old" ] \
+     && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q 'ah_portal.run'; then
+    kill "$old" 2>/dev/null
     sleep 0.3
-    kill -9 "$(cat "$PID")" 2>/dev/null
+    kill -9 "$old" 2>/dev/null
   fi
   # 清掉可能残留的 nc 监听（仅本端口）
   for p in $(pidof nc 2>/dev/null); do

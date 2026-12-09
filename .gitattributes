@@ -1,0 +1,14 @@
+# Shell scripts and data are consumed on Android; Windows checkouts must not
+# turn them into CRLF (mksh treats the trailing \r as part of the command).
+*.sh       text eol=lf
+*.conf     text eol=lf
+*.txt      text eol=lf
+*.json     text eol=lf
+*.js       text eol=lf
+*.css      text eol=lf
+*.html     text eol=lf
+*.md       text eol=lf
+*.prop     text eol=lf
+*.allow    text eol=lf
+*.apk      binary
+*.dex      binary

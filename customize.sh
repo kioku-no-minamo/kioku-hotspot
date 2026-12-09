@@ -64,6 +64,10 @@ for _old in "/data/adb/modules/$MODID" "/data/adb/modules_update/$MODID"; do
   [ -d "$_old" ] || continue
   for _f in $PRESERVE; do
     [ -f "$_old/$_f" ] || continue
+    if [ "$_f" = "config.conf" ] && ! sh -n "$_old/$_f" 2>/dev/null; then
+      ui_print "! 原 $_f 语法异常，跳过保留；稍后会生成默认配置"
+      continue
+    fi
     if ! cp -f "$_old/$_f" "$MODPATH/$_f" 2>/dev/null; then
       ui_print "! 保留 $_f 失败，本次改用默认"
       continue
@@ -72,7 +76,7 @@ for _old in "/data/adb/modules/$MODID" "/data/adb/modules_update/$MODID"; do
       *" $_f "*)
         if ! sh -n "$MODPATH/$_f" 2>/dev/null; then
           rm -f "$MODPATH/$_f"
-          ui_print "! 原 $_f 语法异常，本次改用默认"
+          ui_print "! 保留后的 $_f 语法异常，稍后会生成默认配置"
           continue
         fi
         ;;
@@ -82,6 +86,18 @@ for _old in "/data/adb/modules/$MODID" "/data/adb/modules_update/$MODID"; do
   done
   break
 done
+
+# 全新安装或旧配置损坏时，必须有 config.conf；否则 daemon 的变量为空，
+# sleep "" 会退化成 100% CPU 忙循环。
+if [ ! -f "$MODPATH/config.conf" ]; then
+  if [ -f "$MODPATH/config.conf.example" ]; then
+    cp -f "$MODPATH/config.conf.example" "$MODPATH/config.conf" 2>/dev/null
+    chmod 600 "$MODPATH/config.conf" 2>/dev/null
+    ui_print "- 已生成默认 config.conf"
+  else
+    ui_print "! 缺少 config.conf.example，无法生成默认配置"
+  fi
+fi
 
 APK="$MODPATH/companion/AutoHotspot.apk"
 PKG=com.m.autohotspot

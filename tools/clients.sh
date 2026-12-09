@@ -32,8 +32,8 @@ v6_blocked() { has_v6 && [ -n "$($V6 -S $CHAIN 2>/dev/null | grep -m1 -- '-j DRO
 
 ap_iface() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
 }
 
 stations() { iw dev "$(ap_iface)" station dump 2>/dev/null | awk '/^Station/{print $2}'; }

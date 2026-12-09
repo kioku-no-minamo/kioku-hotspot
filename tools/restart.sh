@@ -4,15 +4,22 @@
 MODDIR=$(cd "${0%/*}/.." && pwd)
 PIDF=/data/local/tmp/auto_hotspot.pid
 
+# 只认真正跑 daemon.sh 的 PID；PID 文件可能被复用成别的进程
+is_daemon() {
+  local p="$1"
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  [ -d "/proc/$p" ] || return 1
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'
+}
+
 if [ -f "$PIDF" ]; then
   OLD=$(cat "$PIDF" 2>/dev/null)
-  case "$OLD" in ''|*[!0-9]*) OLD="" ;; esac
-  if [ -n "$OLD" ] && [ -d "/proc/$OLD" ]; then
+  if is_daemon "$OLD"; then
     echo "停止旧实例 PID $OLD"
     kill "$OLD" 2>/dev/null
     i=0
-    while [ -d "/proc/$OLD" ] && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
-    if [ -d "/proc/$OLD" ]; then
+    while is_daemon "$OLD" && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
+    if is_daemon "$OLD"; then
       echo "TERM 未及时生效（守护可能正阻塞在 sleep），强制 kill -9"
       kill -9 "$OLD" 2>/dev/null
       sleep 1
@@ -25,17 +32,27 @@ rm -f "$PIDF"
 rm -rf /data/local/tmp/auto_hotspot.state
 rm -f /data/local/tmp/auto_hotspot.diehist
 
+# 重启也必须加载新的 stabilityd/tunshare/netwatch 代码，而不只是 daemon
+[ -f "$MODDIR/tools/stabilityd-guard.sh" ] && sh "$MODDIR/tools/stabilityd-guard.sh" stop >/dev/null 2>&1
+[ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
+TP=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
+if [ -n "$TP" ] && tr '\0' ' ' < "/proc/$TP/cmdline" 2>/dev/null | grep -q tunshare; then
+  kill "$TP" 2>/dev/null
+fi
+rm -f /data/local/tmp/tunshare.pid
+
 setsid "$MODDIR/daemon.sh" </dev/null >/dev/null 2>&1 &
 # 轮询等 pid 文件（最多 10s）。守护启动时要发通知/读状态，3 秒可能不够。
 i=0
 NEW=""
 while [ "$i" -lt 40 ]; do
   NEW=$(cat "$PIDF" 2>/dev/null)
-  [ -n "$NEW" ] && [ -d "/proc/$NEW" ] && break
+  is_daemon "$NEW" && break
   sleep 0.25
   i=$((i+1))
 done
-if [ -n "$NEW" ] && [ -d "/proc/$NEW" ]; then
+if is_daemon "$NEW"; then
+  [ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
   echo "已启动，PID $NEW"
 else
   echo "启动失败，请查看 /data/local/tmp/auto_hotspot.log"

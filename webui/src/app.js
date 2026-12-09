@@ -282,6 +282,23 @@ async function saveCfg(restart) {
     if (!pkg) return snack(staleRestartOn ? '假死重启代理前必须填写代理应用包名' : '开启代理保活前必须填写代理应用包名');
     if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(pkg)) return snack('代理应用包名格式不对');
   }
+  // 跨字段校验：空值单独看是合法的，但组合起来会让核心功能永远不工作。
+  const radiusRaw = String(editedVal('GEO_RADIUS_M', '0')).trim();
+  const radius = radiusRaw === '' ? 0 : Number(radiusRaw);
+  const clat = String(editedVal('GEO_CENTER_LAT', '')).trim();
+  const clon = String(editedVal('GEO_CENTER_LON', '')).trim();
+  if (Number.isFinite(radius) && radius > 0 && (!clat || !clon || !Number.isFinite(Number(clat)) || !Number.isFinite(Number(clon)))) {
+    return snack('开启围栏前必须填写有效的圆心经纬度');
+  }
+  const ssid = String(editedVal('HOTSPOT_SSID', '')).trim();
+  if (!ssid) return snack('热点名称不能为空');
+  const sec = String(editedVal('HOTSPOT_SECURITY', 'wpa2')).trim();
+  const pwd = String(editedVal('HOTSPOT_PASSWORD', '')).trim();
+  if (sec !== 'open' && sec !== 'owe' && sec !== 'owe_transition' && !pwd) {
+    return snack('当前加密方式必须填写热点密码');
+  }
+  const fb = String(editedVal('VPN_SHARE_DNS_FALLBACK', '')).trim();
+  if (fb && !/^(\d{1,3}\.){3}\d{1,3}$/.test(fb)) return snack('DNS 兜底地址格式不对');
   const text = buildConfig();
   busyOn('写入配置…');
   const r = await A.saveConfigText(text);
@@ -326,7 +343,7 @@ function buildConfig() {
 }
 
 /* ------------------------------------------------------------ 设备页动作 -- */
-const devAct = (action, arg) => act(async () => { await A.devact(action, arg); await refreshDev(); }, '处理中…');
+const devAct = (action, ...args) => act(async () => { await A.devact(action, ...args); await refreshDev(); }, '处理中…');
 
 async function pfAdd() {
   const { lport, dip, dport } = S.pf;
@@ -359,10 +376,10 @@ function confirmDlg(title, body) {
     dlg.innerHTML = `
       <div slot="headline">${rawEsc(t(title))}</div>
       <div slot="content" class="dlg-body">${rawEsc(tf(body))}</div>
-      <div slot="actions">
-        <md-text-button value="cancel">${rawEsc(t('取消'))}</md-text-button>
-        <md-text-button value="ok">${rawEsc(t('确定'))}</md-text-button>
-      </div>`;
+      <form slot="actions" method="dialog" class="dlg-actions">
+        <md-text-button type="submit" value="cancel" @click=${() => dlg.close('cancel')}>${rawEsc(t('取消'))}</md-text-button>
+        <md-text-button type="submit" value="ok" @click=${() => dlg.close('ok')}>${rawEsc(t('确定'))}</md-text-button>
+      </form>`;
     document.body.appendChild(dlg);
     dlg.addEventListener('closed', () => { const v = dlg.returnValue === 'ok'; dlg.remove(); resolve(v); });
     dlg.show();
@@ -770,7 +787,7 @@ function devView() {
                     ${stt === 'blocked'
                       ? html`<md-text-button @click=${() => devAct('unkick', mac)}>解封</md-text-button>`
                       : html`<md-text-button style="--md-text-button-label-text-color:var(--md-sys-color-error)"
-                          @click=${() => devAct('kick', mac + ' 300')}>踢出</md-text-button>`}
+                          @click=${() => devAct('kick', mac, '300')}>踢出</md-text-button>`}
                   </div>
                 </md-list-item>`;
             })}

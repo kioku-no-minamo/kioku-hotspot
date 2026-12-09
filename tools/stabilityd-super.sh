@@ -13,7 +13,7 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd-super] $*" >> "$LOG"; }
 alive() {
   local p="$1"
   [ -n "$p" ] && [ -d "/proc/$p" ] \
-    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd
+    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'stabilityd\.sh'
 }
 
 if [ "${1:-}" = "stop" ]; then

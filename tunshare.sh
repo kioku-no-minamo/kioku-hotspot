@@ -27,7 +27,7 @@ SB_UID=0
 SB_PATH_CHECK=1
 SB_PATH_PROBE=1
 FORCE_ROOT=0
-VIF=tun0
+VIF=""
 DNS_FALLBACK=223.5.5.5
 PREF_DNS_FALLBACK=12550
 FAILOPEN=/data/local/tmp/tunshare.failopen
@@ -60,6 +60,21 @@ echo $$ > "$PIDF"
 
 # ---- 读配置（每轮重读，WebUI 改完最多 10 秒生效）----
 load_cfg() {
+  # 先恢复默认值：WebUI 删除某个键后，不能继续沿用上一轮全局变量里的旧值。
+  SB_UID_RAW=0
+  SB_UID=0
+  SB_COMPANION_PKG=com.m.autohotspot
+  CN_LIST_FILE="$MODDIR/conf/cn-domains.txt"
+  SB_PATH_CHECK=1
+  SB_PATH_PROBE=1
+  SB_REQUIRE_VPN=0
+  VPN_SHARE_IFACE=""
+  VPN_SHARE_USB=1
+  SPLIT_DIRECT=""
+  SPLIT_CELL_IFACE=""
+  SPLIT_CN_LIST=1
+  ALIAS=192.168.1.1
+  DNS_FALLBACK=223.5.5.5
   [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
   # SB_UID 三种写法：0 = root；companion = 自动取模块自带 App 的 uid；其它数字直接用
   SB_COMPANION_PKG=${SB_COMPANION_PKG:-com.m.autohotspot}
@@ -79,8 +94,15 @@ load_cfg() {
     ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
   esac
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
-  VIF=${VPN_SHARE_IFACE:-tun0}
-  [ -n "$VIF" ] || VIF=tun0
+  # 空 = 自动：优先 vpnshare 记录的隧道，其次路由表里的 tun/wg/ppp/tap。
+  if [ -n "${VPN_SHARE_IFACE:-}" ]; then
+    VIF=$VPN_SHARE_IFACE
+  else
+    VIF=$(cut -d'|' -f2 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r')
+    [ -n "$VIF" ] || VIF=$(ip route show table all 2>/dev/null \
+      | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(tun|wg|ppp|tap)[0-9]*$/) { print $(i+1); exit } }')
+  fi
+  VIF=$(printf '%s' "$VIF" | tr -d ' \r')
   SPLIT_DIRECT=${SPLIT_DIRECT:-}
   SPLIT_CELL_IFACE=${SPLIT_CELL_IFACE:-}
   SPLIT_CN_LIST=${SPLIT_CN_LIST:-1}
@@ -128,11 +150,16 @@ build_split_cache() {
 # companion = 模块自带 App 的 uid。重装/恢复出厂后 uid 会变，所以每次现查并缓存。
 CUID=""
 resolve_uid() {
+  local now
   case "$1" in
     companion)
-      if [ -z "$CUID" ]; then
+      now=$(date +%s)
+      if [ -z "$CUID" ] || [ "$CUID_PKG" != "$SB_COMPANION_PKG" ] \
+         || [ $((now - CUID_TS)) -ge 300 ]; then
         CUID=$(pm list packages -U 2>/dev/null | sed -n "s|^package:${SB_COMPANION_PKG} uid:\([0-9]*\)$|\1|p" | head -1)
         case "$CUID" in ''|*[!0-9]*) CUID="" ;; esac
+        CUID_TS=$now
+        CUID_PKG=$SB_COMPANION_PKG
         if [ -n "$CUID" ]; then
           log "companion App（$SB_COMPANION_PKG）的 uid = $CUID"
         else
@@ -210,7 +237,19 @@ share_up() {
   [ -n "$IFACES" ]
 }
 
-sb_up()      { pidof sing-box >/dev/null 2>&1; }
+sb_up()      { [ -n "$(sb_pid)" ]; }
+# 只认本模块启动的 sing-box；用户自己跑的 sing-box 不能让 relay 误判为已启动，
+# 也不能在配置变更时被 killall 误杀。
+sb_pid() {
+  local p cmd
+  for p in $(pidof sing-box 2>/dev/null); do
+    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+    case "$cmd" in
+      *"$BIN run"*|*"$STAGE/sing-box run"*|*"$STAGE/sbwrap"*) echo "$p"; return 0 ;;
+    esac
+  done
+  return 1
+}
 cur_uid()    { cat "$STAGE/sb.uid" 2>/dev/null || echo 0; }
 
 # 当前蜂窝网卡：优先找「有 IPv4 且自己的路由表里有 default」的 rmnet/ccmni。
@@ -300,7 +339,7 @@ start_sb() {
   local i=0
   while [ $i -lt 15 ]; do
     sleep 1; i=$((i+1))
-    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box 已启动 (uid $SB_UID, pid $(pidof sing-box))"; return 0; }
+    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box 已启动 (uid $SB_UID, pid $(sb_pid))"; return 0; }
   done
   log "sing-box 启动失败 (uid $SB_UID)"
   return 1
@@ -404,7 +443,7 @@ path_gate() {
     clear_failopen
     return 0
   fi
-  if ! ip link show "$VIF" >/dev/null 2>&1; then
+  if [ -z "$VIF" ] || ! ip link show "$VIF" >/dev/null 2>&1; then
     set_failopen
     if [ "${SB_REQUIRE_VPN:-0}" = 1 ]; then
       PAUSE_WHY="上游 VPN $VIF 未连接（SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
@@ -465,11 +504,13 @@ while true; do
     fi
     if [ "$conf_changed" = 1 ] && sb_up; then
       log "· 分流配置变更，重启 sing-box"
-      killall sing-box 2>/dev/null; sleep 2
+      clear_rules
+      p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
     if [ "$(cur_uid)" != "$SB_UID" ]; then
       log "· 运行 uid 变更（$(cur_uid) → $SB_UID），重启 sing-box"
-      killall sing-box 2>/dev/null; sleep 2
+      clear_rules
+      p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
     if start_sb; then
       if path_gate; then
@@ -497,7 +538,7 @@ while true; do
   else
     if [ "$state" != down ]; then
       clear_rules
-      sb_up && { killall sing-box 2>/dev/null; log "共享接口不可用，sing-box 已停"; }
+      p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
       state=down
     fi
   fi

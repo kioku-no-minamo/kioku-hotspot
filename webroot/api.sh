@@ -33,8 +33,8 @@ num() { case "${1-}" in ''|*[!0-9]*) printf '%s' "${2-}" ;; *) printf '%s' "$1" 
 
 ap_iface() {
   ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+):' \
-    | grep 'state UP' | head -1 | cut -d: -f2 | tr -d ' '
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
 }
 
 # 从日志里取每个条件组"最后一次结论"，用于展示 ✓/✗
@@ -64,7 +64,12 @@ do_status() {
 
   # ---- 守护 ----
   pid=$(num "$(cat "$T/auto_hotspot.pid" 2>/dev/null)" "")
-  if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then kv alive 1; else kv alive 0; pid=""; fi
+  if [ -n "$pid" ] && [ -d "/proc/$pid" ] \
+     && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; then
+    kv alive 1
+  else
+    kv alive 0; pid=""
+  fi
   kv pid "$pid"
   [ -f "$T/auto_hotspot.force" ] && kv force 1 || kv force 0
   [ -f "$T/auto_hotspot.owned" ] && kv owned 1 || kv owned 0
@@ -146,13 +151,18 @@ do_save() {
     echo "ERR 缺少关键配置项:$miss"
     rm -f "$NEW"; return 1
   fi
-  local bk
-  bk="$CFG.bak.$(date +%m%d%H%M%S)"
-  cp -f "$CFG" "$bk" || { echo "ERR 备份失败"; return 1; }
-  if cp -f "$NEW" "$CFG"; then
+  local bk tmp
+  bk=""
+  if [ -f "$CFG" ]; then
+    bk="$CFG.bak.$(date +%m%d%H%M%S)"
+    cp -f "$CFG" "$bk" || { echo "ERR 备份失败"; return 1; }
+  fi
+  tmp="$CFG.new.$$"
+  if cp -f "$NEW" "$tmp" 2>/dev/null && mv -f "$tmp" "$CFG" 2>/dev/null; then
     echo "OK $bk"
     rm -f "$NEW"
   else
+    rm -f "$tmp"
     echo "ERR 写入失败"
     return 1
   fi
@@ -333,9 +343,13 @@ do_avail() {
   else relay=down
   fi
   sb=$(pidof sing-box 2>/dev/null | tr ' ' ',')
+  vif=${VPN_SHARE_IFACE:-}
+  [ -n "$vif" ] || vif=$(cut -d'|' -f2 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r')
+  [ -n "$vif" ] || vif=$(/system/bin/ip route show table all 2>/dev/null \
+    | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(tun|wg|ppp|tap)[0-9]*$/) { print $(i+1); exit } }')
   if [ -f /data/local/tmp/tunshare.failopen ]; then
     vpn=stale
-  elif /system/bin/ip link show tun0 >/dev/null 2>&1; then
+  elif [ -n "$vif" ] && /system/bin/ip link show "$vif" >/dev/null 2>&1; then
     vpn=up
   else
     vpn=down

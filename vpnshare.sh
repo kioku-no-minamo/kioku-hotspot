@@ -539,11 +539,21 @@ vs_ensure() {
   [ -z "$tbl" ] && { vs_log "· $tun table not ready yet, retrying next round"; return 0; }
   tblid=$(vs_tblid "$tbl") || tblid="$tbl"
 
+  # 快速路径也要比较 DNS 与 LAN 网段：VPN 重连可能换 DNS，热点/USB 重建
+  # 可能换网段；只比较 tun/table/config 会留下指向旧 DNS/旧网段的规则。
+  newdns=$(vs_dns "$tun")
+  newlans=""
+  for i in $ifcs; do
+    for n in $(vs_lans "$i"); do newlans="$newlans $n"; done
+  done
+  newlans=$(printf '%s\n' $newlans | sort -u | tr '\n' ' ' | sed 's/ *$//')
+
   st=$(vs_state)
   if [ "$st" = ON ] && [ -f "$STATE" ]; then
     IFS='|' read -r cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans < "$STATE"
     if [ "$cur_tun" = "$tun" ] && [ "$cur_ifc" = "$ifcs" ] \
        && [ "$cur_tblid" = "$tblid" ] && [ "$cur_cfg" = "$(vs_cfgfp)" ] \
+       && [ "$cur_dns" = "$newdns" ] && [ "$cur_lans" = "$newlans" ] \
        && vs_path_ok_all "$ifcs" "$tun"; then
       # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
       printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" \
@@ -556,6 +566,8 @@ vs_ensure() {
     [ "$cur_ifc" != "$ifcs" ]    && why="$why share ifaces:${cur_ifc:-?}→$ifcs"
     [ "$cur_tblid" != "$tblid" ] && why="$why table:${cur_tblid:-?}→$tblid"
     [ "$cur_cfg" != "$(vs_cfgfp)" ] && why="$why config changed"
+    [ "$cur_dns" != "$newdns" ] && why="$why dns:${cur_dns:-off}→${newdns:-off}"
+    [ "$cur_lans" != "$newlans" ] && why="$why lans changed"
     vs_path_ok_all "$ifcs" "$tun" || why="$why path check: not in tunnel"
     vs_log "· re-applying ($tun table $tbl #$tblid, reason:${why:- state not ON})"
   fi

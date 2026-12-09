@@ -199,6 +199,17 @@ const DICT = {
   '还没有数据，守护每轮记录一次，需要热点开过。':
     ['No data yet. The daemon writes one row per round, so the hotspot must have run.',
      'データはまだありません。デーモンが毎回記録します（稼働実績が必要）。'],
+  '取消': ['Cancel','キャンセル'], '确定': ['OK','OK'],
+  '恢复备份': ['Restore backup','バックアップを復元'],
+  '已定位': ['Located','位置取得済み'], '定位失败': ['Location failed','位置取得失敗'],
+  '端口和目标 IP 要填对': ['Check the port and target IP','ポートと対象 IP を確認してください'],
+  '打不开浏览器，链接已复制': ['Could not open the browser; link copied','ブラウザを開けません。リンクをコピーしました'],
+  '已填入围栏圆心，去配置页保存': ['Fence center filled; save it on the Config tab','フェンス中心を入力しました。設定タブで保存してください'],
+  '需要数字': ['Number required','数値が必要です'], '取值非法': ['Invalid value','値が不正です'],
+  '热点名称不能为空': ['Hotspot name cannot be empty','ホットスポット名は必須です'],
+  '当前加密方式必须填写热点密码': ['The current security mode requires a hotspot password','現在の暗号化方式にはパスワードが必要です'],
+  'DNS 兜底地址格式不对': ['Invalid fallback DNS address','フォールバック DNS アドレスの形式が不正です'],
+  '开启围栏前必须填写有效的圆心经纬度': ['A valid center latitude/longitude is required when the geofence is enabled','フェンスを有効にするには有効な中心緯度経度が必要です'],
   '清空统计': ['Clear stats','統計を消去'],
   '配置备份': ['Config backup','設定バックアップ'],
   '备份 config.conf、clients.allow、portfwd.conf，包内含热点密码与精确坐标，请自行保管。':
@@ -346,7 +357,7 @@ const DICT = {
   '按域名是近似值：一个连接可能承载多个域名，QUIC / ECH 看不到域名，CDN 共用 IP。':
     ['Domain figures are approximate: one connection can carry several domains, QUIC / ECH hides the name, and CDNs share IPs.',
      'ドメイン別は概算です：1 本の接続が複数ドメインを運ぶことがあり、QUIC / ECH では名前が見えず、CDN は IP を共有します。'],
-  '清空统计': ['Reset stats','統計を消去'], '清空流量统计': ['Clear traffic stats','通信統計を消去'],
+  '清空流量统计': ['Clear traffic stats','通信統計を消去'],
   '只删除今天的流量记录，不动 config.conf 与日志。':
     ['Deletes today\'s traffic records only; config.conf and logs stay untouched.',
      '本日の通信記録だけを削除します（config.conf とログはそのまま）。'],
@@ -436,7 +447,7 @@ Object.assign(DICT, {
   'VPN 假死时重启代理': ['Restart proxy on VPN stale', 'VPN 仮死時にプロキシを再起動'],
   '默认关闭。仅当 tun0 还在、VPN 数据面探测失败时，force-stop 后 monkey 拉起代理应用（120 秒退避）；VPN 主动关闭不会触发。可能弹 UI，且依赖应用自己的自动重连设置。': ['Off by default. Only when tun0 is present and the VPN data-path probe fails: force-stop then launch the proxy app with monkey (120 s backoff). Turning the VPN off yourself does not trigger it. It may show the app UI and relies on the app\'s own reconnect setting.', '既定ではオフ。tun0 があり VPN データ経路プローブが失敗した場合のみ、force-stop 後に monkey でプロキシアプリを起動します（120 秒バックオフ）。自分で VPN を切った場合は発動しません。アプリ UI が出る場合があり、アプリ側の自動再接続設定に依存します。'],
   '默认关闭。开启后只加 doze 白名单、RUN_ANY_IN_BACKGROUND/WAKE_LOCK、降低代理进程 oom 优先级；不会禁用任何厂商清理服务。会增加待机耗电，确认有需要再开。': ['Off by default. When enabled it only adds a Doze whitelist entry, RUN_ANY_IN_BACKGROUND/WAKE_LOCK, and lowers the proxy process oom priority; it never disables vendor cleanup services. It increases standby battery use, so enable only if needed.', '既定ではオフ。有効にすると Doze ホワイトリスト、RUN_ANY_IN_BACKGROUND/WAKE_LOCK、プロキシプロセスの oom 優先度低下のみを行い、ベンダーのクリーンアップサービスは無効化しません。待機電力が増えるため必要な場合のみ有効にしてください。'],
-  '开启保活时必填，只填一个已安装包名，例如 com.astrill.astrillvpn。填错/未安装会被守护拒绝，并在日志里说明。': ['Required when keep-alive is on; enter one installed package, e.g. com.astrill.astrillvpn. A wrong/uninstalled package is rejected by the daemon and logged.', '常駐保護を有効にする場合は必須。インストール済みのパッケージを 1 つだけ入力します（例: com.astrill.astrillvpn）。誤りや未インストールの場合、デーモンが拒否してログに記録します。'],
+  '开启保活或假死重启时必填，只填一个已安装包名，例如 com.astrill.astrillvpn。填错/未安装会被守护拒绝，并在日志里说明。': ['Required when keep-alive or stale-restart is on; enter one installed package, e.g. com.astrill.astrillvpn. A wrong/uninstalled package is rejected by the daemon and logged.', '常駐保護または仮死再起動を有効にする場合は必須。インストール済みのパッケージを 1 つだけ入力します（例: com.astrill.astrillvpn）。誤りや未インストールの場合、デーモンが拒否してログに記録します。'],
   '默认关闭。进程消失约 10 秒后尝试用 monkey 启动主界面（可能弹出应用 UI，且不保证 VPN 自动重连）；更推荐在代理应用内开启 Auto-start / Reconnect on disconnect。': ['Off by default. About 10 seconds after the process disappears, try to launch its main activity with monkey (may show the app UI and does not guarantee VPN reconnect). Prefer enabling Auto-start / Reconnect on disconnect inside the proxy app.', '既定ではオフ。プロセス消失から約 10 秒後に monkey でメイン画面を起動します（アプリ UI が出る場合があり、VPN の自動再接続は保証しません）。プロキシアプリ内の Auto-start / Reconnect on disconnect を有効にすることを推奨します。'],
   '空格分隔的域名后缀；命中后由 sing-box 绑定蜂窝网卡直连，其余走 VPN。例：deepseek.com baidu.com。留空 = 只用内置库；与内置库都空 = 全部走 VPN。': ['Space-separated domain suffixes. Matches egress directly through the cellular interface; everything else uses the VPN. e.g. deepseek.com baidu.com. Empty = built-in list only; both empty = all through VPN.', '空白区切りのドメイン接尾辞。一致した通信は sing-box がセルラーインターフェースに束縛して直結し、それ以外は VPN 経由。例: deepseek.com baidu.com。空＝内蔵リストのみ、両方空＝すべて VPN。'],
   '加载模块 conf/cn-domains.txt（约 185 个常用国内后缀 + .cn），与上面的手写列表合并去重；关闭后只用手写列表。': ['Load the module\'s conf/cn-domains.txt (common China suffixes + .cn), merge and dedupe with the list above. Off = manual list only.', 'モジュールの conf/cn-domains.txt（中国の常用接尾辞 + .cn）を読み込み、上の手書きリストと統合・重複排除します。オフ＝手書きリストのみ。'],

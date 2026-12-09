@@ -165,6 +165,14 @@ if [ "$LIVE" = "1" ]; then
     if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
        && tr '\0' ' ' < "/proc/$cp/cmdline" 2>/dev/null | grep -q 'port=5354'; then
       ok "DNS 备用实例 5354 运行中"
+      a=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
+      sleep 1
+      b=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
+      if [ -n "$a" ] && [ -n "$b" ]; then
+        d=$((b - a))
+        if [ "$d" -lt 50 ]; then ok "5354 CPU ${d} ticks/1s"
+        else bad "5354 CPU ${d} ticks/1s（疑似 stdin 空转/耗电）"; fi
+      fi
     else
       warn "DNS 备用实例 5354 未运行"
     fi

@@ -108,7 +108,10 @@ export function devState(mac, d) {
 
 export function unquote(raw) {
   const t = String(raw === undefined ? '' : raw).trim();
-  if (t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0]) return t.slice(1, -1);
+  if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') return t.slice(1, -1);
+  if (t.length >= 2 && t[0] === "'" && t[t.length - 1] === "'") {
+    return t.slice(1, -1).replace(/'\\''/g, "'");
+  }
   return t;
 }
 
@@ -125,9 +128,11 @@ export function parseConfigText(text) {
 
 export function fmtValue(val, origRaw) {
   const wasQuoted = /^\s*["']/.test(origRaw || '');
-  const bare = /^[A-Za-z0-9._:\/+\-]+$/.test(val);
-  if (wasQuoted || !bare) return '"' + String(val).replace(/"/g, '') + '"';
-  return String(val);
+  // 配置会被 root shell source：必须用 POSIX 单引号，不能让 $/`/\ 在 source 时展开。
+  const s = String(val).replace(/[\r\n]+/g, ' ');
+  const bare = /^[A-Za-z0-9._:\/+\-]+$/.test(s);
+  if (wasQuoted || !bare) return "'" + s.replace(/'/g, "'\\''") + "'";
+  return s;
 }
 
 export function b64encode(str) {

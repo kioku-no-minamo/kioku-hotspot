@@ -5,9 +5,10 @@ for d in /proc/[0-9]*; do
   [ "$p" = "$$" ] && continue
   cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || continue
   case "$cmd" in
-    "/system/bin/sh /data/adb/modules/auto_hotspot/daemon.sh "|"sh /data/adb/modules/auto_hotspot/daemon.sh ")
+    *auto_hotspot/daemon.sh*)
       echo "kill -9 $p"
       kill -9 "$p" 2>/dev/null
       ;;
   esac
 done
+rm -f /data/local/tmp/auto_hotspot.pid

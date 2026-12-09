@@ -100,6 +100,7 @@ body {
 .qr-box svg { width: 62%; max-width: 220px; height: auto; border-radius: var(--radius-md); }
 
 .dlg-body { font-size: var(--fs-body); line-height: var(--lh-body); }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; }
 .val-strong { font-weight: 500; }
 .list-flat { background: transparent; padding: 0; }
 .status-dot.lg { width: 32px; height: 32px; }

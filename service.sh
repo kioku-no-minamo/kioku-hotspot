@@ -45,11 +45,20 @@ chmod 755 /data/local/tmp/tether.sh
 # 清掉上次的状态键，保证本轮启动能正常记录首条状态
 rm -rf /data/local/tmp/auto_hotspot.state
 rm -f /data/local/tmp/auto_hotspot.diehist
+# /data/local/tmp 跨重启保留：suspend/idle/airplane 快照不能带到新会话，
+# 否则旧 suspend 可能让开机后永远不开热点，旧 owned 会把用户热点误认成模块的。
+rm -f /data/local/tmp/auto_hotspot.suspend \
+      /data/local/tmp/auto_hotspot.idle \
+      /data/local/tmp/auto_hotspot.airplane \
+      /data/local/tmp/auto_hotspot.owned \
+      /data/local/tmp/auto_hotspot.alias \
+      /data/local/tmp/auto_hotspot.alias.skip \
+      /data/local/tmp/auto_hotspot.channel 2>/dev/null
 
 # 让模块卡片描述跟随系统语言（zh/ja/en）
 [ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
-[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook
-[ -x "$MODDIR/tools/stabilityd-guard.sh" ] && setsid "$MODDIR/tools/stabilityd-guard.sh" >/dev/null 2>&1 &
-[ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" >/dev/null 2>&1 &
+[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" </dev/null >/dev/null 2>&1 &  # tunshare-hook
+[ -x "$MODDIR/tools/stabilityd-guard.sh" ] && setsid "$MODDIR/tools/stabilityd-guard.sh" </dev/null >/dev/null 2>&1 &
+[ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
 exec "$MODDIR/daemon.sh"

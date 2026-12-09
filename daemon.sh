@@ -1,7 +1,10 @@
 #!/system/bin/sh
 # 自动热点守护：充电+电量+温度+位置 条件满足时开启热点
 MODDIR=${0%/*}
-. "$MODDIR/config.conf"
+[ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+# 防御：配置缺失/旧版没有这些键时不能让 sleep "" 变成忙循环。
+: "${POLL_INTERVAL:=30}"
+: "${CLOSE_CONFIRM:=2}"
 # 热点开着但连续 N 分钟没有客户端就自动关闭；0 / 留空 = 不启用
 : "${IDLE_OFF_MIN:=0}"
 : "${PHONE_AP_MAC_STABLE:=1}"
@@ -136,6 +139,10 @@ softap_no_idle_off() {
   local cur
   cur=$(settings get global soft_ap_timeout_enabled 2>/dev/null | tr -d ' \r\n')
   [ "$cur" = "0" ] && return 0
+  # 首次修改前保存原值，卸载时恢复，避免模块永久改掉系统 SoftAP 超时。
+  if [ ! -f /data/local/tmp/auto_hotspot.softap_timeout ]; then
+    printf '%s\n' "${cur:-null}" > /data/local/tmp/auto_hotspot.softap_timeout 2>/dev/null
+  fi
   if settings put global soft_ap_timeout_enabled 0 >/dev/null 2>&1; then
     log "· SoftAP idle timeout disabled (soft_ap_timeout_enabled=0)"
   fi
@@ -161,13 +168,12 @@ tunshare_guard() {
     log "⚠ tunshare 进程不在，已撤销 20450/2001/20500（客户端回直连）"
   fi
   rm -f "$TUNSHARE_PID"
-  setsid "$TUNSHARE_SH" >/dev/null 2>&1 &
+  setsid "$TUNSHARE_SH" </dev/null >/dev/null 2>&1 &
   log "· tunshare 守护已重新拉起"
 }
 
 # 代理保活是独立的 5 秒循环；daemon 只负责在开启时把它拉起来/崩溃后补拉。
-proxyka_guard
-stabilityd_guard() {
+proxyka_guard() {
   local on p
   # 配置可能在 WebUI 保存后变化，daemon 的变量是启动时读的；这里现读文件，
   # 让开启保活最多等一个 daemon 轮询周期即可生效（不用重启守护）。
@@ -179,7 +185,7 @@ stabilityd_guard() {
      && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q proxy_keepalive; then
     return 0
   fi
-  setsid "$PROXY_KA_SH" >/dev/null 2>&1 &
+  setsid "$PROXY_KA_SH" </dev/null >/dev/null 2>&1 &
   log "· 代理保活守护已启动"
 }
 
@@ -191,7 +197,7 @@ stabilityd_guard() {
      && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd-guard; then
     return 0
   fi
-  setsid "$STABILITY_SH" >/dev/null 2>&1 &
+  setsid "$STABILITY_SH" </dev/null >/dev/null 2>&1 &
   log "· stabilityd 父监督已启动"
 }
 
@@ -564,9 +570,13 @@ check_geo() {
     fi
   fi
 
-  if [ "$src" = "实时" ]; then
+  if [ "$src" = "live" ]; then
     if uid_su_ok; then
-      out=$(su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null)
+      # 定位是 app_process，室内可能长时间无回调；必须限时，否则整个 daemon
+      # 会卡在这里，热点开关/温度保护全部停摆。
+      out=$(timeout "${LOC_TIMEOUT:-12}" su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null)
+      # timeout 124/137 都表示没有及时拿到定位，按空结果走缓存/失败分支
+      case "$?" in 124|137) out="" ;; esac
     else
       out=""
     fi
@@ -757,6 +767,10 @@ enable_hotspot() {
   esac
 
   sleep 6
+  # 首次开热点/换信道时 TetheringManager 可能超过 6 秒；不能只因一次检查失败
+  # 就丢掉所有权标记，否则主循环会把它当成“用户手动开的热点”永远不关。
+  if ! is_hotspot_on; then sleep 3; fi
+  if ! is_hotspot_on; then sleep 3; fi
   if is_hotspot_on; then
     : > "$OWNED"
     apply_alias
@@ -773,6 +787,8 @@ enable_hotspot() {
 
 disable_hotspot() {
   local cause="$1"
+  # 本次热点生命周期结束：清掉空闲计时，避免下次开启时立刻触发 CLIENTS_IDLE
+  rm -f "$IDLE_FILE"
   # 竞态保护：如果这期间已进入强制模式，就别关
   # 例外：飞行模式守护（cause=airplane）优先级高于强制模式，必须关
   if [ -f "$FORCE_FILE" ] && [ "$cause" != "airplane" ]; then
