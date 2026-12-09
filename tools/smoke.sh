@@ -49,7 +49,7 @@ if [ -f "$ROOT/conf/cn-domains.txt" ]; then
   [ "${n:-0}" -ge 50 ] && ok "国内域名库 $n 条" || bad "国内域名库条目过少（$n）"
 fi
 
-for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive stabilityd stabilityd-super; do
+for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive stabilityd stabilityd-super stabilityd-guard netwatch stability-test; do
   if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi
 done
 

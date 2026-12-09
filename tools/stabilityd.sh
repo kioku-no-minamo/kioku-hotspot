@@ -204,6 +204,38 @@ dns_refresh() {
   fi
   out=$(sh "$NETMON" dns on 2>&1)
   log "DNS 代理刷新：${out:-无输出}"
+  # netmon 有时要等自己的 tick（最长 30 秒）才真正拉起；5354 已经兜底，
+  # 但尽快恢复 5353 才能让境外 DNS 回到隧道。这里直接补一个 5353 实例。
+  if ! dns5353_alive; then
+    start_5353
+  fi
+}
+
+# 兜底启动 5353：优先隧道 DNS，故障/无隧道时用蜂窝 DNS。正常情况下由 netmon
+# 管理；只有 netmon 在 3 秒内还没恢复时才走到这里。
+start_5353() {
+  local p up
+  alias_up || return 0
+  dns5353_alive && return 0
+  # 用 pidof 找真正的 dnsmasq；不能用 ps|awk 匹配自己命令行里的模式串
+  for p in $(pidof dnsmasq 2>/dev/null); do
+    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '--port=5353'; then
+      echo "$p" > "$NETMON_DIR/dns.pid"
+      return 0
+    fi
+  done
+  up=$(cut -d'|' -f5 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r\t')
+  case "$up" in
+    ''|auto|off|none) up="$DNS_FALLBACK" ;;
+  esac
+  [ -f "$FAILOPEN" ] && up="$DNS_FALLBACK"
+  mkdir -p "$NETMON_DIR" 2>/dev/null
+  setsid dnsmasq --no-daemon --port=5353 --listen-address="$ALIAS" \
+    --bind-interfaces --no-resolv --server="${up}#53" \
+    --cache-size=1000 --log-queries --user=root >>"$NETMON_DIR/dns.log" 2>&1 &
+  p=$!
+  echo "$p" > "$NETMON_DIR/dns.pid"
+  log "5353 未恢复，已直接拉起（上游 $up，pid $p）"
 }
 
 # ---------------- 健康探测 ----------------
@@ -307,7 +339,10 @@ while true; do
 
   d53=0
   alias_up && dns5353_alive && d53=1
-  [ "$d53" = 0 ] && alias_up && dns_refresh
+  if [ "$d53" = 0 ] && alias_up; then
+    # 不等 netmon 的 tick/pid 状态：直接补 5353，保证 DNS 代理挂了也能立刻恢复
+    start_5353
+  fi
 
   need=0
   [ "${HEALTH_STATE:-}" = "up" ] || need=1

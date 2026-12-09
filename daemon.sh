@@ -21,8 +21,8 @@ TUNSHARE_SH="$MODDIR/tunshare.sh"                 # 热点/USB 中转守护
 TUNSHARE_PID=/data/local/tmp/tunshare.pid
 PROXY_KA_SH="$MODDIR/tools/proxy_keepalive.sh"    # 代理应用保活（默认关闭）
 PROXY_KA_PID=/data/local/tmp/auto_hotspot.proxyka.pid
-STABILITY_SH="$MODDIR/tools/stabilityd-super.sh"   # 1.55 快速稳定性守护（父监督）
-STABILITY_PID=/data/local/tmp/stabilityd.super.pid
+STABILITY_SH="$MODDIR/tools/stabilityd-guard.sh"    # 1.55/1.56 稳定性进程树父监督
+STABILITY_PID=/data/local/tmp/stabilityd.guard.pid
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
 AP_MAC_STATE=/data/local/tmp/auto_hotspot.apmac   # 上次钉住的 AP MAC（免得每轮 dumpsys wifi）
@@ -188,7 +188,7 @@ stabilityd_guard() {
   local p
   p=$(cat "$STABILITY_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd-super; then
+     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd-guard; then
     return 0
   fi
   setsid "$STABILITY_SH" >/dev/null 2>&1 &
