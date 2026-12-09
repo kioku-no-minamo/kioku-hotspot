@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.57 | **P2**：新增 `PROXY_RESTART_ON_STALE`，VPN 数据面假死时可强制重启代理应用（默认关，需填 `PROXY_PKG`）；stabilityd 记录健康/fail-open/DNS/代理重启事件，WebUI 增加「稳定性」卡显示最近事件 |
 | 1.56 | **P1 加固**：1 秒父监督看护 stabilityd 自身；`ip monitor link` 在接口消失时立即撤对应 `20450`；`tools/stability-test.sh --yes` 做故障注入门禁（sing-box / tunshare / dnsmasq / stabilityd / 父监督），当前 9/9 |
 | 1.55 | **快速稳定性守护**：独立的 1 秒级 `stabilityd` 监控 tunshare / sing-box / sb0 / dnsmasq 和 VPN 数据面；探测失败约 1–4 秒内撤规则、客户端回直连；常驻 5354 蜂窝 DNS 备用实例，用顶层 DNAT 原子切换，DNS 代理挂掉不再黑洞。附 sing-box / tunshare / dnsmasq 故障注入结果 |
 | 1.54 | **VPN 数据面探测与 fail-open**：通过 tun0 做真实 HTTP 探测，识别“接口在、包全丢”的假死；连续 2 次失败自动撤 `20450`、客户端回直连，并把热点 DNS 切到蜂窝兜底（`VPN_SHARE_DNS_FALLBACK`，配 `12550` 规则），恢复后自动切回。`VPN_SHARE_DNS=auto` 跟随隧道 DNS，不再写死公共 DNS |
@@ -234,4 +235,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-08（v1.56）*
+*最后更新：2026-12-09（v1.57）*

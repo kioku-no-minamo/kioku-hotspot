@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.57 | **P2**: optional `PROXY_RESTART_ON_STALE` restarts the proxy app when the VPN data path is stale (default off, requires `PROXY_PKG`); a stability event ring records health/fail-open/DNS/proxy events and the WebUI adds a **Stability** card with recent events |
 | 1.56 | **P1 hardening**: a 1-second guard supervises the stability supervisor itself; `ip monitor link` removes the vanished interface's `20450` immediately; `tools/stability-test.sh --yes` gates fault injection for sing-box, tunshare, dnsmasq, stabilityd and stabilityd-super (currently 9/9) |
 | 1.55 | **Fast stability watchdog**: independent 1-second `stabilityd` monitors tunshare, sing-box, sb0, dnsmasq and the VPN data path. A failed probe triggers fail-open (rules withdrawn, clients direct) in about 1–4 s; a second cellular DNS instance on port 5354 is switched in atomically with top-level DNAT, so a dead DNS proxy no longer blackholes clients. Includes fault-injection results for sing-box, tunshare and dnsmasq kills |
 | 1.54 | **VPN data-plane probe & fail-open**: a real HTTP probe through `tun0` detects a stale VPN (interface up, packets dropped). Two failures withdraw `20450`, send clients direct, and switch hotspot DNS to a cellular fallback (`VPN_SHARE_DNS_FALLBACK`, with a `12550` policy rule); recovery is automatic. `VPN_SHARE_DNS=auto` follows the tunnel DNS instead of a hard-coded resolver |
@@ -241,4 +242,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-08 (v1.56)*
+*Last updated: 2026-12-09 (v1.57)*
