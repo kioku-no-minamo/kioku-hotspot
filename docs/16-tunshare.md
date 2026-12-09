@@ -148,7 +148,7 @@ final: vpn
 - 域名解析仍由 dnsmasq 走 VPN 上游，可能拿到海外 CDN 的 IP，再从蜂窝直连不一定是最近路径（后续可做按域名 DNS）；
 - `bind_interface` 需要 root 或 `CAP_NET_ADMIN`（默认 `SB_UID=0` 满足）。
 
-## 4.3 可用性（1.51）
+## 4.3 可用性（1.54）
 
 | 故障 | 行为 |
 | :--- | :--- |
@@ -156,8 +156,10 @@ final: vpn
 | 热点 `wlan2` 消失、USB 还在 | 只撤 wlan2 的 20450，`rndis0` 与 sing-box 继续，USB 不断网 |
 | sing-box 退出 | 2 秒内撤 `20450/2001`，重启 sing-box 后再下发；期间客户端回直连 |
 | tunshare 进程被杀 | daemon 30 秒内撤 `20450/2001/20500` 并重新拉起 tunshare |
+| **VPN 假死（tun0 在、包全丢）** | `SB_PATH_PROBE=1` 通过 tun0 请求 gstatic/ipinfo；连续 2 次失败 → 撤 `20450`、客户端走 `20500 → 蜂窝`；DNS 临时切 `VPN_SHARE_DNS_FALLBACK`（默认 223.5.5.5），并加 `12550` 规则让它走蜂窝。恢复后自动切回 |
+| **VPN DNS 配错** | `VPN_SHARE_DNS=auto` 跟随 VPN 下发 DNS；写死 1.1.1.1 在 Astrill 等隧道里可能 UDP/53 不通，导致热点 DNS 全超时 |
 | Astrill 丢无 uid 转发包 | 20500 在 tunshare 接管时指向蜂窝直连表，失败时先回直连，不会黑洞 |
-| 需要看当前状态 | WebUI「可用性」卡：转发接口 / sing-box PID / VPN / 直连域名 |
+| 需要看当前状态 | WebUI「可用性」卡：转发接口 / sing-box PID / VPN（`stale` = 数据面假死）/ 直连域名 |
 
 ## 5. 运维
 

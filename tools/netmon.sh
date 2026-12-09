@@ -216,6 +216,12 @@ tick_flows() {
 
 # ---------------------------------------------------------------- L1：DNS 代理
 dns_upstream() {
+  # tunshare 判定 VPN 数据面异常时会写这个标记；此时 DNS 必须走蜂窝兜底，
+  # 不能再把客户端查询送进已经死掉的 VPN DNS。
+  if [ -f /data/local/tmp/tunshare.failopen ]; then
+    echo "${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
+    return 0
+  fi
   # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
   # 格式：ts|tun|tbl|tblid|dns|ifc|cfg|nets —— DNS 在第 5 个字段，
   # 第 4 个是路由表号（1068 之类），拿错会把 dnsmasq 指到不存在的服务器

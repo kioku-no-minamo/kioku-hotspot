@@ -333,7 +333,13 @@ do_avail() {
   else relay=down
   fi
   sb=$(pidof sing-box 2>/dev/null | tr ' ' ',')
-  if /system/bin/ip link show tun0 >/dev/null 2>&1; then vpn=up; else vpn=down; fi
+  if [ -f /data/local/tmp/tunshare.failopen ]; then
+    vpn=stale
+  elif /system/bin/ip link show tun0 >/dev/null 2>&1; then
+    vpn=up
+  else
+    vpn=down
+  fi
   split=$(sed -n 's/^SPLIT_DIRECT=//p' "$CFG" 2>/dev/null | head -1 | tr -d '"' | tr -d "'")
   sc=$(grep -o '"domain_suffix":\[[^]]*\]' "$T/tunshare/singbox.json" 2>/dev/null \
     | sed 's/.*\[//; s/\]$//' | tr ',' '\n' | grep -c .)

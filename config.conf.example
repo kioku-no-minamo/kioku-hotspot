@@ -85,6 +85,9 @@ VPN_SHARE_IFACE=""
 #   off     = 不改 DNS（客户端 DNS 会走蜂窝上游，可能泄漏）
 #   a.b.c.d = 手动指定
 VPN_SHARE_DNS=auto
+# VPN 数据面被判定假死时（tunshare 探测失败），热点 DNS 临时切到这个蜂窝上游，
+# 保证国内域名还能解析；VPN 恢复后自动切回隧道 DNS。
+VPN_SHARE_DNS_FALLBACK=223.5.5.5
 
 # 1 = 阻断热点侧的 IPv6 转发。热点会给客户端下发公网 v6 地址，不拦的话客户的 v6
 #     流量会绕过 VPN 直接从蜂窝出去（等于白开）。代价：访问纯 v6 站点会先失败再回落 v4。
@@ -136,6 +139,10 @@ SB_REQUIRE_VPN=0
 # 1 = 每轮自检 SB_UID 的默认出口是否真的落在 VPN 接口上；不在就告警并暂停共享（fail-closed）。
 # 上游 VPN 根本没连时不干预（客户端照旧走蜂窝，与开启中转前的行为一致）。
 SB_PATH_CHECK=1
+# 1 = 通过 tun0 做真实 HTTP 探测（默认 gstatic generate_204）；连续 2 次失败就判定
+#     VPN 数据面假死，撤 20450 让客户端回直连，并把 DNS 切到蜂窝兜底。
+#     只检查路由不够：Astrill 会出现 tun0 还在、包全丢的情况。
+SB_PATH_PROBE=1
 # 直连域名后缀（空格/逗号分隔）：命中这些后缀的客户端连接由 sing-box 绑定蜂窝网卡直连，
 # 其余继续走 final（即上游 VPN）。这里是个人增量，内置库见下方。
 # 例：SPLIT_DIRECT="deepseek.com example.cn"

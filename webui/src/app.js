@@ -456,7 +456,7 @@ function availCard() {
   const ok = a.relay === 'up';
   const relayTxt = ok ? t('转发中')
     : (a.relay === 'idle' ? t('空闲') : (a.relay === 'stale' ? t('规则残留') : t('未运行')));
-  const vpnTxt = a.vpn === 'up' ? t('在线') : t('离线');
+  const vpnTxt = a.vpn === 'up' ? t('在线') : (a.vpn === 'stale' ? t('数据面异常') : t('离线'));
   const nsplit = parseInt(a.split_count || '0', 10) || 0;
   const splitTxt = nsplit > 0
     ? `${nsplit} ${t('个后缀')}${a.split ? ' · ' + a.split : ''}`

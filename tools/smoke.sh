@@ -156,8 +156,12 @@ if [ "$LIVE" = "1" ]; then
     if iptables -t nat -S PREROUTING 2>/dev/null | grep -qF -- '--comment autohs-vpn'; then
       ok "VPN 共享规则存在"
       ip rule 2>/dev/null | grep -q '^20400:' && ok "ip rule 20400（LAN 例外）" || warn "缺 ip rule 20400"
+      if [ -f /data/local/tmp/tunshare.failopen ]; then
+        warn "VPN 数据面假死：fail-open 生效（客户端直连 + DNS 兜底）"
+      fi
+      ip rule 2>/dev/null | grep -q '^20450:' && ok "ip rule 20450（进 tunshare）" || warn "缺 ip rule 20450（fail-open 或未接管）"
       if ip link 2>/dev/null | grep -qE ': (tun|wg|ppp|tap)[0-9a-zA-Z_]*:'; then
-        ip rule 2>/dev/null | grep -q '^20500:' && ok "ip rule 20500（进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
+        ip rule 2>/dev/null | grep -q '^20500:' && ok "ip rule 20500（兜底/进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
       else
         # VPN 未连接时 20500 本来就不该在；客户端由 tunshare/直连兜底
         warn "VPN 未连接：20500 未下发（客户端走直连）"

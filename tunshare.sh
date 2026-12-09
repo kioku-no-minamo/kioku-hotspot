@@ -25,8 +25,16 @@ TABLE=2001
 PREF=20450
 SB_UID=0
 SB_PATH_CHECK=1
+SB_PATH_PROBE=1
 FORCE_ROOT=0
 VIF=tun0
+DNS_FALLBACK=223.5.5.5
+PREF_DNS_FALLBACK=12550
+FAILOPEN=/data/local/tmp/tunshare.failopen
+PROBE_TS=0
+PROBE_OK=1
+PROBE_FAILS=0
+PROBE_WHY=""
 SPLIT_DIRECT=""
 SPLIT_CELL_IFACE=""
 CELL_WARNED=0
@@ -63,7 +71,12 @@ load_cfg() {
   SB_UID=$(resolve_uid "$SB_UID_RAW")
   [ "$FORCE_ROOT" = "1" ] && SB_UID=0
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
+  SB_PATH_PROBE=${SB_PATH_PROBE:-1}
   SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
+  DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
+  case "$DNS_FALLBACK" in
+    ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
+  esac
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
   VIF=${VPN_SHARE_IFACE:-tun0}
   [ -n "$VIF" ] || VIF=tun0
@@ -326,12 +339,71 @@ clear_rules() {
   done
 }
 
+set_failopen() {
+  local cell
+  [ -f "$FAILOPEN" ] && return 0
+  cell=$(cell_iface)
+  if [ -n "$cell" ] && ip route show table "$cell" 2>/dev/null | grep -q '^default'; then
+    ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
+    if ip rule add pref $PREF_DNS_FALLBACK to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
+      printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN"
+      log "⚠ VPN 数据面异常：DNS 兜底 $DNS_FALLBACK via $cell（pref $PREF_DNS_FALLBACK）"
+      FAILOPEN_WARNED=0
+      return 0
+    fi
+  fi
+  [ "${FAILOPEN_WARNED:-0}" = "1" ] || {
+    log "! VPN 异常但找不到可用蜂窝表，DNS 兜底未启用"
+    FAILOPEN_WARNED=1
+  }
+  return 1
+}
+
+clear_failopen() {
+  [ -f "$FAILOPEN" ] || return 0
+  ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
+  rm -f "$FAILOPEN"
+  FAILOPEN_WARNED=0
+  log "VPN 数据面恢复：DNS 兜底已撤销"
+}
+
+# 真实数据面探测：只验路由不够，Astrill 这类隧道可能“tun0 在、包全丢”。
+# 连续两次失败才判死，避免一次抖动就切直连。
+vpn_probe() {
+  local now code url why
+  [ "${SB_PATH_PROBE:-1}" = "1" ] || { PROBE_OK=1; return 0; }
+  command -v curl >/dev/null 2>&1 || { PROBE_OK=1; return 0; }
+  now=$(date +%s)
+  if [ $((now - PROBE_TS)) -lt 20 ]; then
+    [ "$PROBE_OK" = "1" ]
+    return $?
+  fi
+  PROBE_TS=$now
+  code=""
+  why=""
+  for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
+    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)
+    why="$why ${url##*/}=${code:-timeout}"
+    case "$code" in
+      2??|3??|401|403|404) PROBE_OK=1; PROBE_FAILS=0; PROBE_WHY=""; return 0 ;;
+    esac
+  done
+  PROBE_FAILS=$((PROBE_FAILS + 1))
+  PROBE_WHY="probe failed:$why"
+  [ "$PROBE_FAILS" -ge 2 ] && PROBE_OK=0
+  [ "$PROBE_OK" = "1" ]
+}
+
 # 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
 #   返回 0 = 正常；返回 1 = 需要暂停共享，原因写在 PAUSE_WHY
 path_gate() {
   PAUSE_WHY=""
-  [ "${SB_PATH_CHECK:-1}" = 1 ] || return 0
+  if [ "${SB_PATH_CHECK:-1}" != "1" ]; then
+    clear_failopen
+    return 0
+  fi
   if ! ip link show "$VIF" >/dev/null 2>&1; then
+    set_failopen
     if [ "${SB_REQUIRE_VPN:-0}" = 1 ]; then
       PAUSE_WHY="上游 VPN $VIF 未连接（SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
       return 1
@@ -339,7 +411,18 @@ path_gate() {
     return 0          # 默认：VPN 不在时客户端照旧走蜂窝
   fi
   out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
-  case "$out" in *"dev $VIF"*) return 0 ;; esac
+  case "$out" in
+    *"dev $VIF"*)
+      if vpn_probe; then
+        clear_failopen
+        return 0
+      fi
+      set_failopen
+      PAUSE_WHY="VPN 数据面探测失败（uid $SB_UID）：$PROBE_WHY"
+      return 1
+      ;;
+  esac
+  set_failopen
   PAUSE_WHY="uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：$out"
   return 1
 }
