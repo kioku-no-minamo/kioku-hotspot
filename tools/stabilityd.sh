@@ -176,6 +176,28 @@ dns5353_alive() {
     | grep -q -- "--port=5353" \
     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--listen-address=$ALIAS"
 }
+# 5353 只允许一个实例：优先保留带 --server=/... 国内分流的 netmon 实例，
+# 杀掉 stabilityd 直补的旧实例（旧实例可能还指着已断开的 Astrill DNS）。
+dns5353_dedupe() {
+  local p keep="" list=""
+  for p in $(pidof dnsmasq 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--port=5353" && list="$list $p"
+  done
+  set -- $list
+  [ $# -le 1 ] && return 0
+  for p in "$@"; do
+    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--server=/"; then
+      keep=$p; break
+    fi
+  done
+  [ -n "$keep" ] || keep=$1
+  for p in "$@"; do
+    [ "$p" = "$keep" ] && continue
+    kill "$p" 2>/dev/null
+    log "⚠ 清理重复 5353（kill $p，保留 $keep）"
+  done
+  echo "$keep" > "$NETMON_DIR/dns.pid"
+}
 dns_cell_alive() {
   pid_alive "$(cat "$CELLPID" 2>/dev/null)" dnsmasq \
     && tr '\0' ' ' < "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null | grep -q -- "--port=$CELLPORT"
@@ -529,6 +551,7 @@ while true; do
   fi
 
   d53=0
+  dns5353_dedupe
   alias_up && dns5353_alive && d53=1
   if [ "$d53" = 0 ] && alias_up; then
     # 不等 netmon 的 tick/pid 状态：直接补 5353，保证 DNS 代理挂了也能立刻恢复

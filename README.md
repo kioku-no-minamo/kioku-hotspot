@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.63 | **DNS duplicate fix**: only one 5353 dnsmasq is allowed; the split (netmon) instance wins over a stale direct instance that may still point at a dead Astrill resolver. Fixes random client DNS timeouts after VPN disconnect |
 | 1.62 | **DHCP DNS distribution**: `DHCP_DNS=1` advertises `DHCP_DNS_ADDR` (default `192.168.1.1`) via Android tether DNS / DHCP option 6; 53 DNAT remains as fallback; USB-only uses the same forwarder; WebUI toggle and status row |
 | 1.61 | **PC/DeepSeek split fixes**: dnsmasq split DNS for CN suffixes (`deepseek.com` etc. via 223.5.5.5), MSS clamp on the sb0 relay path (MTU 1340), 5 s probe timeout + 2 failures + 10 s fail-open grace so slow Astrill isn't treated as dead, duplicate 5353 resolver cleanup |
 | 1.60 | **Follow-up audit fixes**: USB-only DNS/LAN path (alias on USB, DNS proxy rebind), atomic daemon/tunshare locks, service-level daemon supervisor, adaptive 2 s healthy watchdog, sing-box Clash API check, MAC/IP/port validation + newline-safe appends, captive portal nc backoff, WebUI live-log timer/busy overlay, docs/config-example sync |
@@ -247,4 +248,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.62)*
+*Last updated: 2026-12-09 (v1.63)*
