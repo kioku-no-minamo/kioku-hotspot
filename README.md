@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.65 | **Single-writer stability**: netmon is the only 5353 owner (stabilityd only asks it to restart); tunshare is the only 20450/2001 writer (stabilityd writes only the fail-open marker and tunshare pauses/clears). Adds DHCP secondary DNS `223.5.5.5`. Requires one reboot to load the new daemons |
 | 1.64 | **DNS listener health**: `dns_alive`/`dns5353_alive` now verify UDP 5353 is actually bound, not just that the dnsmasq PID exists; a hung/non-listening process is restarted. Complements 1.63 duplicate cleanup |
 | 1.63 | **DNS duplicate fix**: only one 5353 dnsmasq is allowed; the split (netmon) instance wins over a stale direct instance that may still point at a dead Astrill resolver. Fixes random client DNS timeouts after VPN disconnect |
 | 1.62 | **DHCP DNS distribution**: `DHCP_DNS=1` advertises `DHCP_DNS_ADDR` (default `192.168.1.1`) via Android tether DNS / DHCP option 6; 53 DNAT remains as fallback; USB-only uses the same forwarder; WebUI toggle and status row |
@@ -249,4 +250,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.64)*
+*Last updated: 2026-12-09 (v1.65)*

@@ -137,6 +137,7 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | `VPN_SHARE_DNS_CN` | `223.5.5.5` | 国内域名在 5353 代理里使用的 DNS（默认走蜂窝直连） |
 | `DHCP_DNS` | `1` | 通过 DHCP option 6 向热点/USB 客户端下发模块 DNS；`0` = 恢复系统 tether DNS |
 | `DHCP_DNS_ADDR` | `192.168.1.1` | 下发的 DNS 地址；必须是客户端可达、且模块在监听的地址 |
+| `DHCP_DNS_EXTRA` | `223.5.5.5` | DHCP 备用 DNS；模块 DNS 不可用时客户端仍可解析国内站点 |
 | `VPN_SHARE_BLOCK_V6` | `1` | 阻断热点侧 IPv6 转发。热点会给客户端下发公网 v6，不拦就绕开 VPN 直出 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | VPN 消失后保留规则等待重连的秒数，超时撤销、客户端回落蜂窝 |
 | `NOTIFY` | `1` | 用模块自带 App 发原生常驻通知（状态 / 速率 / 客户端数） |

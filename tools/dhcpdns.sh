@@ -15,6 +15,7 @@ NDC=/system/bin/ndc
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
 : "${DHCP_DNS:=1}"
 : "${DHCP_DNS_ADDR:=192.168.1.1}"
+: "${DHCP_DNS_EXTRA:=223.5.5.5}"
 : "${VPN_SHARE_USB:=1}"
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [dhcpdns] $*" >> "$LOG"; }
@@ -84,6 +85,7 @@ status() {
   [ -f "$MARK" ] && st=on
   echo "state=$st"
   echo "addr=$DHCP_DNS_ADDR"
+  echo "extra=$DHCP_DNS_EXTRA"
   echo "iface=$(share_iface)"
   echo "saved=$(sed -n 's/^dns=//p' "$MARK" 2>/dev/null)"
 }
@@ -98,12 +100,12 @@ ensure() {
     log "! DHCP DNS 地址非法：$DHCP_DNS_ADDR"; return 1; }
   # 已下发且地址没变：仍然重放一次，防止 Tethering 重建后把 forwarder 覆盖回 upstream。
   if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
-    dns_set "$DHCP_DNS_ADDR" && return 0
+    dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA && return 0
   fi
   saved=$(upstream_dns)
-  if dns_set "$DHCP_DNS_ADDR"; then
+  if dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA; then
     printf 'addr=%s\ndns=%s\n' "$DHCP_DNS_ADDR" "$saved" > "$MARK"
-    log "DHCP DNS 下发：option6=$DHCP_DNS_ADDR（接口 $(share_iface)，upstream=$saved）"
+    log "DHCP DNS 下发：option6=$DHCP_DNS_ADDR${DHCP_DNS_EXTRA:+ + $DHCP_DNS_EXTRA}（接口 $(share_iface)，upstream=$saved）"
     return 0
   fi
   return 1

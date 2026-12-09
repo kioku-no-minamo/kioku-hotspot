@@ -483,6 +483,12 @@ path_gate() {
       hstate=$(sed -n 's/^state=//p' "$HEALTH" 2>/dev/null | tail -1)
       hts=$(sed -n 's/^ts=//p' "$HEALTH" 2>/dev/null | tail -1)
       hwhy=$(sed -n 's/^why=//p' "$HEALTH" 2>/dev/null | tail -1)
+      # stabilityd 可能因 sing-box/TUN 异常写了 FAILOPEN，但健康文件仍是旧 up；
+      # 只信 fail-open 标记，立即暂停，避免把客户端继续塞进死路径。
+      if [ -f "$FAILOPEN" ] && [ -n "$hstate" ] && [ "$hstate" != "absent" ]; then
+        PAUSE_WHY="stabilityd fail-open 标记存在（$hstate）"
+        return 1
+      fi
       if [ -n "$hstate" ] && [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le 10 ]; then
         case "$hstate" in
           up) clear_failopen; return 0 ;;

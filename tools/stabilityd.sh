@@ -314,17 +314,12 @@ top_dns_on() {
 }
 
 # ---------------- fail-open ----------------
-clear_client_rules() {
-  ip rule 2>/dev/null | grep -q '^20450:' || { ip route flush table 2001 2>/dev/null; return 0; }
-  while ip rule del pref 20450 2>/dev/null; do :; done
-  ip route flush table 2001 2>/dev/null
-}
+# 20450/2001 只能由 tunshare 写。stabilityd 只写标记，不直接动客户端策略规则。
 failopen_on() {
-  clear_client_rules
   [ -f "$FAILOPEN" ] && return 0
   printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$(cell_iface)" > "$FAILOPEN"
   event failopen_on
-  log "⚠ fail-open：客户端回直连（20450 已撤）"
+  log "⚠ fail-open：已写标记，由 tunshare 单写者撤 20450"
 }
 failopen_off() {
   [ -f "$FAILOPEN" ] || return 0
@@ -346,49 +341,11 @@ dns_refresh() {
   out=$(sh "$NETMON" dns on 2>&1)
   log "DNS 代理刷新：${out:-无输出}"
   # netmon 有时要等自己的 tick（最长 30 秒）才真正拉起；5354 已经兜底，
-  # 但尽快恢复 5353 才能让境外 DNS 回到隧道。这里直接补一个 5353 实例。
+  # 但尽快恢复 5353 才能让境外 DNS 回到隧道。这里只让 netmon 单写者重启，
+  # 不再由 stabilityd 直补第二个 5353（1.63 断网根因）。
   if ! dns5353_alive; then
-    start_5353
+    sh "$NETMON" dns on >/dev/null 2>&1
   fi
-}
-
-# 兜底启动 5353：优先隧道 DNS，故障/无隧道时用蜂窝 DNS。正常情况下由 netmon
-# 管理；只有 netmon 在 3 秒内还没恢复时才走到这里。
-start_5353() {
-  local p up
-  alias_up || return 0
-  dns5353_alive && return 0
-  # 用 pidof 找真正的 dnsmasq；不能用 ps|awk 匹配自己命令行里的模式串
-  for p in $(pidof dnsmasq 2>/dev/null); do
-    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
-       | grep -q -- "--port=5353" \
-       && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--listen-address=$ALIAS"; then
-      echo "$p" > "$NETMON_DIR/dns.pid"
-      return 0
-    fi
-  done
-  up=$(cut -d'|' -f5 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r\t')
-  case "$up" in
-    ''|auto|off|none) up="$DNS_FALLBACK" ;;
-  esac
-  echo "$up" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || up="$DNS_FALLBACK"
-  [ -f "$FAILOPEN" ] && up="$DNS_FALLBACK"
-  mkdir -p "$NETMON_DIR" 2>/dev/null
-  [ -p "$NETMON_DIR/dns.fifo" ] || { rm -f "$NETMON_DIR/dns.fifo"; mkfifo "$NETMON_DIR/dns.fifo" 2>/dev/null; }
-  chmod 600 "$NETMON_DIR/dns.fifo" 2>/dev/null
-  setsid dnsmasq --no-daemon --port=5353 --listen-address="$ALIAS" \
-    --bind-interfaces --no-resolv --server="${up}#53" \
-    --cache-size=1000 --log-queries --user=root 0<>"$NETMON_DIR/dns.fifo" >>"$NETMON_DIR/dns.log" 2>&1 &
-  p=$!
-  echo "$p" > "$NETMON_DIR/dns.pid"
-  sleep 1
-  if ! dns5353_alive; then
-    rm -f "$NETMON_DIR/dns.pid"
-    log "5353 直接拉起失败（上游 $up，pid $p）"
-    return 1
-  fi
-  log "5353 未恢复，已直接拉起（上游 $up，pid $p）"
-  event dns_restart
 }
 
 # ---------------- 健康探测 ----------------
@@ -540,9 +497,7 @@ while true; do
   tunshare_alive && ts_ok=1
   singbox_alive && singbox_api_alive && sb_ok=1
   [ "$ts_ok" = 1 ] || restart_tunshare
-  if [ "$sb_ok" = 0 ]; then
-    clear_client_rules
-  fi
+  # sing-box 死掉时只写 fail-open 标记；20450/2001 的撤除由 tunshare 单写者完成。
 
   # 健康时 2 秒探测；已经 down/absent 后降频到 5 秒，避免对着死隧道持续发请求。
   probe_iv=2
@@ -555,8 +510,8 @@ while true; do
   dns5353_dedupe
   alias_up && dns5353_alive && d53=1
   if [ "$d53" = 0 ] && alias_up; then
-    # 不等 netmon 的 tick/pid 状态：直接补 5353，保证 DNS 代理挂了也能立刻恢复
-    start_5353
+    # 5353 的唯一所有者是 netmon；这里只请求它重启，不直补第二个实例。
+    sh "$NETMON" dns on >/dev/null 2>&1
   fi
 
   need=0
