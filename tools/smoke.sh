@@ -49,7 +49,7 @@ if [ -f "$ROOT/conf/cn-domains.txt" ]; then
   [ "${n:-0}" -ge 50 ] && ok "国内域名库 $n 条" || bad "国内域名库条目过少（$n）"
 fi
 
-for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive; do
+for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive stabilityd stabilityd-super; do
   if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi
 done
 
@@ -151,6 +151,31 @@ if [ "$LIVE" = "1" ]; then
           warn "DNS 直连模式（$target），本机代理未参与"
           ;;
       esac
+    fi
+
+    # stabilityd：1 秒守护 + 蜂窝 DNS 备用实例
+    sp=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
+    if [ -n "$sp" ] && [ -d "/proc/$sp" ] \
+       && tr '\0' ' ' < "/proc/$sp/cmdline" 2>/dev/null | grep -q stabilityd; then
+      ok "stabilityd 运行中 (pid=$sp)"
+    else
+      warn "stabilityd 未运行（1 秒级 fail-open 不可用）"
+    fi
+    cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
+    if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
+       && tr '\0' ' ' < "/proc/$cp/cmdline" 2>/dev/null | grep -q 'port=5354'; then
+      ok "DNS 备用实例 5354 运行中"
+    else
+      warn "DNS 备用实例 5354 未运行"
+    fi
+    if [ -f /data/local/tmp/vpn.health ]; then
+      hs=$(sed -n 's/^state=//p' /data/local/tmp/vpn.health | tail -1)
+      case "$hs" in
+        up) ok "VPN 健康探测 state=up" ;;
+        *)  warn "VPN 健康探测 state=${hs:-?}" ;;
+      esac
+    else
+      warn "缺 vpn.health（stabilityd 可能未运行）"
     fi
 
     if iptables -t nat -S PREROUTING 2>/dev/null | grep -qF -- '--comment autohs-vpn'; then

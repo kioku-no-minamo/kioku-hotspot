@@ -148,18 +148,23 @@ final: vpn
 - 域名解析仍由 dnsmasq 走 VPN 上游，可能拿到海外 CDN 的 IP，再从蜂窝直连不一定是最近路径（后续可做按域名 DNS）；
 - `bind_interface` 需要 root 或 `CAP_NET_ADMIN`（默认 `SB_UID=0` 满足）。
 
-## 4.3 可用性（1.54）
+## 4.3 可用性（1.55）
+
+1.55 增加独立的 `tools/stabilityd.sh`（1 秒循环），不再让 30 秒的 daemon 兼任急救：
 
 | 故障 | 行为 |
 | :--- | :--- |
 | 系统 SoftAP 10 分钟空闲关闭 | 默认 `HOTSPOT_NO_IDLE_OFF=1` 关掉；AP 真掉了 daemon 会重开 |
 | 热点 `wlan2` 消失、USB 还在 | 只撤 wlan2 的 20450，`rndis0` 与 sing-box 继续，USB 不断网 |
-| sing-box 退出 | 2 秒内撤 `20450/2001`，重启 sing-box 后再下发；期间客户端回直连 |
-| tunshare 进程被杀 | daemon 30 秒内撤 `20450/2001/20500` 并重新拉起 tunshare |
-| **VPN 假死（tun0 在、包全丢）** | `SB_PATH_PROBE=1` 通过 tun0 请求 gstatic/ipinfo；连续 2 次失败 → 撤 `20450`、客户端走 `20500 → 蜂窝`；DNS 临时切 `VPN_SHARE_DNS_FALLBACK`（默认 223.5.5.5），并加 `12550` 规则让它走蜂窝。恢复后自动切回 |
+| sing-box 退出 | stabilityd 1 秒内撤 `20450/2001`；tunshare 重启 sing-box 后自动恢复 |
+| tunshare 进程被杀 | stabilityd 1 秒内撤规则并 fail-open，≤5 秒重新拉起 tunshare |
+| **VPN 假死（tun0 在、包全丢）** | `stabilityd` 每 2 秒通过 tun0 请求 gstatic/ipinfo；达到 `SB_PATH_PROBE_FAILS`（默认 1）即撤 `20450`、客户端走 `20500 → 蜂窝`；恢复后自动切回 |
 | **VPN DNS 配错** | `VPN_SHARE_DNS=auto` 跟随 VPN 下发 DNS；写死 1.1.1.1 在 Astrill 等隧道里可能 UDP/53 不通，导致热点 DNS 全超时 |
-| Astrill 丢无 uid 转发包 | 20500 在 tunshare 接管时指向蜂窝直连表，失败时先回直连，不会黑洞 |
+| **DNS 代理 5353 挂掉** | 常驻 `192.168.1.1:5354` 的蜂窝 DNS 备用实例；stabilityd 用顶层 DNAT 把客户端 :53 原子切到 5354，不重启进程 |
 | 需要看当前状态 | WebUI「可用性」卡：转发接口 / sing-box PID / VPN（`stale` = 数据面假死）/ 直连域名 |
+
+> 快速失败切换的边界：stabilityd 只保证“客户端不静默黑洞 + 国内直连兜底”；
+> 手机自己的 Android resolver、Astrill 服务器本身、物理链路不在模块控制范围内。
 
 ## 5. 运维
 

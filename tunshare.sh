@@ -31,6 +31,7 @@ VIF=tun0
 DNS_FALLBACK=223.5.5.5
 PREF_DNS_FALLBACK=12550
 FAILOPEN=/data/local/tmp/tunshare.failopen
+HEALTH=/data/local/tmp/vpn.health
 PROBE_TS=0
 PROBE_OK=1
 PROBE_FAILS=0
@@ -361,10 +362,11 @@ set_failopen() {
 
 clear_failopen() {
   [ -f "$FAILOPEN" ] || return 0
-  ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
+  # 12550 现在由 stabilityd 常驻维护，供 5354 备用 DNS 实例使用；这里只撤标记，
+  # 不删规则，避免把备用 DNS 的蜂窝出口一起拆掉。
   rm -f "$FAILOPEN"
   FAILOPEN_WARNED=0
-  log "VPN 数据面恢复：DNS 兜底已撤销"
+  log "VPN 数据面恢复：fail-open 标记已撤销"
 }
 
 # 真实数据面探测：只验路由不够，Astrill 这类隧道可能“tun0 在、包全丢”。
@@ -413,13 +415,23 @@ path_gate() {
   out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
   case "$out" in
     *"dev $VIF"*)
-      if vpn_probe; then
-        clear_failopen
-        return 0
+      # 数据面健康由 stabilityd 的 1 秒守护异步探测，tunshare 不再同步 curl，
+      # 避免一轮探测最长阻塞 4 秒。
+      hstate=$(sed -n 's/^state=//p' "$HEALTH" 2>/dev/null | tail -1)
+      hts=$(sed -n 's/^ts=//p' "$HEALTH" 2>/dev/null | tail -1)
+      hwhy=$(sed -n 's/^why=//p' "$HEALTH" 2>/dev/null | tail -1)
+      if [ -n "$hstate" ] && [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le 10 ]; then
+        case "$hstate" in
+          up) clear_failopen; return 0 ;;
+          *)
+            set_failopen
+            PAUSE_WHY="VPN 健康状态=$hstate（${hwhy:-无详情}）"
+            return 1
+            ;;
+        esac
       fi
-      set_failopen
-      PAUSE_WHY="VPN 数据面探测失败（uid $SB_UID）：$PROBE_WHY"
-      return 1
+      # stabilityd 尚未写健康文件：退回只检查路由，避免启动竞态误暂停
+      return 0
       ;;
   esac
   set_failopen

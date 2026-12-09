@@ -50,4 +50,5 @@ rm -f /data/local/tmp/auto_hotspot.diehist
 [ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
 [ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook
+[ -x "$MODDIR/tools/stabilityd-super.sh" ] && setsid "$MODDIR/tools/stabilityd-super.sh" >/dev/null 2>&1 &
 exec "$MODDIR/daemon.sh"
