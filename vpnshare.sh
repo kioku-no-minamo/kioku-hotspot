@@ -259,9 +259,12 @@ vs_dns_proxy() {
   # 会误判代理还活着，把客户端 DNS 指到一个没人监听的端口（热点就会「没网」）。
   cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
   case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
-  addr=$(vs_proxy_addr "$(vs_ap_iface)")
-  [ -n "$addr" ] || return 1
-  echo "$addr"
+  local ifc
+  for ifc in $(vs_share_ifaces); do
+    addr=$(vs_proxy_addr "$ifc")
+    [ -n "$addr" ] && { echo "$addr"; return 0; }
+  done
+  return 1
 }
 
 # 指纹里带上「DNS 交给谁」：代理启动/退出时让守护下一轮重新下发

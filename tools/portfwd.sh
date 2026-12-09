@@ -26,6 +26,14 @@ parse() {
   echo "$1" | awk -F'[:>]' 'NF>=4 {print $1, $2, $3, $4}'
 }
 
+valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+valid_ip() { echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+append_line() {
+  local f="$1" line="$2"
+  [ -s "$f" ] && [ -n "$(tail -c 1 "$f" 2>/dev/null)" ] && printf '\n' >> "$f"
+  printf '%s\n' "$line" >> "$f"
+}
+
 apply() {
   local ifc line proto lp dip dp
   ifc=$(ap_iface)
@@ -89,8 +97,12 @@ add_rule() {
   [ -z "$1" ] && { echo "用法: portfwd.sh add tcp:8080>192.168.1.2:80" >&2; exit 2; }
   set -- $(parse "$1")
   [ $# -lt 4 ] && { echo "规则格式不对，应为 协议:监听端口>目标IP:目标端口" >&2; exit 2; }
+  case "$1" in tcp|udp) ;; *) echo "协议只能是 tcp 或 udp" >&2; exit 2 ;; esac
+  valid_port "$2" || { echo "监听端口必须在 1-65535" >&2; exit 2; }
+  valid_ip "$3" || { echo "目标 IP 格式不对" >&2; exit 2; }
+  valid_port "$4" || { echo "目标端口必须在 1-65535" >&2; exit 2; }
   touch "$CONF"
-  grep -qxF "$(echo "$1:$2>$3:$4")" "$CONF" 2>/dev/null || echo "$1:$2>$3:$4" >> "$CONF"
+  grep -qxF "$(echo "$1:$2>$3:$4")" "$CONF" 2>/dev/null || append_line "$CONF" "$1:$2>$3:$4"
   echo "已添加: $1:$2>$3:$4"
   apply
 }

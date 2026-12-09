@@ -36,6 +36,8 @@ PROXY_RESTART_ON_STALE=0
 PROBE_TS=0
 FAILS=0
 OKS=0
+SB_API_TS=0
+SB_API_OK=1
 HEALTH_STATE=""
 HEALTH_CODE=""
 HEALTH_WHY=""
@@ -150,6 +152,19 @@ singbox_alive() {
     esac
   done
   return 1
+}
+singbox_api_alive() {
+  local now
+  command -v curl >/dev/null 2>&1 || { SB_API_OK=1; return 0; }
+  now=$(date +%s)
+  [ $((now - SB_API_TS)) -ge 10 ] || return "$([ "$SB_API_OK" = 1 ] && echo 0 || echo 1)"
+  SB_API_TS=$now
+  if curl -sS --max-time 1 http://127.0.0.1:9090/version >/dev/null 2>&1; then
+    SB_API_OK=1
+  else
+    SB_API_OK=0
+  fi
+  [ "$SB_API_OK" = 1 ]
 }
 dns5353_alive() {
   local p
@@ -493,7 +508,7 @@ while true; do
 
   ts_ok=0; sb_ok=0
   tunshare_alive && ts_ok=1
-  singbox_alive && sb_ok=1
+  singbox_alive && singbox_api_alive && sb_ok=1
   [ "$ts_ok" = 1 ] || restart_tunshare
   if [ "$sb_ok" = 0 ]; then
     clear_client_rules
@@ -545,5 +560,11 @@ while true; do
     dns_refresh
   fi
 
-  sleep 1
+  # 全健康时 2 秒一轮，减少 1 秒循环的常驻开销；down/absent 仍 1 秒，
+  # 不牺牲故障恢复速度。
+  if [ "${HEALTH_STATE:-}" = "up" ] && [ "$need" = 0 ] && [ "$need_dns" = 0 ]; then
+    sleep 2
+  else
+    sleep 1
+  fi
 done

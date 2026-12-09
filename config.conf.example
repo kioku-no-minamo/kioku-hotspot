@@ -19,16 +19,23 @@ GEO_CENTER_LON=0.0
 # 室内 / 飞行模式附近没有 GPS 也照样能开热点。此时上面的圆心无所谓。
 GEO_RADIUS_M=200
 LOC_TTL=900
+# 新鲜定位的最大年龄（秒）；超过仍可用但标为 cached，不再算 live。
+LOC_FRESH_MAX=600
 # 定位拿不到时，允许沿用最后已知坐标的时长（秒）。
 # 例如飞行模式关了 Wi-Fi、室内无 GPS 的情况，避免热点因为"位置不可用"永远起不来。
 # 设为 0 表示不允许回退（严格按实时定位判定）。
 LOC_FALLBACK_TTL=1800
+# 比 LOC_FALLBACK_TTL 更宽的“最后已知坐标”兜底；0 = 关闭。
+LOC_LAST_RESORT_TTL=0
 
 HOTSPOT_SSID="CHANGE_ME"
 HOTSPOT_SECURITY="wpa2"
 # 密码留空 = 无密码；此时 HOTSPOT_SECURITY 需要是 open。
 HOTSPOT_PASSWORD="CHANGE_ME"
 HOTSPOT_BAND="5"
+# 可选：强制 SoftAP 信道（freq 单位 MHz，width 如 20/40/80；留空 = 不强制）
+HOTSPOT_CHANNEL_FREQ=""
+HOTSPOT_CHANNEL_WIDTH=""
 
 PHONE_ALIAS_IP=""
 PHONE_ALIAS_PREFIX=24

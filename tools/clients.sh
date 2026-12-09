@@ -36,6 +36,15 @@ ap_iface() {
     | head -1 | cut -d: -f2 | tr -d ' '
 }
 
+valid_mac() {
+  echo "$1" | grep -Eiq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
+}
+append_line() { # file line：确保上一行有换行，避免手工编辑后两条粘连
+  local f="$1" line="$2"
+  [ -s "$f" ] && [ -n "$(tail -c 1 "$f" 2>/dev/null)" ] && printf '\n' >> "$f"
+  printf '%s\n' "$line" >> "$f"
+}
+
 stations() { iw dev "$(ap_iface)" station dump 2>/dev/null | awk '/^Station/{print $2}'; }
 lc() { echo "$1" | tr 'A-Z' 'a-z'; }
 
@@ -271,22 +280,26 @@ case "$1" in
   status|list) show_list ;;
   allow)
     [ -z "$2" ] && { echo "用法: clients.sh allow <MAC>" >&2; exit 2; }
-    touch "$ALLOW"; echo "$(lc "$2")" >> "$ALLOW"
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
+    touch "$ALLOW"; append_line "$ALLOW" "$(lc "$2")"
     sort -u "$ALLOW" -o "$ALLOW" 2>/dev/null || sort -u "$ALLOW" > "$ALLOW.t" && mv -f "$ALLOW.t" "$ALLOW" 2>/dev/null
     echo "已加入白名单: $(lc "$2")"; apply ;;
   deny)
     [ -z "$2" ] && { echo "用法: clients.sh deny <MAC>" >&2; exit 2; }
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
     if [ -f "$ALLOW" ]; then
       awk -v m="$(lc "$2")" '{ l=$0; gsub(/[ \t\r]/,"",l); if (tolower(l)!=m) print }' "$ALLOW" > "$ALLOW.t" && mv -f "$ALLOW.t" "$ALLOW"
     fi
     echo "已移出白名单: $(lc "$2")"; apply ;;
   pause)
     [ -z "$2" ] && { echo "用法: clients.sh pause <MAC>" >&2; exit 2; }
-    touch "$PAUSE"; echo "$(lc "$2")" >> "$PAUSE"
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
+    touch "$PAUSE"; append_line "$PAUSE" "$(lc "$2")"
     sort -u "$PAUSE" -o "$PAUSE" 2>/dev/null || { sort -u "$PAUSE" > "$PAUSE.t"; mv -f "$PAUSE.t" "$PAUSE"; }
     echo "已暂停外网: $(lc "$2")"; apply ;;
   unpause)
     [ -z "$2" ] && { echo "用法: clients.sh unpause <MAC>" >&2; exit 2; }
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
     if [ -f "$PAUSE" ]; then
       awk -v m="$(lc "$2")" '{ l=$0; gsub(/[ \t\r]/,"",l); if (tolower(l)!=m) print }' "$PAUSE" > "$PAUSE.t" \
         && mv -f "$PAUSE.t" "$PAUSE"
@@ -294,10 +307,13 @@ case "$1" in
     echo "已恢复外网: $(lc "$2")"; apply ;;
   kick)
     [ -z "$2" ] && { echo "用法: clients.sh kick <MAC> [秒]" >&2; exit 2; }
-    echo "$(lc "$2") $(( $(date +%s) + ${3:-300} ))" >> "$BLOCK"
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
+    case "${3:-300}" in ''|*[!0-9]*) echo "秒数要填正整数" >&2; exit 2 ;; esac
+    append_line "$BLOCK" "$(lc "$2") $(( $(date +%s) + ${3:-300} ))"
     echo "已封禁 $(lc "$2") ${3:-300} 秒"; apply ;;
   unkick)
     [ -z "$2" ] && { echo "用法: clients.sh unkick <MAC>" >&2; exit 2; }
+    valid_mac "$2" || { echo "MAC 格式不对（应为 aa:bb:cc:dd:ee:ff）" >&2; exit 2; }
     if [ -f "$BLOCK" ]; then
       awk -v m="$(lc "$2")" 'tolower($1) != m' "$BLOCK" > "$BLOCK.t" && mv -f "$BLOCK.t" "$BLOCK"
     fi

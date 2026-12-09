@@ -66,6 +66,13 @@ usb_ifaces() {
         [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
       done
 }
+# DNS 代理优先挂 AP；AP 不在时挂第一个有 IPv4 的 USB 共享接口。
+dns_iface() {
+  local i
+  i=$(ap_iface); [ -n "$i" ] && { echo "$i"; return 0; }
+  for i in $(usb_ifaces); do echo "$i"; return 0; done
+  return 1
+}
 share_ifaces() {
   local list="" i a
   a=$(ap_iface); [ -n "$a" ] && list="$a"
@@ -357,8 +364,8 @@ dns_start() {
   # 或热点重启后没续租的旧 DHCP 地址），它的 DNS 就只能由这个代理应答；
   # 撤掉代理 = 这些客户端 DNS 直接超时（2026-12-06 23:07 实测）。
   # 没有 VPN 时代理的上游是 127.0.0.1（dns_tether），不经过隧道但照常解析。
-  ifc=$(ap_iface)
-  if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 热点不在：顺手清理
+  ifc=$(dns_iface)
+  if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 没有共享接口：顺手清理
   addr=$(ap_addr "$ifc")
   if [ -z "$addr" ]; then dns_stop; return 0; fi
   if ! up=$(dns_upstream); then

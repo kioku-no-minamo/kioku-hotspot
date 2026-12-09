@@ -77,6 +77,17 @@ function editedVal(k, d = '') {
 const busyOn = (text) => { S.busy++; S.busyText = text || ''; paint(); };
 const busyOff = () => { S.busy = Math.max(0, S.busy - 1); if (!S.busy) S.busyText = ''; paint(); };
 
+let logTimer = null;
+function setLogFollow(on) {
+  S.logFollow = !!on;
+  if (logTimer) { clearInterval(logTimer); logTimer = null; }
+  if (on) {
+    refreshLog();
+    logTimer = setInterval(refreshLog, 3000);
+  }
+  paint();
+}
+
 /* ------------------------------------------------------------------ 启动 -- */
 function trackKeyboardInset() {
   const vv = window.visualViewport;
@@ -206,6 +217,7 @@ async function refreshLog() {
 
 async function switchTab(id) {
   S.tab = id;
+  if (id !== 'about' && logTimer) { clearInterval(logTimer); logTimer = null; S.logFollow = false; }
   paint();
   if (id === 'status' && !S.st) refreshStatus();
   if (id === 'dev' && (!S.dev || !S.net)) refreshDev();
@@ -301,8 +313,12 @@ async function saveCfg(restart) {
   if (fb && !/^(\d{1,3}\.){3}\d{1,3}$/.test(fb)) return snack('DNS 兜底地址格式不对');
   const text = buildConfig();
   busyOn('写入配置…');
-  const r = await A.saveConfigText(text);
-  busyOff();
+  let r;
+  try {
+    r = await A.saveConfigText(text);
+  } finally {
+    busyOff();
+  }
   if (!r.ok) return snack('保存失败：' + r.msg);
   S.edits = {};
   await loadCfg();
@@ -1125,7 +1141,7 @@ function logView() {
         <span class="row" style="gap:8px;align-items:center">
           <span class="small muted">${t('实时跟随')}</span>
           <md-switch ?selected=${S.logFollow}
-            @change=${(e) => { S.logFollow = e.target.selected; paint(); if (S.logFollow) refreshLog(); }}></md-switch>
+            @change=${(e) => setLogFollow(e.target.selected)}></md-switch>
         </span>
       </div>
       <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)}</pre></div>
@@ -1278,6 +1294,11 @@ function discardEdits() {
   if (sc2) sc2.scrollTop = top;
 }
 
+function busyOverlay() {
+  if (!S.busy) return nothing;
+  return html`<div class="busy-overlay" role="status"><div class="spinner"></div><div>${t(S.busyText || '处理中…')}</div></div>`;
+}
+
 function saveBar() {
   if (S.tab !== 'cfg') return nothing;
   const n = Object.keys(S.edits).length;
@@ -1322,6 +1343,7 @@ function paint() {
       <div class="page-scroller">${VIEWS[S.tab]()}${eggCard()}</div>
       ${bottomNav()}
       ${saveBar()}
+      ${busyOverlay()}
       ${snackBar()}
     </div>`, root);
   // 模板里写死的中文在这儿统一翻（旧版的做法），见 lib/i18n.js

@@ -2,6 +2,8 @@
 # 模块卸载钩子：撤通知、停止所有守护、清理规则/DNS，再卸组件。
 MODDIR=${0%/*}
 LOG=/data/local/tmp/auto_hotspot.log
+# 阻止 service.sh 的 daemon 父循环在卸载过程中把 daemon 再拉起来
+: > /data/local/tmp/auto_hotspot.service.stop
 
 # 1) 先停稳定性树 / netwatch / 代理保活。它们会互相拉起，
 #    如果先杀 tunshare，stabilityd 会在 1 秒内把它重新拉回来并重建规则。

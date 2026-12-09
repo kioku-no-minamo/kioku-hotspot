@@ -18,6 +18,7 @@ WRAP="$MODDIR/bin/sbwrap"
 BAK=/data/adb/tunshare.bak
 LOG=/data/local/tmp/tunshare.log
 PIDF=/data/local/tmp/tunshare.pid
+LOCKDIR=/data/local/tmp/tunshare.lock.d
 STAGE=/data/local/tmp/tunshare
 IFACES=""
 ALIAS=""
@@ -50,13 +51,28 @@ CN_DB_WARNED=0
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
 # ---- 单实例守卫 ----
-if [ -f "$PIDF" ]; then
+# 原子目录锁；PID 文件跨重启可能被复用，不能只靠它。
+tunshare_proc_running() {
+  local d p
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [ "$p" = "$$" ] && continue
+    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'auto_hotspot/tunshare.sh' && return 0
+  done
+  return 1
+}
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  sleep 1
   old=$(cat "$PIDF" 2>/dev/null)
-  if [ -n "$old" ] && [ -d "/proc/$old" ] && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q tunshare; then
+  if tunshare_proc_running || { [ -n "$old" ] && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q tunshare; }; then
     exit 0
   fi
+  rm -rf "$LOCKDIR"
+  mkdir "$LOCKDIR" 2>/dev/null || exit 0
 fi
 echo $$ > "$PIDF"
+trap '[ "$(cat "$PIDF" 2>/dev/null)" = "$$" ] && { rm -f "$PIDF"; rmdir "$LOCKDIR" 2>/dev/null; }' EXIT
+trap 'exit 0' INT TERM
 
 # ---- 读配置（每轮重读，WebUI 改完最多 10 秒生效）----
 load_cfg() {

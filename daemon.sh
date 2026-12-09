@@ -16,6 +16,7 @@ MODDIR=${0%/*}
 LOG=/data/local/tmp/auto_hotspot.log
 OWNED=/data/local/tmp/auto_hotspot.owned          # 存在 => 热点由本脚本开启
 LOCK=/data/local/tmp/auto_hotspot.pid             # 单实例锁
+LOCKDIR=/data/local/tmp/auto_hotspot.lock.d
 STATE_DIR=/data/local/tmp/auto_hotspot.state      # 每组上次状态键（日志去重）
 LASTFIX=/data/local/tmp/auto_hotspot.lastfix      # "ts lat lon"
 DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
@@ -257,9 +258,15 @@ alias_conflict() {
 apply_alias() {
   local ifc old
   ifc=$(ap_iface)
+  if [ -z "$ifc" ]; then
+    # USB-only：没有 AP 时把固定别名加到 USB 接口，5353/5354 和顶层 DNAT
+    # 仍有一个本机地址可绑定（USB 客户端 DNS 通过 PREROUTING 改写到这里）。
+    ifc=$(usb_ifaces | head -1)
+  fi
   [ -z "$ifc" ] && return 1
 
-  ap_pin_mac "$ifc"
+  # AP 才需要钉 MAC；USB 接口没有 SoftAP 随机 MAC 问题。
+  [ "$ifc" = "$(ap_iface)" ] && ap_pin_mac "$ifc"
 
   old=$(cat "$ALIAS_STATE" 2>/dev/null)
   if [ -n "$old" ] && [ "$old" != "$PHONE_ALIAS_IP" ]; then
@@ -782,6 +789,11 @@ enable_hotspot() {
   else
     log "✗ failed to enable hotspot"
     log_group act "fail" "✗ failed to enable hotspot"
+    # AP 起不来但 USB 已共享时，USB-only 仍要继续中转/DNS。
+    if [ -n "$(share_ifaces)" ]; then
+      apply_alias
+      vpn_ensure
+    fi
   fi
 }
 
@@ -809,8 +821,13 @@ disable_hotspot() {
     portfwd_clear
     rm -f "$OWNED"
     clear_forced_channel
-    vpn_teardown
-    netmon_dns_off
+    # 只关了 AP：如果 USB 还在共享，vpnshare/DNS 代理不能撤。
+    if [ -n "$(share_ifaces)" ]; then
+      vpn_ensure
+    else
+      vpn_teardown
+      netmon_dns_off
+    fi
     log "✓ hotspot disabled"
     log_group act "off" "· hotspot state: off"
   fi
@@ -968,22 +985,30 @@ airplane_guard() {
 }
 
 # ---------------- 主循环 ----------------
-if [ -f "$LOCK" ]; then
+daemon_proc_running() {
+  local d p
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [ "$p" = "$$" ] && continue
+    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh' && return 0
+  done
+  return 1
+}
+# 原子锁：并发启动时只有一个 mkdir 成功；PID 文件只用于展示/兼容。
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  sleep 1
   OLD=$(cat "$LOCK" 2>/dev/null)
   case "$OLD" in ''|*[!0-9]*) OLD="" ;; esac
-  if [ -n "$OLD" ] && [ -d "/proc/$OLD" ]; then
-    OLDCMD=$(tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null)
-    case "$OLDCMD" in
-      *auto_hotspot/daemon.sh*)
-        log "daemon already running (PID $OLD), this instance exits"
-        exit 0
-        ;;
-    esac
+  if daemon_proc_running || { [ -n "$OLD" ] && tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; }; then
+    log "daemon already running (PID ${OLD:-?}), this instance exits"
+    exit 0
   fi
+  rm -rf "$LOCKDIR"
+  mkdir "$LOCKDIR" 2>/dev/null || exit 0
 fi
 echo $$ > "$LOCK"
-# 只删自己的 pid 文件：防止“旧实例退出时把新实例刚写的 pid 删掉”的竞态
-trap '[ "$(cat "$LOCK" 2>/dev/null)" = "$$" ] && rm -f "$LOCK"' EXIT
+# 只删自己的 pid 文件/锁目录：防止“旧实例退出时把新实例刚写的锁删掉”的竞态
+trap '[ "$(cat "$LOCK" 2>/dev/null)" = "$$" ] && { rm -f "$LOCK"; rmdir "$LOCKDIR" 2>/dev/null; }' EXIT
 trap 'exit 0' INT TERM
 
 log_rotate
@@ -997,7 +1022,7 @@ _t_desc() { limit_on "$1" && echo "$1" || echo off; }
 log "geofence ${_geo_desc} | battery ${_bat_desc} | batt$(_t_desc "$MAX_BATTERY_TEMP_C")℃ skin$(_t_desc "$MAX_SKIN_TEMP_C")℃ die$(_t_desc "$MAX_DIE_TEMP_C")℃ | interval ${POLL_INTERVAL}s"
 
 softap_no_idle_off
-is_hotspot_on && apply_alias
+[ -n "$(share_ifaces)" ] && apply_alias
 
 # 守护自己低 oom 优先级：厂商清理/内存压力时别先被杀
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
@@ -1037,6 +1062,11 @@ stabilityd_guard
     else
       log "→ force mode: hotspot is off, enabling again"
       enable_hotspot
+    fi
+    # USB-only：AP 没开也要保持别名和共享规则
+    if [ -n "$(share_ifaces)" ]; then
+      apply_alias
+      vpn_ensure
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
   stats_tick
@@ -1132,7 +1162,7 @@ stabilityd_guard
     fi
   fi
 
-  if is_hotspot_on; then
+  if [ -n "$(share_ifaces)" ]; then
     apply_alias
     refresh_forced_channel
     ensure_firewall

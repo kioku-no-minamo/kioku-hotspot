@@ -199,6 +199,10 @@ const DICT = {
   '还没有数据，守护每轮记录一次，需要热点开过。':
     ['No data yet. The daemon writes one row per round, so the hotspot must have run.',
      'データはまだありません。デーモンが毎回記録します（稼働実績が必要）。'],
+  '假死重启代理前必须填写代理应用包名': ['A proxy package is required for stale restart','仮死再起動にはプロキシパッケージが必要です'],
+  '开启代理保活前必须填写代理应用包名': ['A proxy package is required for keep-alive','常駐保護にはプロキシパッケージが必要です'],
+  '代理应用包名格式不对': ['Invalid proxy package name','プロキシパッケージ名が不正です'],
+  'unknown': ['Unknown','不明'],
   '取消': ['Cancel','キャンセル'], '确定': ['OK','OK'],
   '恢复备份': ['Restore backup','バックアップを復元'],
   '已定位': ['Located','位置取得済み'], '定位失败': ['Location failed','位置取得失敗'],

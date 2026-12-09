@@ -61,4 +61,20 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 [ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" </dev/null >/dev/null 2>&1 &  # tunshare-hook
 [ -x "$MODDIR/tools/stabilityd-guard.sh" ] && setsid "$MODDIR/tools/stabilityd-guard.sh" </dev/null >/dev/null 2>&1 &
 [ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
-exec "$MODDIR/daemon.sh"
+
+# daemon 自身没有 guard：service 作为父进程，daemon 被 LMK/厂商清理杀掉后 2 秒重启。
+# 原子锁保证 restart.sh 同时拉起的实例不会双开。
+rm -f /data/local/tmp/auto_hotspot.service.stop
+daemon_alive() {
+  local p
+  p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
+  [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'
+}
+while [ ! -f /data/local/tmp/auto_hotspot.service.stop ]; do
+  if daemon_alive; then
+    sleep 2
+  else
+    "$MODDIR/daemon.sh"
+    sleep 2
+  fi
+done

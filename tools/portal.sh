@@ -62,7 +62,7 @@ start() {
   fi
 
   : > "$RUN"
-  setsid sh -c "while [ -f '$RUN' ]; do nc -l -p $PORT -s $ip < '$RESP' >/dev/null 2>&1; done" \
+  setsid sh -c "while [ -f '$RUN' ]; do nc -l -p $PORT -s $ip < '$RESP' >/dev/null 2>&1; sleep 1; done" \
     </dev/null >/dev/null 2>&1 &
   echo $! > "$PID"
   sleep 1

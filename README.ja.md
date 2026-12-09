@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.60 | **監査フォローアップ**：USB のみの DNS/LAN 経路（USB に別名、DNS プロキシ再バインド）、daemon/tunshare の原子的ロック、service による daemon 監視、健全時 2 秒の適応ポーリング、sing-box Clash API チェック、MAC/IP/ポート検証と安全な追記、portal nc バックオフ、WebUI ライブログ/ビジーオーバーレイ、ドキュメント同期 |
 | 1.59 | **監査強化**：地理フェンスの `live` 死分岐と新規インストール時の `config.conf` 欠落を修正。VPN なし（absent）で 20450 を毎秒撤去/再追加しない。tun/wg/ppp/tap を自動検出。自モジュールの sing-box のみ管理。AP アドレス変更時に DNS を再生成。再起動/アンインストール順序、WebUI 確認ダイアログと設定の shell エスケープを修正 |
 | 1.58 | **バッテリー緊急修正**：5354 セルラー DNS の dnsmasq 2.51 が stdin EOF で 100% CPU 空転。netmon 5353 と同じ書き込み側常開 FIFO に変更し、3 秒 CPU ウォッチドッグを追加。空転時は再起動し `dns_cell_spin` を記録 |
 | 1.57 | **P2**：`PROXY_RESTART_ON_STALE` を追加。VPN データ経路の仮死時にプロキシアプリを強制再起動（既定オフ、`PROXY_PKG` 必須）。stabilityd が健康/fail-open/DNS/プロキシ再起動イベントを記録し、WebUI に「安定性」カードを追加 |
@@ -237,4 +238,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-09（v1.59）*
+*最終更新：2026-12-09（v1.60）*

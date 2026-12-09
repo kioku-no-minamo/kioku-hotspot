@@ -19,11 +19,15 @@
 | `GEO_CENTER_LON` | — | 地理围栏圆心经度 |
 | `GEO_RADIUS_M` | `200` | 地理围栏半径（米）；`0` / 留空 = 不做位置限制（连定位都不取） |
 | `LOC_TTL` | `900` | 热点开启后沿用最近一次定位的秒数（防坐标漂移抖动） |
+| `LOC_FRESH_MAX` | `600` | 新鲜定位的最大年龄（秒）；超过仍可用但标为 cached |
 | `LOC_FALLBACK_TTL` | `1800` | 定位完全取不到时，允许沿用最后已知坐标的秒数（防止热点永久起不来） |
+| `LOC_LAST_RESORT_TTL` | `0` | 比 fallback 更宽的“最后已知坐标”兜底；0 = 关闭 |
 | `HOTSPOT_SSID` | — | 热点名称（**仅回退路径使用**，正常走系统保存的配置） |
 | `HOTSPOT_SECURITY` | `wpa2` | `open` / `wpa2` / `wpa3` / `wpa3_transition` / `owe` / `owe_transition` |
 | `HOTSPOT_PASSWORD` | — | 热点密码（**仅回退路径使用**）；留空 = 无密码，此时 `HOTSPOT_SECURITY` 应为 `open` |
 | `HOTSPOT_BAND` | `5` | 仅回退路径使用；正常路径的频段由系统保存配置决定 |
+| `HOTSPOT_CHANNEL_FREQ` | 空 | 强制 SoftAP 信道频率（MHz）；空 = 不强制 |
+| `HOTSPOT_CHANNEL_WIDTH` | 空 | 强制信道宽度（如 20/40/80）；空 = 由系统决定 |
 | `PHONE_ALIAS_IP` | `192.168.1.1` | 热点开启后加到 AP 接口的固定地址（留空则不改；改地址会自动移除旧别名） |
 | `PHONE_ALIAS_PREFIX` | `24` | 上面的前缀长度 |
 | `PHONE_AP_MAC_STABLE` | `1` | 固定热点 AP 的 MAC（详见 [11.16](07-troubleshooting.md)）；`0` = 交给系统每次随机 |

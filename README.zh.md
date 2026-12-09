@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.60 | **审计后续修复**：USB-only 的 DNS/LAN 路径（USB 加别名、DNS 代理重绑）、daemon/tunshare 原子锁、service 级 daemon 父监督、健康时 2 秒自适应轮询、sing-box Clash API 检查、MAC/IP/端口校验与安全追加、portal nc 退避、WebUI 实时日志/忙状态遮罩、文档与示例同步 |
 | 1.59 | **审计加固**：修复地理围栏 `live` 死分支和全新安装缺 `config.conf`；无 VPN（absent）不再每秒撤/加 20450；自动识别 tun/wg/ppp/tap；只管理本模块的 sing-box；AP 地址变化时重建 DNS；重启/卸载顺序修正；WebUI 确认框和配置 shell 转义 |
 | 1.58 | **耗电热修**：5354 蜂窝 DNS 的 dnsmasq 2.51 会因 stdin EOF 100% CPU 空转。现改为写端常开的 FIFO（与 netmon 5353 相同），并加 3 秒 CPU 看门狗；空转会重启并记录 `dns_cell_spin` |
 | 1.57 | **P2**：新增 `PROXY_RESTART_ON_STALE`，VPN 数据面假死时可强制重启代理应用（默认关，需填 `PROXY_PKG`）；stabilityd 记录健康/fail-open/DNS/代理重启事件，WebUI 增加「稳定性」卡显示最近事件 |
@@ -237,4 +238,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-09（v1.59）*
+*最后更新：2026-12-09（v1.60）*

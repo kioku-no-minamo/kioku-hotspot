@@ -310,3 +310,7 @@ details.more[open] { padding-bottom: var(--space-3); }
 details.card.adv > summary.card-head { min-height: 48px; }
 details.card.adv > summary.card-head h2 { font-size: var(--fs-title); }
 details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
+/* 忙状态遮罩：避免保存/重启/恢复期间重复点击 */
+.busy-overlay{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:color-mix(in srgb,var(--md-sys-color-surface) 82%,transparent);backdrop-filter:blur(3px);font-size:var(--fs-body);}
+.busy-overlay .spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--md-sys-color-outline-variant);border-top-color:var(--md-sys-color-primary);animation:busy-spin .8s linear infinite;}
+@keyframes busy-spin{to{transform:rotate(360deg)}}
