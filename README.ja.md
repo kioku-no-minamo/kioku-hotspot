@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | バージョン | 変更内容 |
 | :--- | :--- |
+| 1.58 | **バッテリー緊急修正**：5354 セルラー DNS の dnsmasq 2.51 が stdin EOF で 100% CPU 空転。netmon 5353 と同じ書き込み側常開 FIFO に変更し、3 秒 CPU ウォッチドッグを追加。空転時は再起動し `dns_cell_spin` を記録 |
 | 1.57 | **P2**：`PROXY_RESTART_ON_STALE` を追加。VPN データ経路の仮死時にプロキシアプリを強制再起動（既定オフ、`PROXY_PKG` 必須）。stabilityd が健康/fail-open/DNS/プロキシ再起動イベントを記録し、WebUI に「安定性」カードを追加 |
 | 1.56 | **P1 強化**：1 秒周期の親監視が stabilityd 自体を監視。`ip monitor link` でインターフェース消失時に該当 `20450` を即撤回。`tools/stability-test.sh --yes` で sing-box / tunshare / dnsmasq / stabilityd / 親監視の故障注入をゲート（現在 9/9） |
 | 1.55 | **高速安定性ウォッチドッグ**：独立した 1 秒周期の `stabilityd` が tunshare / sing-box / sb0 / dnsmasq と VPN データ経路を監視。プローブ失敗から約 1–4 秒でルールを撤回して直結にフォールバック。常駐の 5354 セルラー DNS 予備インスタンスを最上位 DNAT でアトミックに切替え、DNS プロキシ停止でもブラックホールになりません。sing-box / tunshare / dnsmasq の故障注入結果付き |
@@ -235,4 +236,4 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ---
 
-*最終更新：2026-12-09（v1.57）*
+*最終更新：2026-12-09（v1.58）*

@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.58 | **Battery hotfix**: the 5354 cellular DNS instance could spin at 100% CPU because dnsmasq 2.51 treats stdin EOF as readable. It now starts with a write-open FIFO (same as netmon 5353) and has a 3-second CPU watchdog; spinning instances are restarted and recorded as `dns_cell_spin` |
 | 1.57 | **P2**: optional `PROXY_RESTART_ON_STALE` restarts the proxy app when the VPN data path is stale (default off, requires `PROXY_PKG`); a stability event ring records health/fail-open/DNS/proxy events and the WebUI adds a **Stability** card with recent events |
 | 1.56 | **P1 hardening**: a 1-second guard supervises the stability supervisor itself; `ip monitor link` removes the vanished interface's `20450` immediately; `tools/stability-test.sh --yes` gates fault injection for sing-box, tunshare, dnsmasq, stabilityd and stabilityd-super (currently 9/9) |
 | 1.55 | **Fast stability watchdog**: independent 1-second `stabilityd` monitors tunshare, sing-box, sb0, dnsmasq and the VPN data path. A failed probe triggers fail-open (rules withdrawn, clients direct) in about 1–4 s; a second cellular DNS instance on port 5354 is switched in atomically with top-level DNAT, so a dead DNS proxy no longer blackholes clients. Includes fault-injection results for sing-box, tunshare and dnsmasq kills |
@@ -242,4 +243,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.57)*
+*Last updated: 2026-12-09 (v1.58)*
