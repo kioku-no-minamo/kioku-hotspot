@@ -22,6 +22,7 @@ TUNSHARE="$MODDIR/tunshare.sh"
 NETMON_DIR=/data/local/tmp/ah_net
 CELLPID="$NETMON_DIR/dns-cell.pid"
 CELLLOG="$NETMON_DIR/dns-cell.log"
+CELLFIFO="$NETMON_DIR/dns-cell.fifo"
 CELLPORT=5354
 PREF_FB=12550
 ALIAS=192.168.1.1
@@ -44,6 +45,8 @@ LAST_NEED=""
 TOP_ON=0
 FB_RULE_WARNED=0
 PROXY_WARNED=0
+CELL_TS=0
+CELL_TICKS=0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd] $*" >> "$LOG"; }
 
@@ -143,11 +146,16 @@ start_cell_dns() {
   mkdir -p "$NETMON_DIR" 2>/dev/null
   : > "$CELLLOG" 2>/dev/null
   command -v dnsmasq >/dev/null 2>&1 || { log "! dnsmasq 不存在，DNS 备用实例无法启动"; return 1; }
+  # dnsmasq 2.51 --no-daemon 会把 stdin 放进 select；stdin 是 /dev/null 时
+  # 立刻 EOF 并 100% CPU 空转。用写端常开的 FIFO（netmon 5353 同款）。
+  [ -p "$CELLFIFO" ] || { rm -f "$CELLFIFO"; mkfifo "$CELLFIFO" 2>/dev/null; }
+  chmod 600 "$CELLFIFO" 2>/dev/null
   setsid dnsmasq --no-daemon --port="$CELLPORT" --listen-address="$ALIAS" \
     --bind-interfaces --no-resolv --server="${DNS_FALLBACK}#53" \
-    --cache-size=1000 --user=root >>"$CELLLOG" 2>&1 &
+    --cache-size=1000 --user=root 0<>"$CELLFIFO" >>"$CELLLOG" 2>&1 &
   p=$!
   echo "$p" > "$CELLPID"
+  CELL_TS=0; CELL_TICKS=0
   log "DNS 备用实例启动：$ALIAS:$CELLPORT → $DNS_FALLBACK（pid $p）"
   event dns_cell_start
 }
@@ -156,6 +164,33 @@ stop_cell_dns() {
   p=$(cat "$CELLPID" 2>/dev/null)
   [ -n "$p" ] && kill "$p" 2>/dev/null
   rm -f "$CELLPID"
+}
+
+# 5354 空转看门狗：dnsmasq stdin 异常时 100% CPU，历史已复现两次。
+# 3 秒采样，>60 tick（约 20% 一个核）就重启实例。
+cell_cpu_guard() {
+  local p now a b restarted=0
+  dns_cell_alive || { CELL_TS=0; CELL_TICKS=0; return 0; }
+  p=$(cat "$CELLPID" 2>/dev/null)
+  now=$(date +%s)
+  a=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+  case "$a" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$CELL_TS" = 0 ]; then
+    CELL_TS=$now; CELL_TICKS=$a; return 0
+  fi
+  if [ $((now - CELL_TS)) -lt 3 ]; then return 0; fi
+  b=$a
+  if [ $((b - CELL_TICKS)) -gt 60 ]; then
+    log "⚠ DNS 备用实例 5354 CPU 空转（$((b - CELL_TICKS)) ticks/3s），重启"
+    event dns_cell_spin
+    kill "$p" 2>/dev/null
+    rm -f "$CELLPID"
+    start_cell_dns
+    restarted=1
+  fi
+  if [ "$restarted" = 0 ]; then
+    CELL_TS=$now; CELL_TICKS=$b
+  fi
 }
 
 # 常驻：让兜底 DNS 从蜂窝出去（不依赖故障时的临时规则）
@@ -261,9 +296,11 @@ start_5353() {
   esac
   [ -f "$FAILOPEN" ] && up="$DNS_FALLBACK"
   mkdir -p "$NETMON_DIR" 2>/dev/null
+  [ -p "$NETMON_DIR/dns.fifo" ] || { rm -f "$NETMON_DIR/dns.fifo"; mkfifo "$NETMON_DIR/dns.fifo" 2>/dev/null; }
+  chmod 600 "$NETMON_DIR/dns.fifo" 2>/dev/null
   setsid dnsmasq --no-daemon --port=5353 --listen-address="$ALIAS" \
     --bind-interfaces --no-resolv --server="${up}#53" \
-    --cache-size=1000 --log-queries --user=root >>"$NETMON_DIR/dns.log" 2>&1 &
+    --cache-size=1000 --log-queries --user=root 0<>"$NETMON_DIR/dns.fifo" >>"$NETMON_DIR/dns.log" 2>&1 &
   p=$!
   echo "$p" > "$NETMON_DIR/dns.pid"
   log "5353 未恢复，已直接拉起（上游 $up，pid $p）"
@@ -391,6 +428,7 @@ while true; do
   now=$(date +%s)
 
   start_cell_dns
+  cell_cpu_guard
   ensure_fallback_rule
 
   ts_ok=0; sb_ok=0

@@ -73,6 +73,7 @@ const DICT = {
   'failopen_on': ['switched to direct','直結に切替'], 'failopen_off': ['VPN restored','VPN 復旧'],
   'dns_fb_on': ['DNS fallback active','DNS フォールバック有効'], 'dns_fb_off': ['DNS fallback cleared','DNS フォールバック解除'],
   'dns_cell_start': ['cellular DNS started','セルラー DNS 開始'], 'dns_restart': ['DNS proxy restarted','DNS プロキシ再起動'],
+  'dns_cell_spin': ['cellular DNS spinning, restarted','セルラー DNS 空転・再起動'],
   'tunshare_restart': ['relay restarted','中継再起動'], 'proxy_restart': ['proxy app restarted','プロキシアプリ再起動'],
   '个后缀': ['suffixes','接尾辞'],
   '已生效': ['Active','有効'], '未启用': ['Disabled','無効'], '已临时关闭': ['Temporarily off','一時停止中'],
