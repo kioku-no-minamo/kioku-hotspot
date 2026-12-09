@@ -99,6 +99,8 @@ export const SCHEMA = [
       hint: '开启保活时必填，只填一个已安装包名，例如 com.astrill.astrillvpn。填错/未安装会被守护拒绝，并在日志里说明。' },
     { k: 'PROXY_RESTART', label: '被杀后自动拉起', type: 'bool', def: '0', on: '开启', off: '关闭',
       hint: '默认关闭。进程消失约 10 秒后尝试用 monkey 启动主界面（可能弹出应用 UI，且不保证 VPN 自动重连）；更推荐在代理应用内开启 Auto-start / Reconnect on disconnect。' },
+    { k: 'PROXY_RESTART_ON_STALE', label: 'VPN 假死时重启代理', type: 'bool', def: '0', on: '开启', off: '关闭',
+      hint: '默认关闭。仅当 tun0 还在、VPN 数据面探测失败时，force-stop 后 monkey 拉起代理应用（120 秒退避）；VPN 主动关闭不会触发。可能弹 UI，且依赖应用自己的自动重连设置。' },
   ]},
   { id: 'airplane', title: '飞行模式守护', items: [
     { k: 'AIRPLANE_GUARD', label: '接管飞行模式', type: 'bool', def: '1',

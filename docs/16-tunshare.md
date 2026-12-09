@@ -162,6 +162,8 @@ final: vpn
 | **VPN DNS 配错** | `VPN_SHARE_DNS=auto` 跟随 VPN 下发 DNS；写死 1.1.1.1 在 Astrill 等隧道里可能 UDP/53 不通，导致热点 DNS 全超时 |
 | **DNS 代理 5353 挂掉** | 常驻 `192.168.1.1:5354` 蜂窝 DNS；顶层 DNAT 原子切换；stabilityd 还会直接补 5353，1–3 秒恢复 |
 | **稳定性守护自身被杀** | 进程树 `stabilityd-guard → stabilityd-super → stabilityd`，父层每秒检查，任一子进程被杀 1–3 秒拉起 |
+| **需要看历史/告警** | stabilityd 记录最近 200 条事件到 `/data/local/tmp/stability.events`；WebUI「稳定性」卡显示 health、fail-open 和最近 6 条事件 |
+| **VPN 假死可选重启代理** | `PROXY_RESTART_ON_STALE=1` 且填写 `PROXY_PKG` 时，在 tun0 仍在、探测失败的情况下 force-stop 后 monkey 拉起应用；默认关闭，120 秒退避，VPN 主动关闭不触发 |
 | 需要看当前状态 | WebUI「可用性」卡：转发接口 / sing-box PID / VPN（`stale` = 数据面假死）/ 直连域名 |
 
 故障注入门禁（会短暂断网）：

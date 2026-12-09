@@ -15,6 +15,8 @@ LOG=/data/local/tmp/auto_hotspot.log
 PIDF=/data/local/tmp/stabilityd.pid
 HEALTH=/data/local/tmp/vpn.health
 FAILOPEN=/data/local/tmp/tunshare.failopen
+EVENTS=/data/local/tmp/stability.events
+PROXY_TS=/data/local/tmp/stabilityd.proxy_restart
 NETMON="$MODDIR/tools/netmon.sh"
 TUNSHARE="$MODDIR/tunshare.sh"
 NETMON_DIR=/data/local/tmp/ah_net
@@ -27,18 +29,34 @@ VIF=tun0
 DNS_FALLBACK=223.5.5.5
 SB_PATH_PROBE=1
 SB_PATH_PROBE_FAILS=1
+PROXY_PKG=""
+PROXY_RESTART_ON_STALE=0
 
 PROBE_TS=0
 FAILS=0
 HEALTH_STATE=""
 HEALTH_CODE=""
 HEALTH_WHY=""
+LAST_HEALTH=""
 LAST_RESTART=0
 LAST_DNS=0
 LAST_NEED=""
+TOP_ON=0
 FB_RULE_WARNED=0
+PROXY_WARNED=0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd] $*" >> "$LOG"; }
+
+event() {
+  local ts lines
+  ts=$(date +%s)
+  printf '%s|%s|%s\n' "$ts" "$1" "${2:-}" >> "$EVENTS" 2>/dev/null
+  lines=$(wc -l < "$EVENTS" 2>/dev/null)
+  case "$lines" in ''|*[!0-9]*) lines=0 ;; esac
+  if [ "$lines" -gt 200 ]; then
+    tail -n 200 "$EVENTS" > "$EVENTS.$$" 2>/dev/null && mv -f "$EVENTS.$$" "$EVENTS"
+  fi
+}
 
 read_cfg() {
   [ -f "$CONF" ] && . "$CONF" 2>/dev/null
@@ -53,6 +71,8 @@ read_cfg() {
   SB_PATH_PROBE_FAILS=${SB_PATH_PROBE_FAILS:-1}
   case "$SB_PATH_PROBE_FAILS" in ''|*[!0-9]*) SB_PATH_PROBE_FAILS=1 ;; esac
   [ "$SB_PATH_PROBE_FAILS" -ge 1 ] 2>/dev/null || SB_PATH_PROBE_FAILS=1
+  PROXY_PKG=${PROXY_PKG:-}
+  PROXY_RESTART_ON_STALE=${PROXY_RESTART_ON_STALE:-0}
 }
 
 # ---------------- 接口 ----------------
@@ -129,6 +149,7 @@ start_cell_dns() {
   p=$!
   echo "$p" > "$CELLPID"
   log "DNS 备用实例启动：$ALIAS:$CELLPORT → $DNS_FALLBACK（pid $p）"
+  event dns_cell_start
 }
 stop_cell_dns() {
   local p
@@ -154,18 +175,26 @@ ensure_fallback_rule() {
 }
 
 # 顶层 DNAT：故障/DNS 代理异常时把客户端 :53 原子切到 5354
-top_dns_off() {
+top_dns_clear() {
   local line
   iptables -w 5 -t nat -S PREROUTING 2>/dev/null \
     | grep -F -- '--comment ahs-dns-fb' \
     | sed 's/^-A /-D /' \
     | while read -r line; do iptables -w 5 -t nat $line 2>/dev/null; done
 }
+top_dns_off() {
+  if [ "$TOP_ON" = "1" ]; then
+    event dns_fb_off
+    TOP_ON=0
+  fi
+  top_dns_clear
+}
 top_dns_on() {
   local i
   alias_up || { top_dns_off; return 0; }
   # 每次先删再插到最前，防止 vpnshare 重下 5353 规则后抢走优先级
-  top_dns_off
+  top_dns_clear
+  [ "$TOP_ON" = "1" ] || { event dns_fb_on; TOP_ON=1; }
   for i in $(share_ifaces); do
     iptables -w 5 -t nat -I PREROUTING 1 -i "$i" -p udp --dport 53 \
       -m comment --comment ahs-dns-fb -j DNAT --to-destination "$ALIAS:$CELLPORT" 2>/dev/null
@@ -184,11 +213,13 @@ failopen_on() {
   clear_client_rules
   [ -f "$FAILOPEN" ] && return 0
   printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$(cell_iface)" > "$FAILOPEN"
+  event failopen_on
   log "⚠ fail-open：客户端回直连（20450 已撤）"
 }
 failopen_off() {
   [ -f "$FAILOPEN" ] || return 0
   rm -f "$FAILOPEN"
+  event failopen_off
   log "VPN/DNS 恢复：fail-open 关闭"
 }
 
@@ -236,6 +267,7 @@ start_5353() {
   p=$!
   echo "$p" > "$NETMON_DIR/dns.pid"
   log "5353 未恢复，已直接拉起（上游 $up，pid $p）"
+  event dns_restart
 }
 
 # ---------------- 健康探测 ----------------
@@ -280,6 +312,41 @@ write_health() {
   printf 'state=%s\nts=%s\ncode=%s\nfails=%s\nwhy=%s\n' \
     "${HEALTH_STATE:-unknown}" "$(date +%s)" "${HEALTH_CODE:-}" "${FAILS:-0}" "${HEALTH_WHY:-}" > "$tmp" 2>/dev/null \
     && mv -f "$tmp" "$HEALTH"
+  if [ "${HEALTH_STATE:-}" != "${LAST_HEALTH:-}" ]; then
+    event "vpn_${HEALTH_STATE:-unknown}"
+    LAST_HEALTH=$HEALTH_STATE
+    [ "$HEALTH_STATE" = "down" ] && maybe_restart_proxy
+  fi
+}
+
+# P2 可选：VPN 假死时强制重启代理 App（默认关闭，需填包名）。
+# 只有 tun0 仍在、探测失败（down）才触发；VPN 未连接（absent）视为用户主动关闭。
+maybe_restart_proxy() {
+  local pkg now last
+  [ "$PROXY_RESTART_ON_STALE" = "1" ] || return 0
+  [ "$HEALTH_STATE" = "down" ] || return 0
+  pkg=$(printf '%s' "$PROXY_PKG" | tr -d ' \r\n')
+  case "$pkg" in
+    ''|android|com.android.systemui|com.android.settings|com.m.autohotspot)
+      [ "$PROXY_WARNED" = 1 ] || { log "! 代理包名为空或不可用，跳过假死重启"; PROXY_WARNED=1; }
+      return 0 ;;
+  esac
+  printf '%s' "$pkg" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || return 0
+  pm list packages --user 0 2>/dev/null | cut -d: -f2 | grep -Fx "$pkg" >/dev/null 2>&1 || {
+    [ "$PROXY_WARNED" = 1 ] || { log "! 代理应用未安装：$pkg"; PROXY_WARNED=1; }
+    return 0
+  }
+  PROXY_WARNED=0
+  now=$(date +%s)
+  last=$(cat "$PROXY_TS" 2>/dev/null)
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -ge 120 ] || return 0
+  echo "$now" > "$PROXY_TS"
+  log "VPN 假死：重启代理应用 $pkg"
+  event proxy_restart "$pkg"
+  am force-stop "$pkg" >/dev/null 2>&1
+  sleep 1
+  timeout 5 monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 }
 
 restart_tunshare() {
@@ -290,6 +357,7 @@ restart_tunshare() {
   rm -f /data/local/tmp/tunshare.pid
   setsid "$TUNSHARE" >/dev/null 2>&1 &
   log "tunshare 不在，已重新拉起"
+  event tunshare_restart
 }
 
 # ---------------- 主循环 ----------------
@@ -316,6 +384,7 @@ printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 trap 'top_dns_off; stop_cell_dns; ip rule del pref 12550 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
 read_cfg
 log "启动（probe=$SB_PATH_PROBE fallback=$DNS_FALLBACK）"
+event stability_start
 
 while true; do
   read_cfg

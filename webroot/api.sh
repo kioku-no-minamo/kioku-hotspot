@@ -352,9 +352,24 @@ do_avail() {
   kv split_count "${sc:-0}"
 }
 
+# 稳定性状态/事件：供 WebUI 告警卡使用
+do_stability() {
+  local h ts fo last
+  h=$(sed -n 's/^state=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
+  ts=$(sed -n 's/^ts=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
+  [ -f /data/local/tmp/tunshare.failopen ] && fo=1 || fo=0
+  last=$(tail -n 1 /data/local/tmp/stability.events 2>/dev/null | cut -d'|' -f2)
+  kv health "${h:-unknown}"
+  kv health_ts "${ts:-0}"
+  kv failopen "$fo"
+  kv last_event "${last:-}"
+}
+
 case "$1" in
   status)   do_status ;;
   avail)    do_avail ;;
+  stability) do_stability ;;
+  events)   cat /data/local/tmp/stability.events 2>/dev/null ;;
   config)   cat "$CFG" 2>/dev/null ;;
   save)     do_save ;;
   clients)  do_clients ;;

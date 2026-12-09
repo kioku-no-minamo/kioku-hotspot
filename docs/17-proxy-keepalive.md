@@ -32,9 +32,7 @@ WebUI：**配置 → 代理应用保活**。开启但包名为空/格式不对�
 
 `oom_score_adj` 不回写：系统本来就会按进程状态不断调整，强行回写没有意义。
 
-## 17.3 自动拉起（单独开关，默认关）
-
-`PROXY_RESTART=1` 时，进程消失约 10 秒后执行：
+## 17.3 自动拉起（单独开关，默认关）`PROXY_RESTART=1` 时，进程消失约 10 秒后执行：
 
 ```sh
 monkey -p <pkg> -c android.intent.category.LAUNCHER 1
@@ -49,6 +47,23 @@ monkey -p <pkg> -c android.intent.category.LAUNCHER 1
 
 更推荐在代理应用内开启 **Auto-start / Start on boot** 和
 **Reconnect on disconnect**，模块只负责别让系统过早杀掉它。
+
+### VPN 数据面假死时重启
+
+```ini
+PROXY_RESTART_ON_STALE=1
+PROXY_PKG="com.astrill.astrillvpn"
+```
+
+只在 `tun0` 仍在、但稳定性探测连续失败（数据面假死）时触发：
+
+1. `am force-stop <pkg>`；
+2. 1 秒后 `monkey` 拉起主界面；
+3. 120 秒退避；
+4. 事件写入 `/data/local/tmp/stability.events`，WebUI「稳定性」卡可见。
+
+默认关闭。VPN 是你主动关闭（`tun0` 消失）时不会触发；重启后能否自动重连仍取决于
+应用自身的 Auto-start / Reconnect 设置。
 
 ## 17.4 厂商后台限制：只给指引，不自动禁用
 

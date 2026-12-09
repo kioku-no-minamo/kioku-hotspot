@@ -166,6 +166,9 @@ PROXY_KEEPALIVE=0
 PROXY_PKG=""
 # 1 = 进程消失约 10 秒后尝试 monkey 拉起（可能弹 UI，且不保证 VPN 自动重连）
 PROXY_RESTART=0
+# 1 = VPN 数据面假死时强制重启代理应用（force-stop + monkey，默认关）
+#     只有 tun0 还在、探测失败才触发；VPN 主动关闭不会触发；120 秒退避。
+PROXY_RESTART_ON_STALE=0
 
 # ============ 通知 ============
 # 1 = 用模块自带的 App 发常驻通知（状态 / 上下行速率 / 客户端数）

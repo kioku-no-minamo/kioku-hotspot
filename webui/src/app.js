@@ -32,6 +32,8 @@ const S = {
   theme: 'auto',
   st: null,
   avail: null,          // 可用性快照（转发规则 / sing-box / VPN / 直连域名）
+  stab: null,           // 稳定性健康
+  events: '',           // 最近稳定性事件
   dev: null,
   net: null,
   domAll: false,        // 域名列表默认只显示 Top10
@@ -162,12 +164,18 @@ async function refreshStatus() {
   if (!inManager) {
     S.st = parseKV(demoStatus());
     S.avail = parseKV('relay=up\nsb=1234\nvpn=up\nifaces=wlan2 rndis0\nsplit=deepseek.com');
+    S.stab = parseKV('health=up\nhealth_ts=0\nfailopen=0');
+    S.events = `${Math.floor(Date.now() / 1000) - 120}|stability_start|\n${Math.floor(Date.now() / 1000)}|vpn_up|`;
     paint();
     return;
   }
-  const [r, a] = await Promise.all([A.api('status'), A.api('avail')]);
+  const [r, a, s, e] = await Promise.all([
+    A.api('status'), A.api('avail'), A.api('stability'), A.api('events'),
+  ]);
   S.st = parseKV(r);
   S.avail = parseKV(a);
+  S.stab = parseKV(s);
+  S.events = String(e || '');
   paint();
 }
 
@@ -267,9 +275,11 @@ async function saveCfg(restart) {
   if (!inManager) return snack('预览模式，不执行');
   const badList = badEdits();
   if (badList.length) return snack(`有 ${badList.length} 项格式不对：${t(badList[0].label)}`);
-  if (String(editedVal('PROXY_KEEPALIVE', '0')).trim() === '1') {
+  const keepaliveOn = String(editedVal('PROXY_KEEPALIVE', '0')).trim() === '1';
+  const staleRestartOn = String(editedVal('PROXY_RESTART_ON_STALE', '0')).trim() === '1';
+  if (keepaliveOn || staleRestartOn) {
     const pkg = String(editedVal('PROXY_PKG', '')).trim();
-    if (!pkg) return snack('开启代理保活前必须填写代理应用包名');
+    if (!pkg) return snack(staleRestartOn ? '假死重启代理前必须填写代理应用包名' : '开启代理保活前必须填写代理应用包名');
     if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(pkg)) return snack('代理应用包名格式不对');
   }
   const text = buildConfig();
@@ -427,6 +437,7 @@ function statusView() {
     </div>
 
     ${availCard()}
+    ${stabilityCard()}
 
     ${ctrlCards()}`;
 }
@@ -467,6 +478,26 @@ function availCard() {
       ${kvRow(t('转发路径'), html`<span class="mono">${a.ifaces || '—'}</span>`)}
       ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
       ${kvRow(t('直连域名'), html`<span class="mono">${splitTxt}</span>`)}
+    </div>`;
+}
+
+function stabilityCard() {
+  const s = S.stab;
+  if (!s || !s.health) return nothing;
+  const health = s.health;
+  const ok = health === 'up' && s.failopen !== '1';
+  const label = ok ? t('正常')
+    : (health === 'down' ? t('数据面异常') : health === 'absent' ? t('未连接') : t('未知'));
+  const evs = String(S.events || '').trim().split('\n').filter(Boolean).slice(-6).reverse();
+  return html`
+    <div class="card">
+      <div class="card-head"><h2>${ic('shield', 20)}${t('稳定性')}</h2>${badge(ok ? 'ok' : 'bad', label)}</div>
+      ${kvRow(t('健康状态'), html`${badge(ok ? 'ok' : 'bad', label)} <span class="small muted">${s.failopen === '1' ? t('fail-open 生效') : t('未触发 fail-open')}</span>`)}
+      ${kvRow(t('最近事件'), evs.length ? html`<div class="small mono">${evs.map((ln) => {
+        const p = ln.split('|');
+        const time = p[0] ? new Date(Number(p[0]) * 1000).toLocaleTimeString() : '';
+        return html`<div>${time} · ${t(p[1] || 'unknown')}</div>`;
+      })}</div>` : html`<span class="small muted">${t('暂无事件')}</span>`)}
     </div>`;
 }
 
