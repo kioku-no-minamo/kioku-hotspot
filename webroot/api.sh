@@ -145,20 +145,49 @@ do_status() {
 }
 
 do_clients() {
-  local ifc mac sig
+  local ifc vf va vm vmap
   ifc=$(ap_iface)
   kv ifc "$ifc"
   [ -z "$ifc" ] && return 0
   iw dev "$ifc" station dump 2>/dev/null | awk '
-    /^Station/ { if (m != "") printf "sta=%s|%s|%s\n", m, s, i; m = $2; s = "?"; i = "?"; next }
-    /signal:/  { s = $2 }
-    /inactive time:/ { i = $3 }
-    END { if (m != "") printf "sta=%s|%s|%s\n", m, s, i }'
+    function flush() {
+      if (m != "") printf "sta=%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", m, s, i, rb, tb, rp, tp, tr, tf, sa, txr, rxr, ct, au, ex
+    }
+    /^Station/ { flush(); m = $2; s="?"; i="?"; rb="0"; tb="0"; rp="0"; tp="0"; tr="0"; tf="0"; sa="?"; txr="?"; rxr="?"; ct="?"; au="?"; ex="?"; next }
+    /^[ \t]*inactive time:/ { i = $3 }
+    /^[ \t]*rx bytes:/      { rb = $3 }
+    /^[ \t]*tx bytes:/      { tb = $3 }
+    /^[ \t]*rx packets:/    { rp = $3 }
+    /^[ \t]*tx packets:/    { tp = $3 }
+    /^[ \t]*tx retries:/    { tr = $3 }
+    /^[ \t]*tx failed:/     { tf = $3 }
+    /^[ \t]*signal:/        { s = $2 }
+    /^[ \t]*signal avg:/    { sa = $0; sub(/.*:[ \t]*/, "", sa) }
+    /^[ \t]*tx bitrate:/    { txr = $0; sub(/.*:[ \t]*/, "", txr) }
+    /^[ \t]*rx bitrate:/    { rxr = $0; sub(/.*:[ \t]*/, "", rxr) }
+    /^[ \t]*connected time:/ { ct = $3 }
+    /^[ \t]*authorized:/    { au = $2 }
+    /^[ \t]*expected throughput:/ { ex = $0; sub(/.*:[ \t]*/, "", ex) }
+    END { flush() }'
   ip neigh show dev "$ifc" 2>/dev/null | awk '
     $1 !~ /:/ { m = "-"; for (i = 1; i <= NF; i++) if ($i == "lladdr") m = $(i + 1)
                 printf "neigh=%s|%s\n", $1, m }'
+  dumpsys tethering 2>/dev/null | grep -oE 'client: /[0-9.]+ \([0-9a-fA-F:]+\)' \
+    | awk '{
+        line=$0; sub(/^client: \//, "", line);
+        ip=line; sub(/ .*/, "", ip);
+        mac=line; sub(/.*\(/, "", mac); sub(/\).*/, "", mac);
+        if (ip != "" && mac != "") print "lease=" ip "|" mac
+      }'
+  vf=$(sed -n 's/^VIP_FORWARD=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"'); [ -n "$vf" ] || vf=0
+  va=$(sed -n 's/^VIP_ADDR=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"'); [ -n "$va" ] || va=192.168.1.2
+  vm=$(sed -n 's/^VIP_PC_MAC=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  vmap=$(sed -n 's/^VIP_MAP=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  kv vip_forward "$vf"
+  kv vip_addr "$va"
+  kv vip_pc_mac "$vm"
+  kv vipmap "$vmap"
 }
-
 do_log() {
   case "${1:-}" in
     err) grep -aE '✗|ERROR|FAIL|ERR' "$LOG" 2>/dev/null | tail -n 40 ;;
@@ -425,6 +454,7 @@ case "$1" in
   forceap)  shift; sh "$MOD/tools/forceap.sh" "$@" ;;
   restart)  sh "$MOD/tools/restart.sh" ;;
   vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;
+  vipmap)   shift; sh "$MOD/tools/vipmap.sh" "$@" ;;
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
   netdet)   shift; sh "$MOD/tools/netmon.sh" detail "$@" ;;

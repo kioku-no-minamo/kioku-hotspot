@@ -203,6 +203,55 @@ ensure() {
   log "VIP 固定入口已更新：${desired//$'\n'/ }"
 }
 
+map_current() {
+  sed -n 's/^VIP_MAP=//p' "$CONF" 2>/dev/null | tail -1 | tr -d ' \r"'
+}
+
+map_write() {
+  local val="$1" tmp="/data/local/tmp/ah_vip_conf.$$"
+  awk -v val="$val" '
+    BEGIN { m=0; v=0 }
+    /^VIP_MAP=/ { print "VIP_MAP=" val; m=1; next }
+    /^VIP_FORWARD=/ { print "VIP_FORWARD=1"; v=1; next }
+    { print }
+    END { if (!m) print "VIP_MAP=" val; if (!v) print "VIP_FORWARD=1" }
+  ' "$CONF" > "$tmp" && mv -f "$tmp" "$CONF"
+  chmod 600 "$CONF" 2>/dev/null
+}
+
+map_action() {
+  local action="${1:-}" mac vip old new ent em found=0
+  mac=$(lower "$2")
+  vip="${3:-}"
+  is_mac "$mac" || { echo "ERR MAC 格式不对"; return 1; }
+  if [ "$action" = "set" ]; then
+    is_ipv4 "$vip" || { echo "ERR VIP 格式不对"; return 1; }
+    [ "$vip" = "192.168.1.1" ] && { echo "ERR VIP 不能是 192.168.1.1"; return 1; }
+  elif [ "$action" != "del" ]; then
+    echo "ERR 用法: vipmap map set MAC VIP | map del MAC"; return 1
+  fi
+  old=$(map_current)
+  new=""
+  if [ -n "$old" ]; then
+    IFS=','; for ent in $old; do
+      em=$(echo "$ent" | sed 's/ *=.*//; s/^ *//; s/ *$//')
+      if [ "$(lower "$em")" = "$mac" ]; then
+        found=1
+        [ -n "$vip" ] && new="${new}${mac}=${vip},"
+      else
+        [ -n "$ent" ] && new="${new}${ent},"
+      fi
+    done; unset IFS
+  fi
+  if [ "$found" = "0" ] && [ -n "$vip" ]; then new="${new}${mac}=${vip},"; fi
+  new=${new%,}
+  map_write "$new"
+  VIP_FORWARD=1
+  VIP_MAP="$new"
+  echo "OK"
+  log "MAC→VIP：$mac=${vip:-移除}"
+}
+
 case "${1:-ensure}" in
   ensure)
     acquire_lock || exit 0
@@ -222,6 +271,7 @@ case "${1:-ensure}" in
     log "VIP 转发已停止"
     release_lock
     ;;
+  map) shift; acquire_lock || exit 0; map_action "$@"; _rc=$?; release_lock; [ "$_rc" = 0 ] && sh "$0" ensure; exit "$_rc" ;;
   status) status ;;
   *) echo "用法: vipmap.sh ensure|start|stop|status" >&2; exit 2 ;;
 esac

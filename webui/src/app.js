@@ -47,6 +47,8 @@ const S = {
   logErr: false,
   logFollow: false,
   clientsOpen: false,
+  clientSel: null,
+  clientVipInput: '',
   apText: '',
   vpnDetail: '',
   pfProto: 'tcp',
@@ -496,25 +498,120 @@ function statusView() {
     ${ctrlCards()}`;
 }
 
-function clientsBlock(raw) {
-  const ifc = /(^|\n)ifc=([^\n]*)/.exec(raw)?.[2] || '';
-  const stas = [], neigh = [];
-  String(raw).split('\n').forEach((l) => {
-    if (l.startsWith('sta=')) stas.push(l.slice(4).split('|'));
-    else if (l.startsWith('neigh=')) neigh.push(l.slice(6).split('|'));
+function clientsModel(raw) {
+  const text = String(raw || '');
+  const ifc = /(^|\n)ifc=([^\n]*)/.exec(text)?.[2] || '';
+  const stas = [], neigh = {}, lease = {}, vipMap = {};
+  let vipAddr = '192.168.1.2', pcMac = '', vipForward = '0';
+  text.split('\n').forEach((l) => {
+    if (l.startsWith('sta=')) {
+      const p = l.slice(4).split('|');
+      stas.push({ mac: (p[0] || '').toLowerCase(), signal: p[1] || '?', inactive: p[2] || '?',
+        rxBytes: p[3] || '0', txBytes: p[4] || '0', rxPkts: p[5] || '0', txPkts: p[6] || '0',
+        retries: p[7] || '0', failed: p[8] || '0', sigAvg: p[9] || '?', txRate: p[10] || '?',
+        rxRate: p[11] || '?', connected: p[12] || '?', authorized: p[13] || '?', expected: p[14] || '?' });
+    } else if (l.startsWith('neigh=')) {
+      const p = l.slice(6).split('|');
+      if (p[0] && p[0].indexOf(':') < 0 && p[1] && p[1] !== '-') neigh[p[1].toLowerCase()] = p[0];
+    } else if (l.startsWith('lease=')) {
+      const p = l.slice(6).split('|');
+      if (p[0] && p[1]) lease[p[1].toLowerCase()] = p[0];
+    } else if (l.startsWith('vip_addr=')) vipAddr = l.slice(9).trim() || vipAddr;
+    else if (l.startsWith('vip_pc_mac=')) pcMac = l.slice(11).trim().toLowerCase();
+    else if (l.startsWith('vip_forward=')) vipForward = l.slice(12).trim();
+    else if (l.startsWith('vipmap=')) l.slice(7).split(',').forEach((e) => {
+      const [m, v] = e.trim().split('='); if (m && v) vipMap[m.toLowerCase()] = v.trim();
+    });
   });
-  if (!ifc) return html`<p class="small muted" style="margin:0">热点未开启</p>`;
-  return html`
-    <div class="sep"></div>
-    ${stas.length
-      ? stas.map((s) => kvRow(s[0], t(`信号 ${s[1]} dBm · 空闲 ${s[2] || '?'}`)))
-      : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
-    ${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0).length
-      ? html`${sect(t('邻居表'))}${neigh.filter((n) => n[0] && n[0].indexOf(':') < 0)
-          .map((n) => kvRow(n[0], n[1] && n[1] !== '-' ? n[1] : '未解析'))}`
-      : nothing}`;
+  stas.forEach((s) => { s.ip = neigh[s.mac] || lease[s.mac] || ''; s.vip = vipMap[s.mac] || ''; });
+  return { ifc, stas, neigh, lease, vipMap, vipAddr, pcMac, vipForward };
 }
 
+function clientVipFor(m) {
+  const sel = m.stas.find((s) => s.mac === S.clientSel);
+  if (!sel) return '';
+  return sel.vip || (sel.mac === m.pcMac ? m.vipAddr : '');
+}
+
+function selectClient(m, mac) {
+  S.clientSel = mac;
+  S.clientVipInput = (m.stas.find((s) => s.mac === mac)?.vip) || (mac === m.pcMac ? m.vipAddr : '');
+  paint();
+}
+
+async function saveClientVip(m, mac, remove) {
+  const vip = remove ? '' : String(S.clientVipInput || '').trim();
+  const isIp = (s) => /^(\d{1,3}\.){3}\d{1,3}$/.test(s);
+  if (!remove && (!isIp(vip) || vip === '192.168.1.1')) return snack('VIP 地址格式不对或占用了 .1');
+  await act(async () => {
+    const args = remove ? ['vipmap', 'map', 'del', mac] : ['vipmap', 'map', 'set', mac, vip];
+    const r = await A.apiRaw(...args);
+    if (!/^OK/m.test(String(r.out || ''))) { snack(String(r.out || r.err || '保存失败').trim().slice(0, 80)); return; }
+    if (remove) S.clientVipInput = '';
+    S.clientsData = await A.api('clients');
+    S.cfg = parseConfigText(await A.api('config'));
+    await refreshStatus();
+    paint();
+  }, remove ? '移除中…' : '保存中…');
+}
+
+function clientsDetail(m, sel) {
+  if (!sel) return nothing;
+  const vip = clientVipFor(m);
+  return html`
+    <div class="client-detail">
+      <div class="card-head"><h2>${ic('devices', 20)}${t('客户端详情')}</h2>${badge('ok', t('在线'))}</div>
+      ${sect(t('基本信息'))}
+      ${kvRow(t('MAC'), html`<span class="mono">${sel.mac}</span>`)}
+      ${kvRow(t('IP 地址'), html`<span class="mono">${sel.ip || t('未分配')}</span>`)}
+      ${kvRow(t('信号'), html`<span class="mono">${sel.signal} dBm · ${t('空闲')} ${sel.inactive}</span>`)}
+      ${sect(t('详细信息'))}
+      ${kvRow(t('网络接口'), html`<span class="mono">${m.ifc}</span>`)}
+      ${kvRow(t('连接时间'), html`<span class="mono">${sel.connected === '?' ? '—' : fmtDur(sel.connected)}</span>`)}
+      ${kvRow(t('授权'), html`<span class="mono">${sel.authorized || '?'}</span>`)}
+      ${kvRow(t('发送/接收速率'), html`<span class="mono">${sel.txRate} / ${sel.rxRate}</span>`)}
+      ${kvRow(t('固定访问入口'), html`<span class="mono">${vip || t('未设置')}</span>`)}
+      ${sect(t('统计信息'))}
+      ${kvRow(t('接收'), html`<span class="mono">${fmtSize(sel.rxBytes)} · ${sel.rxPkts} ${t('包')}</span>`)}
+      ${kvRow(t('发送'), html`<span class="mono">${fmtSize(sel.txBytes)} · ${sel.txPkts} ${t('包')}</span>`)}
+      ${kvRow(t('重试/失败'), html`<span class="mono">${sel.retries} / ${sel.failed}</span>`)}
+      ${kvRow(t('信号均值'), html`<span class="mono">${sel.sigAvg}</span>`)}
+      ${kvRow(t('期望吞吐'), html`<span class="mono">${sel.expected}</span>`)}
+      ${sect(t('为该客户端固定访问入口'))}
+      <div class="vip-edit">
+        <md-outlined-text-field label=${t('VIP 地址')} value=${S.clientVipInput || ''}
+          placeholder="192.168.1.3"
+          @input=${(e) => { S.clientVipInput = e.target.value; }}></md-outlined-text-field>
+        <md-filled-tonal-button @click=${() => saveClientVip(m, sel.mac, false)}>${ic('check', 18, 'icon')}${t('保存')}</md-filled-tonal-button>
+        <md-text-button @click=${() => saveClientVip(m, sel.mac, true)}>${ic('delete', 18, 'icon')}${t('移除')}</md-text-button>
+      </div>
+      <p class="small muted" style="margin:8px 0 0">${t('保存后该 MAC 的 VIP 会转发到它当前 DHCP 地址；未开启 VIP 会自动启用。')}</p>
+    </div>`;
+}
+
+function clientsBlock(raw) {
+  const m = clientsModel(raw);
+  if (!m.ifc) return html`<p class="small muted" style="margin:0">热点未开启</p>`;
+  const sel = m.stas.find((s) => s.mac === S.clientSel);
+  return html`
+    <div class="sep"></div>
+    ${m.stas.length
+      ? html`<div class="client-list">${m.stas.map((s) => html`
+          <button class="client-row ${sel && sel.mac === s.mac ? 'sel' : ''}"
+            @click=${() => selectClient(m, s.mac)}>
+            <span class="mono">${s.mac}</span>
+            <span>${s.ip || t('未分配')}</span>
+            <span>${s.signal} dBm</span>
+            <span>${s.vip || (s.mac === m.pcMac ? m.vipAddr : '')}</span>
+            ${ic('chevron', 18)}
+          </button>`)}</div>`
+      : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
+    ${sel ? clientsDetail(m, sel) : nothing}
+    ${Object.keys(m.neigh).filter((k) => !m.stas.some((s) => s.mac === k)).length
+      ? html`${sect(t('邻居表'))}${Object.keys(m.neigh).filter((k) => !m.stas.some((s) => s.mac === k))
+          .map((k) => kvRow(m.neigh[k], k))}`
+      : nothing}`;
+}
 function availCard() {
   const a = S.avail;
   if (!a || !a.relay) return nothing;

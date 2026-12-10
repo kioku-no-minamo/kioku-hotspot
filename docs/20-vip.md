@@ -79,3 +79,4 @@ Android 16 的 DHCP 是 `networkstack` 的 Java `IpServer`，没有静态租约 
 - 需要 PC 服务监听 `0.0.0.0` 或当前 DHCP 地址，不能只监听旧的 `.2`。
 
 ## 1.67 保护\n\n- 如果 VIP 地址等于目标 MAC 当前 IP（例如 PC 仍是静态 192.168.1.2），工具跳过该映射，避免手机和 PC 同时占用同一地址。\n- 启用 VIP 前，目标客户端必须处于 DHCP 地址（不能自身已占用 VIP）。\n
+## 1.68 WebUI：在线设备详情\n\n- 设备页的在线客户端可点击，展开基本信息、详细信息、统计信息。\n- 详情页可直接填写 VIP，保存后写入 VIP_MAP=MAC=VIP 并自动开启 VIP_FORWARD=1；移除会删除该 MAC 的映射。\n- 数据来自 iw station dump（信号/速率/字节/包/重试/连接时间）和 ip neigh（IP）。\n

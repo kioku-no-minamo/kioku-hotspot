@@ -314,3 +314,25 @@ details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
 .busy-overlay{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:color-mix(in srgb,var(--md-sys-color-surface) 82%,transparent);backdrop-filter:blur(3px);font-size:var(--fs-body);}
 .busy-overlay .spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--md-sys-color-outline-variant);border-top-color:var(--md-sys-color-primary);animation:busy-spin .8s linear infinite;}
 @keyframes busy-spin{to{transform:rotate(360deg)}}
+
+/* ---- Online client detail / VIP mapping ---- */
+.client-list { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-3); }
+.client-row {
+  display: grid; grid-template-columns: minmax(150px, 1.5fr) minmax(100px, 1fr) 90px 110px 22px;
+  align-items: center; gap: var(--space-3); width: 100%; padding: 10px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--radius-2);
+  background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.client-row:hover { background: var(--md-sys-color-surface-container-high); }
+.client-row.sel { border-color: var(--md-sys-color-primary); background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.client-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.client-detail { margin-top: var(--space-4); padding: var(--space-4); border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--radius-2); background: var(--md-sys-color-surface-container-low); }
+.client-detail .card-head { margin-bottom: var(--space-3); }
+.vip-edit { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+.vip-edit md-outlined-text-field { min-width: 190px; flex: 1 1 190px; }
+@media (max-width: 640px) {
+  .client-row { grid-template-columns: 1.4fr 1fr; }
+  .client-row span:nth-child(3), .client-row span:nth-child(4) { display: none; }
+  .client-row md-icon { grid-column: 2; justify-self: end; }
+}
