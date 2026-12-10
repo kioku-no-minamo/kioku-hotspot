@@ -266,6 +266,9 @@ async function doClients() {
     const r = await A.api('clients');
     S.clientsData = r;
     S.clientsOpen = true;
+    // 每次打开客户端面板默认折叠详情，点击客户端才展开
+    S.clientSel = null;
+    S.clientVipInput = '';
     paint();
   }, '读取客户端…');
 }
@@ -534,6 +537,13 @@ function clientVipFor(m) {
 }
 
 function selectClient(m, mac) {
+  // 再点同一个客户端 = 收起详情
+  if (S.clientSel === mac) {
+    S.clientSel = null;
+    S.clientVipInput = '';
+    paint();
+    return;
+  }
   S.clientSel = mac;
   S.clientVipInput = (m.stas.find((s) => s.mac === mac)?.vip) || (mac === m.pcMac ? m.vipAddr : '');
   paint();

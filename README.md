@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.71 | **Client details collapsed by default**: reopening the clients panel clears the selection; clicking a client expands details, clicking the same client again collapses them |
 | 1.70 | **M3 client detail**: both the online list and detail panel use `md-outlined-card` + `md-list`/`md-list-item`; detail fields no longer use custom key-value rows |
 | 1.69 | **Client list M3 + alias recovery**: remove duplicated client detail, use `md-list`/`md-list-item`; migrate `192.168.1.1` from `rndis0` to `wlan2` when AP appears; keep USB-only fallback |
 | 1.68 | **Online device details**: click a client on the Devices page to see basic/detailed/statistics (IP, signal, rates, bytes, packets, retries, connected time) and set or remove a per-MAC VIP fixed entry from the same panel |
@@ -255,4 +256,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.70)*
+*Last updated: 2026-12-09 (v1.71)*
