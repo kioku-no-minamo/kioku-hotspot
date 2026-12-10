@@ -40,6 +40,7 @@ DOWN_SINCE=0
 SB_API_TS=0
 SB_API_OK=1
 DHCPDNS_TS=0
+VIP_TS=0
 HEALTH_STATE=""
 HEALTH_CODE=""
 HEALTH_WHY=""
@@ -537,6 +538,14 @@ while true; do
   if [ $((now - DHCPDNS_TS)) -ge 5 ]; then
     DHCPDNS_TS=$now
     [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
+  fi
+
+  # VIP 固定入口：只在启用或还留有状态时运行，默认关闭不碰 iptables。
+  if [ $((now - VIP_TS)) -ge 5 ]; then
+    VIP_TS=$now
+    if grep -q '^VIP_FORWARD=1' "$CONF" 2>/dev/null || [ -f /data/local/tmp/ah_vip.state ]; then
+      [ -x "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" ensure >/dev/null 2>&1
+    fi
   fi
 
   if [ "$need" = 1 ]; then

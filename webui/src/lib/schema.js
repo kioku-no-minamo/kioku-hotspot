@@ -80,6 +80,16 @@ export const SCHEMA = [
     { k: 'VPN_SHARE_DOH_IPS', label: 'DoH 地址列表', type: 'text',
       hint: '需要关注的公共 DoH 地址，空格分隔；BLOCK_DOH=1 时这些 443 会被 REJECT。' },
   ]},
+  { id: 'vip', title: 'VIP 固定入口', items: [
+    { k: 'VIP_FORWARD', label: '启用 VIP 固定入口', type: 'bool', def: '0', on: '启用', off: '关闭',
+      hint: '默认关闭。开启后手机把 VIP 上的入站和本机访问 DNAT 到该 MAC 当前 DHCP 地址；只匹配 VIP，不改 192.168.1.1、DNS、20450。PC 不在线时不会安装 VIP，开启前先确认目标 MAC。' },
+    { k: 'VIP_ADDR', label: '电脑固定入口 VIP', type: 'text', def: '192.168.1.2',
+      hint: '给 VIP_PC_MAC 对应的电脑使用；默认 192.168.1.2。不能是 192.168.1.1。' },
+    { k: 'VIP_PC_MAC', label: '电脑 MAC', type: 'text',
+      hint: '电脑网卡 MAC，例如 80:13:16:8d:e3:b6。留空则不启用电脑 VIP；改 MAC 后电脑 DHCP 地址变化会自动重定向。' },
+    { k: 'VIP_MAP', label: 'MAC → VIP 映射', type: 'text',
+      hint: '多客户端固定入口，格式 MAC=VIP，逗号分隔。例：aa:bb:cc:dd:ee:ff=192.168.1.3；客户端自身仍是 DHCP 地址，VIP 只是固定访问入口。' },
+  ]},
   { id: 'tunshare', title: '热点中转（sing-box）', items: [
     { k: 'SB_UID', label: 'sing-box 运行 uid', type: 'uid', def: '0',
       hint: '0 = 以 root 运行（默认，最省事）。companion App 从 1.50 起已带 INTERNET 权限，可降权运行（仍需在该 VPN 的「分应用」列表里勾选）；旧版 APK 没有权限时模块会自动回退 root。手动 uid 也必须在该 VPN 的放行列表内，否则客户端会静默直连（由下面的自检兜住）。' },

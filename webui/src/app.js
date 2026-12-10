@@ -314,6 +314,24 @@ async function saveCfg(restart) {
   const dhcpOn = String(editedVal('DHCP_DNS', '1')).trim() === '1';
   const dhcpAddr = String(editedVal('DHCP_DNS_ADDR', '192.168.1.1')).trim();
   if (dhcpOn && !/^(\d{1,3}\.){3}\d{1,3}$/.test(dhcpAddr)) return snack('下发的 DNS 地址格式不对');
+  const vipOn = String(editedVal('VIP_FORWARD', '0')).trim() === '1';
+  const vipAddr = String(editedVal('VIP_ADDR', '192.168.1.2')).trim();
+  const vipMac = String(editedVal('VIP_PC_MAC', '')).trim();
+  const vipMap = String(editedVal('VIP_MAP', '')).trim();
+  const isIp = (s) => /^(\d{1,3}\.){3}\d{1,3}$/.test(s);
+  const isMac = (s) => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s);
+  if (vipOn) {
+    if (!isIp(vipAddr) || vipAddr === '192.168.1.1') return snack('VIP 地址格式不对或占用了 .1');
+    if (!vipMac && !vipMap) return snack('至少填一个电脑 MAC 或 MAC→VIP 映射');
+    if (vipMac && !isMac(vipMac)) return snack('电脑 MAC 格式不对');
+    if (vipMap) {
+      for (const ent of vipMap.split(/[,;]/)) {
+        const t = ent.trim(); if (!t) continue;
+        const [m, v] = t.split('=').map(x => x && x.trim());
+        if (!isMac(m || '') || !isIp(v || '') || v === '192.168.1.1') return snack('MAC→VIP 映射格式不对');
+      }
+    }
+  }
   const text = buildConfig();
   busyOn('写入配置…');
   let r;
@@ -511,6 +529,9 @@ function availCard() {
   const dhcpOn = (S.st && S.st.dhcp_dns === '1') || false;
   const dhcpState = S.st ? S.st.dhcp_state : 'off';
   const dhcpTxt = !dhcpOn ? t('关闭') : (dhcpState === 'on' ? t('已下发') : t('待下发'));
+  const vipOn = (S.st && S.st.vip_forward === '1') || false;
+  const vipState = S.st ? S.st.vip_state : 'off';
+  const vipTxt = !vipOn ? t('关闭') : (vipState === 'on' ? t('已映射') : t('待命'));
   return html`
     <div class="card">
       <div class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</div>
@@ -518,6 +539,7 @@ function availCard() {
       ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
       ${kvRow(t('直连域名'), html`<span class="mono">${splitTxt}</span>`)}
       ${kvRow(t('DNS 下发'), html`${badge(dhcpState === 'on' && dhcpOn ? 'ok' : 'bad', dhcpTxt)} <span class="mono">${S.st && S.st.dhcp_addr || '—'}</span>`)}
+      ${kvRow(t('VIP 固定入口'), html`${badge(vipState === 'on' && vipOn ? 'ok' : 'bad', vipTxt)} <span class="mono">${S.st && S.st.vip_target ? `${S.st.vip_addr} → ${S.st.vip_target}` : (S.st && S.st.vip_addr || '—')}</span>`)}
     </div>`;
 }
 

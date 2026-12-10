@@ -159,6 +159,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/status.sh'
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 1.66 | **VIP 固定入口（默认关闭）**：`VIP_FORWARD=0`；手机拥有 VIP（默认 192.168.1.2），把手机自身和局域网发往 VIP 的包 DNAT 到电脑当前 DHCP 地址；`VIP_MAP` 提供 MAC→VIP 固定入口。关闭时不写规则，不碰 .1/DNS/20450 |
 | 1.65 | **单写者稳定化**：5353 唯一所有者是 netmon（stabilityd 只请求它重启）；20450/2001 唯一所有者是 tunshare（stabilityd 只写 fail-open 标记，由 tunshare 暂停/清理）。DHCP 增加备用 DNS 223.5.5.5。需重启一次加载新守护 |
 | 1.64 | **DNS 监听健康**：`dns_alive`/`dns5353_alive` 不只看 PID/cmdline，还检查 5353 是否真的绑定；进程活着但没监听会被重启。补 1.63 的重复实例清理 |
 | 1.63 | **DNS 重复实例修复**：5353 只保留一个 dnsmasq，优先保留 netmon 的分流实例，杀掉可能还指向已断开 Astrill DNS 的旧直补实例；修复 VPN 断开后客户端 DNS 随机超时 |
@@ -243,4 +244,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-09（v1.65）*
+*最后更新：2026-12-09（v1.66）*

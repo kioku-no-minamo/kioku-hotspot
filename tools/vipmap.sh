@@ -1,0 +1,227 @@
+#!/system/bin/sh
+# tools/vipmap.sh —— 固定入口 VIP（默认关闭）
+#
+# 手机拥有 VIP 地址（如 192.168.1.2），把发往 VIP 的包 DNAT 到目标客户端
+# 当前 DHCP 地址，并用 conntrack 反向 SNAT，让客户端始终看到 VIP。
+#
+# 关键边界：
+#   - 只匹配 dport/destination == VIP；不碰 192.168.1.1、DNS、20450；
+#   - 默认 VIP_FORWARD=0，关闭时不加地址、不写任何规则；
+#   - 目标 IP 由 MAC 从 ARP/DHCP lease 动态发现；找不到目标就不装 VIP；
+#   - PC 固定入口：VIP_ADDR + VIP_PC_MAC；
+#   - 多客户端固定入口：VIP_MAP="MAC=VIP,MAC=VIP"。
+#
+# 用法：vipmap.sh ensure|start|stop|status
+MODDIR=$(cd "${0%/*}/.." && pwd)
+CONF="$MODDIR/config.conf"
+LOG=/data/local/tmp/auto_hotspot.log
+STATE=/data/local/tmp/ah_vip.state
+SIG=/data/local/tmp/ah_vip.sig
+LOCK=/data/local/tmp/ah_vip.lock
+CHAIN=ah-vip
+
+[ -f "$CONF" ] && . "$CONF" 2>/dev/null
+
+: "${VIP_FORWARD:=0}"
+: "${VIP_ADDR:=192.168.1.2}"
+: "${VIP_PC_MAC:=}"
+: "${VIP_MAP:=}"
+: "${VIP_IFACE:=}"
+: "${VPN_SHARE_USB:=1}"
+
+log() { echo "[$(date '+%m-%d %H:%M:%S')] [vipmap] $*" >> "$LOG"; }
+
+ap_iface() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
+    | head -1 | cut -d: -f2 | tr -d ' '
+}
+usb_ifaces() {
+  ip link 2>/dev/null \
+    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
+    | cut -d: -f2 | tr -d ' ' \
+    | while read -r i; do
+        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+      done
+}
+vip_iface() {
+  local i
+  if [ -n "$VIP_IFACE" ] && ip link show "$VIP_IFACE" >/dev/null 2>&1; then
+    echo "$VIP_IFACE"; return 0
+  fi
+  i=$(ap_iface); [ -n "$i" ] && { echo "$i"; return 0; }
+  for i in $(usb_ifaces); do echo "$i"; return 0; done
+  return 1
+}
+
+is_ipv4() { echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+is_mac() { echo "$1" | grep -Eiq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; }
+lower() { echo "$1" | tr 'A-F' 'a-f'; }
+
+find_ip() { # iface mac
+  local ifc="$1" mac ip line
+  mac=$(lower "$2")
+  ip=$(ip neigh show dev "$ifc" 2>/dev/null \
+    | awk -v m="$mac" 'tolower($0) ~ m && $1 ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/ {print $1; exit}')
+  [ -n "$ip" ] && { echo "$ip"; return 0; }
+  # Java DhcpServer 的 lease 在 dumpsys tethering 里；ARP 过期时兜底。
+  line=$(dumpsys tethering 2>/dev/null | grep -i "$mac" | head -1)
+  [ -n "$line" ] && ip=$(echo "$line" | grep -oE '/[0-9.]+=downstream' | head -1 \
+    | sed 's#^/##; s/=downstream$//')
+  [ -n "$ip" ] && { echo "$ip"; return 0; }
+  return 1
+}
+
+acquire_lock() {
+  local p
+  if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+  p=$(cat "$LOCK/pid" 2>/dev/null)
+  if [ -n "$p" ] && [ -d "/proc/$p" ]; then return 1; fi
+  rm -rf "$LOCK" 2>/dev/null
+  mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
+  return 1
+}
+release_lock() { rm -rf "$LOCK" 2>/dev/null; }
+
+clean_rules() {
+  local chain line
+  for chain in PREROUTING OUTPUT POSTROUTING; do
+    iptables -t nat -S "$chain" 2>/dev/null \
+      | grep -F -- "--comment $CHAIN " \
+      | sed 's/^-A /-D /' \
+      | while IFS= read -r line; do iptables -t nat $line 2>/dev/null; done
+  done
+}
+rules_count() { iptables -t nat -S 2>/dev/null | grep -c -- "--comment $CHAIN "; }
+
+clean_state() {
+  local ifc vip target
+  if [ -f "$STATE" ]; then
+    while IFS='|' read -r ifc vip target; do
+      [ -n "$ifc" ] && [ -n "$vip" ] && ip addr del "$vip/32" dev "$ifc" 2>/dev/null
+    done < "$STATE"
+  fi
+  rm -f "$STATE" "$SIG"
+}
+
+stop_all() {
+  local had=0
+  [ -s "$STATE" ] && had=1
+  [ "$(rules_count)" -gt 0 ] && had=1
+  clean_rules
+  clean_state
+  [ "$had" = "1" ] && log "VIP 转发已停止"
+}
+
+add_mapping() { # iface vip target
+  local ifc="$1" vip="$2" target="$3"
+  ip addr replace "$vip/32" dev "$ifc" noprefixroute 2>/dev/null \
+    || ip addr add "$vip/32" dev "$ifc" noprefixroute 2>/dev/null
+  # 手机自身发往 VIP：OUTPUT DNAT
+  iptables -t nat -C OUTPUT -d "$vip" -m comment --comment "$CHAIN" \
+    -j DNAT --to-destination "$target" 2>/dev/null \
+    || iptables -t nat -I OUTPUT 1 -d "$vip" -m comment --comment "$CHAIN" \
+      -j DNAT --to-destination "$target"
+  # 其他客户端发往 VIP：排除目标自己，避免 PC 访问 VIP 时回环
+  iptables -t nat -C PREROUTING -i "$ifc" -d "$vip" ! -s "$target" \
+    -m comment --comment "$CHAIN" -j DNAT --to-destination "$target" 2>/dev/null \
+    || iptables -t nat -I PREROUTING 1 -i "$ifc" -d "$vip" ! -s "$target" \
+      -m comment --comment "$CHAIN" -j DNAT --to-destination "$target"
+  # 只对 DNAT 连接做反向 SNAT，让客户端看到 VIP 而不是 PC 的 DHCP 地址
+  iptables -t nat -C POSTROUTING -o "$ifc" -s "$target" \
+    -m conntrack --ctstate DNAT -m comment --comment "$CHAIN" \
+    -j SNAT --to-source "$vip" 2>/dev/null \
+    || iptables -t nat -I POSTROUTING 1 -o "$ifc" -s "$target" \
+      -m conntrack --ctstate DNAT -m comment --comment "$CHAIN" \
+      -j SNAT --to-source "$vip"
+  printf '%s|%s|%s\n' "$ifc" "$vip" "$target" >> "$STATE"
+}
+
+status() {
+  local ifc maps n
+  ifc=$(vip_iface)
+  maps=$(grep -c . "$STATE" 2>/dev/null)
+  n=$(rules_count)
+  echo "enabled=$VIP_FORWARD"
+  echo "state=$([ -n "$maps" ] && echo on || echo off)"
+  echo "iface=${ifc:-}"
+  echo "pc_mac=$VIP_PC_MAC"
+  echo "pc_vip=$VIP_ADDR"
+  echo "maps=${maps:-0}"
+  echo "rules=${n:-0}"
+}
+
+ensure() {
+  local ifc mac vip target sig desired=""
+  [ "$VIP_FORWARD" = "1" ] || { stop_all >/dev/null 2>&1; return 0; }
+  ifc=$(vip_iface) || { stop_all >/dev/null 2>&1; return 0; }
+
+  # PC 固定入口
+  if [ -n "$VIP_PC_MAC" ] && is_mac "$VIP_PC_MAC" && is_ipv4 "$VIP_ADDR"; then
+    vip="$VIP_ADDR"
+    if [ "$vip" != "192.168.1.1" ]; then
+      target=$(find_ip "$ifc" "$VIP_PC_MAC" 2>/dev/null)
+      [ -n "$target" ] && desired="$desired${ifc}|${vip}|${target}
+"
+    fi
+  fi
+  # MAC=VIP 多客户端（未来固定入口）
+  echo "$VIP_MAP" | tr ',;' '\n' | while IFS= read -r ent; do
+    mac=$(echo "$ent" | sed 's/^ *//; s/ *=.*//; s/ *$//')
+    vip=$(echo "$ent" | sed 's/.*= *//; s/ *$//')
+    is_mac "$mac" || continue
+    is_ipv4 "$vip" || continue
+    [ "$vip" = "192.168.1.1" ] && continue
+    target=$(find_ip "$ifc" "$mac" 2>/dev/null)
+    [ -n "$target" ] && [ "$target" != "$vip" ] && printf '%s|%s|%s\n' "$ifc" "$vip" "$target"
+  done > /data/local/tmp/ah_vip_map 2>/dev/null
+  if [ -s /data/local/tmp/ah_vip_map ]; then
+    desired="$desired$(cat /data/local/tmp/ah_vip_map)
+"
+  fi
+  rm -f /data/local/tmp/ah_vip_map
+
+  # 去掉重复 VIP（后者不覆盖前者）
+  desired=$(printf '%s' "$desired" | awk -F'|' 'NF==3 && !seen[$2]++ {print}')
+  if [ -z "$desired" ]; then
+    stop_all >/dev/null 2>&1
+    log "没有可解析的 VIP 目标（PC 不在线？）"
+    return 0
+  fi
+  sig=$(printf '%s' "$desired" | sort | tr '\n' ';')
+  [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] \
+    && [ "$(grep -c . "$STATE" 2>/dev/null)" -gt 0 ] \
+    && [ "$(rules_count)" -ge $(( $(grep -c . "$STATE" 2>/dev/null) * 3 )) ] \
+    && return 0
+
+  clean_rules
+  clean_state
+  printf '%s\n' "$desired" | while IFS='|' read -r ifc vip target; do
+    [ -n "$ifc" ] && [ -n "$vip" ] && [ -n "$target" ] && add_mapping "$ifc" "$vip" "$target"
+  done
+  printf '%s' "$sig" > "$SIG"
+  log "VIP 固定入口已更新：${desired//$'\n'/ }"
+}
+
+case "${1:-ensure}" in
+  ensure)
+    acquire_lock || exit 0
+    ensure
+    release_lock
+    ;;
+  start)
+    VIP_FORWARD=1
+    acquire_lock || exit 0
+    ensure
+    release_lock
+    ;;
+  stop|off)
+    acquire_lock || exit 0
+    clean_rules
+    clean_state
+    log "VIP 转发已停止"
+    release_lock
+    ;;
+  status) status ;;
+  *) echo "用法: vipmap.sh ensure|start|stop|status" >&2; exit 2 ;;
+esac

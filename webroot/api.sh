@@ -116,6 +116,27 @@ do_status() {
   kv dhcp_addr "$da"
   [ -f "$T/ah_dhcpdns.on" ] && kv dhcp_state on || kv dhcp_state off
 
+  # ---- VIP 固定入口 ----
+  vf=$(sed -n 's/^VIP_FORWARD=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$vf" ] || vf=0
+  va=$(sed -n 's/^VIP_ADDR=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$va" ] || va=192.168.1.2
+  vm=$(sed -n 's/^VIP_PC_MAC=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  vmap=$(sed -n 's/^VIP_MAP=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  kv vip_forward "$vf"
+  kv vip_addr "$va"
+  kv vip_pc_mac "$vm"
+  kv vip_map "$vmap"
+  if [ -s "$T/ah_vip.state" ]; then
+    kv vip_state on
+    kv vip_target "$(head -1 "$T/ah_vip.state" 2>/dev/null | cut -d'|' -f3)"
+    kv vip_maps "$(grep -c . "$T/ah_vip.state" 2>/dev/null)"
+  else
+    kv vip_state off
+    kv vip_target ""
+    kv vip_maps 0
+  fi
+
   # ---- 配置 / 日志元信息 ----
   kv cfg_mtime "$(stat -c %Y "$CFG" 2>/dev/null)"
   kv log_lines "$(num "$(wc -l < "$LOG" 2>/dev/null)" 0)"

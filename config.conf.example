@@ -230,3 +230,13 @@ AIRPLANE_RESTORE=1
 # 1 = 进入飞行模式前若热点是"你手动打开的"，离开后自动帮你重新打开
 #     （脚本自己开的热点由条件判定/强制模式接管，这里只补手动那种）
 AIRPLANE_RESTORE_HOTSPOT=1
+
+# ============ VIP 固定入口（默认关闭） ============
+# 手机拥有 VIP 地址，把发往 VIP 的包转发到该 MAC 当前 DHCP 地址。
+# 只影响这些 VIP；不改 192.168.1.1、DNS、20450。找不到目标时不装 VIP。
+VIP_FORWARD=0
+# PC 固定入口：VIP_ADDR 固定给 VIP_PC_MAC 对应的电脑
+VIP_ADDR=192.168.1.2
+VIP_PC_MAC=
+# 多客户端固定入口：MAC=VIP，逗号分隔。例：aa:bb:cc:dd:ee:ff=192.168.1.3
+VIP_MAP=

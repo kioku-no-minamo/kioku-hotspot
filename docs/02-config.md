@@ -152,3 +152,8 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 原理、规则清单与排障见 [12 热点流量走 VPN](12-vpn-share.md)。
 
 ---
+
+| `VIP_FORWARD` | `0` | 启用 VIP 固定入口；默认关闭，关闭时不加地址/规则 |
+| `VIP_ADDR` | `192.168.1.2` | PC 固定入口 VIP |
+| `VIP_PC_MAC` | 空 | PC 的 MAC；VIP_ADDR 转发到它当前 DHCP 地址 |
+| `VIP_MAP` | 空 | MAC=VIP，逗号分隔，多客户端固定入口 |

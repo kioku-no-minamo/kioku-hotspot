@@ -63,6 +63,7 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 [ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
 # 尽早把 DHCP option6 指到模块 DNS；此时 Tethering 还没起也能先设置 netd forwarder
 [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
+[ -x "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" ensure >/dev/null 2>&1
 
 # daemon 自身没有 guard：service 作为父进程，daemon 被 LMK/厂商清理杀掉后 2 秒重启。
 # 原子锁保证 restart.sh 同时拉起的实例不会双开。

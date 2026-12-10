@@ -1,0 +1,79 @@
+# VIP 固定入口（1.66，默认关闭）
+
+## 目标
+
+- 手机固定 `192.168.1.1`（已有别名）；
+- PC 用固定入口 `192.168.1.2`，但 PC 自身仍走 DHCP，不依赖静态别名；
+- 未来客户端按 MAC 获得固定访问入口（VIP），客户端自身仍由 DHCP 分配地址。
+
+## 默认关闭
+
+```ini
+VIP_FORWARD=0
+VIP_ADDR=192.168.1.2
+VIP_PC_MAC=
+VIP_MAP=
+```
+
+`VIP_FORWARD=0` 时：
+
+- 不加 VIP 地址；
+- 不写任何 iptables 规则；
+- 不改 `192.168.1.1`、DNS、20450、tunshare；
+- 对现有稳定链路没有运行时影响。
+
+## 开启后的规则
+
+每个 VIP（如 `192.168.1.2`）映射到目标 MAC 当前的 DHCP 地址：
+
+```text
+手机/其他客户端 → VIP
+  nat PREROUTING/OUTPUT DNAT → 目标 DHCP IP
+  nat POSTROUTING SNAT → VIP（仅 conntrack DNAT 连接）
+```
+
+目标 IP 由：
+
+1. `ip neigh` 按 MAC 查；
+2. ARP 过期时退回 `dumpsys tethering` 的 DHCP lease。
+
+找不到目标 MAC 时**不安装这个 VIP**，避免 `.2` 变成黑洞。
+
+## PC 固定入口
+
+```ini
+VIP_FORWARD=1
+VIP_ADDR=192.168.1.2
+VIP_PC_MAC=80:13:16:8d:e3:b6
+```
+
+- PC 不需要静态 IP；
+- 局域网和手机访问 `192.168.1.2` 会转给 PC 当前地址；
+- PC 自己访问 `.2` 被排除，避免 hairpin 回环；PC 本机应用请用 `127.0.0.1`。
+
+## MAC → VIP（未来固定入口）
+
+```ini
+VIP_MAP=aa:bb:cc:dd:ee:ff=192.168.1.3,11:22:33:44:55:66=192.168.1.4
+```
+
+这是**固定访问入口**，不是 DHCP 静态租约：
+
+- 客户端自身 IP 仍是 DHCP；
+- 任何设备访问 VIP 都会转到该 MAC 当前 IP；
+- MAC 变化/IP 续租时自动重新解析。
+
+## 真正的 DHCP 静态租约
+
+Android 16 的 DHCP 是 `networkstack` 的 Java `IpServer`，没有静态租约 API，
+67 端口由它持有。要真正按 MAC 分配固定 DHCP IP，需要接管/替换系统 DHCP，
+会与系统 Tethering 冲突，风险高，不在 1.66 范围。
+
+## 稳定性边界
+
+- 默认关闭时零规则；
+- 开启后只匹配 VIP，`.1` 和正常客户端流量不受影响；
+- PC 掉线只影响对应 VIP，不影响 `.1`；
+- PC 换 IP 的瞬间旧连接可能断，新连接自动恢复；
+- 手机自身访问 VIP 走 OUTPUT DNAT，PC 访问 VIP 被排除；
+- 需要 PC 服务监听 `0.0.0.0` 或当前 DHCP 地址，不能只监听旧的 `.2`。
