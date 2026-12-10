@@ -315,13 +315,29 @@ details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
 .busy-overlay .spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--md-sys-color-outline-variant);border-top-color:var(--md-sys-color-primary);animation:busy-spin .8s linear infinite;}
 @keyframes busy-spin{to{transform:rotate(360deg)}}
 
-/* ---- Online client detail / VIP mapping (Material 3 list) ---- */
-.client-list { margin-top: var(--space-3); border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--radius-2); overflow: hidden; }
-.client-list md-list { padding: 0; width: 100%; }
-.client-item { --md-list-item-container-color: var(--md-sys-color-surface-container-low); }
+/* ---- Online client detail / VIP mapping (Material 3) ---- */
+.client-list-card {
+  margin-top: var(--space-3);
+  --md-outlined-card-container-color: var(--md-sys-color-surface-container-low);
+  --md-outlined-card-outline-color: var(--md-sys-color-outline-variant);
+}
+.client-list-card md-list { padding: 0; width: 100%; }
+.client-item { --md-list-item-container-color: transparent; }
 .client-item.sel { --md-list-item-container-color: var(--md-sys-color-secondary-container); }
-.client-detail { margin-top: var(--space-4); padding: var(--space-4); border: 1px solid var(--md-sys-color-outline-variant); border-radius: var(--radius-2); background: var(--md-sys-color-surface-container-low); }
-.client-detail .card-head { margin-bottom: var(--space-3); }
+.client-detail {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  --md-outlined-card-container-color: var(--md-sys-color-surface-container);
+  --md-outlined-card-outline-color: var(--md-sys-color-outline-variant);
+}
+.client-detail .card-head { margin-bottom: var(--space-2); }
+.client-detail .sect-title {
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--fs-label); font-weight: 500; letter-spacing: .3px; text-transform: none;
+}
+.detail-list { padding: 0; margin: 0; --md-list-container-color: transparent; }
+.detail-list md-list-item { --md-list-item-container-color: transparent; }
 .vip-edit { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
 .vip-edit md-outlined-text-field { min-width: 190px; flex: 1 1 190px; }
 @media (max-width: 640px) {

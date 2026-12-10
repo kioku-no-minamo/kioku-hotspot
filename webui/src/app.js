@@ -560,28 +560,40 @@ async function saveClientVip(m, mac, remove) {
   }, remove ? '移除中…' : '保存中…');
 }
 
+const mdRow = (k, v) => html`
+  <md-list-item>
+    <div slot="headline">${k}</div>
+    <div slot="trailing-supporting-text" class="mono">${v}</div>
+  </md-list-item>`;
+
 function clientsDetail(m, sel) {
   if (!sel) return nothing;
   const vip = clientVipFor(m);
   return html`
-    <div class="client-detail">
+    <md-outlined-card class="client-detail">
       <div class="card-head"><h2>${ic('devices', 20)}${t('客户端详情')}</h2>${badge('ok', t('在线'))}</div>
       ${sect(t('基本信息'))}
-      ${kvRow(t('MAC'), html`<span class="mono">${sel.mac}</span>`)}
-      ${kvRow(t('IP 地址'), html`<span class="mono">${sel.ip || t('未分配')}</span>`)}
-      ${kvRow(t('信号'), html`<span class="mono">${sel.signal} dBm · ${t('空闲')} ${sel.inactive}</span>`)}
+      <md-list class="detail-list">
+        ${mdRow(t('MAC'), html`<span class="mono">${sel.mac}</span>`)}
+        ${mdRow(t('IP 地址'), html`<span class="mono">${sel.ip || t('未分配')}</span>`)}
+        ${mdRow(t('信号'), html`<span class="mono">${sel.signal} dBm · ${t('空闲')} ${sel.inactive}</span>`)}
+      </md-list>
       ${sect(t('详细信息'))}
-      ${kvRow(t('网络接口'), html`<span class="mono">${m.ifc}</span>`)}
-      ${kvRow(t('连接时间'), html`<span class="mono">${sel.connected === '?' ? '—' : fmtDur(sel.connected)}</span>`)}
-      ${kvRow(t('授权'), html`<span class="mono">${sel.authorized || '?'}</span>`)}
-      ${kvRow(t('发送/接收速率'), html`<span class="mono">${sel.txRate} / ${sel.rxRate}</span>`)}
-      ${kvRow(t('固定访问入口'), html`<span class="mono">${vip || t('未设置')}</span>`)}
+      <md-list class="detail-list">
+        ${mdRow(t('网络接口'), html`<span class="mono">${m.ifc}</span>`)}
+        ${mdRow(t('连接时间'), html`<span class="mono">${sel.connected === '?' ? '—' : fmtDur(sel.connected)}</span>`)}
+        ${mdRow(t('授权'), html`<span class="mono">${sel.authorized || '?'}</span>`)}
+        ${mdRow(t('发送/接收速率'), html`<span class="mono">${sel.txRate} / ${sel.rxRate}</span>`)}
+        ${mdRow(t('固定访问入口'), html`<span class="mono">${vip || t('未设置')}</span>`)}
+      </md-list>
       ${sect(t('统计信息'))}
-      ${kvRow(t('接收'), html`<span class="mono">${fmtSize(sel.rxBytes)} · ${sel.rxPkts} ${t('包')}</span>`)}
-      ${kvRow(t('发送'), html`<span class="mono">${fmtSize(sel.txBytes)} · ${sel.txPkts} ${t('包')}</span>`)}
-      ${kvRow(t('重试/失败'), html`<span class="mono">${sel.retries} / ${sel.failed}</span>`)}
-      ${kvRow(t('信号均值'), html`<span class="mono">${sel.sigAvg}</span>`)}
-      ${kvRow(t('期望吞吐'), html`<span class="mono">${sel.expected}</span>`)}
+      <md-list class="detail-list">
+        ${mdRow(t('接收'), html`<span class="mono">${fmtSize(sel.rxBytes)} · ${sel.rxPkts} ${t('包')}</span>`)}
+        ${mdRow(t('发送'), html`<span class="mono">${fmtSize(sel.txBytes)} · ${sel.txPkts} ${t('包')}</span>`)}
+        ${mdRow(t('重试/失败'), html`<span class="mono">${sel.retries} / ${sel.failed}</span>`)}
+        ${mdRow(t('信号均值'), html`<span class="mono">${sel.sigAvg}</span>`)}
+        ${mdRow(t('期望吞吐'), html`<span class="mono">${sel.expected}</span>`)}
+      </md-list>
       ${sect(t('为该客户端固定访问入口'))}
       <div class="vip-edit">
         <md-outlined-text-field label=${t('VIP 地址')} value=${S.clientVipInput || ''}
@@ -591,7 +603,7 @@ function clientsDetail(m, sel) {
         <md-text-button @click=${() => saveClientVip(m, sel.mac, true)}>${ic('delete', 18, 'icon')}${t('移除')}</md-text-button>
       </div>
       <p class="small muted" style="margin:8px 0 0">${t('保存后该 MAC 的 VIP 会转发到它当前 DHCP 地址；未开启 VIP 会自动启用。')}</p>
-    </div>`;
+    </md-outlined-card>`;
 }
 
 function clientsBlock(raw) {
@@ -601,7 +613,7 @@ function clientsBlock(raw) {
   return html`
     <div class="sep"></div>
     ${m.stas.length
-      ? html`<div class="client-list"><md-list>
+      ? html`<md-outlined-card class="client-list-card"><md-list>
           ${m.stas.map((s) => html`
             <md-list-item class="client-item ${sel && sel.mac === s.mac ? 'sel' : ''}" type="button"
               @click=${() => selectClient(m, s.mac)}>
@@ -610,7 +622,7 @@ function clientsBlock(raw) {
               <div slot="trailing-supporting-text" class="mono">${s.vip || (s.mac === m.pcMac ? m.vipAddr : '')}</div>
               <md-icon slot="end">${ic('chevron', 18)}</md-icon>
             </md-list-item>`)}
-        </md-list></div>`
+        </md-list></md-outlined-card>`
       : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${sel ? clientsDetail(m, sel) : nothing}
     ${Object.keys(m.neigh).filter((k) => !m.stas.some((s) => s.mac === k)).length
