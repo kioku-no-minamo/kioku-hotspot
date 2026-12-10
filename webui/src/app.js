@@ -537,6 +537,11 @@ function selectClient(m, mac) {
   S.clientSel = mac;
   S.clientVipInput = (m.stas.find((s) => s.mac === mac)?.vip) || (mac === m.pcMac ? m.vipAddr : '');
   paint();
+  // 详情卡片在列表下方；点击后滚过去，避免“点了没反应”的观感
+  setTimeout(() => {
+    const d = document.querySelector('.client-detail');
+    if (d) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, 0);
 }
 
 async function saveClientVip(m, mac, remove) {
