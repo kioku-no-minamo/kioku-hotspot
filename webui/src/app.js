@@ -601,15 +601,16 @@ function clientsBlock(raw) {
   return html`
     <div class="sep"></div>
     ${m.stas.length
-      ? html`<div class="client-list">${m.stas.map((s) => html`
-          <button class="client-row ${sel && sel.mac === s.mac ? 'sel' : ''}"
-            @click=${() => selectClient(m, s.mac)}>
-            <span class="mono">${s.mac}</span>
-            <span>${s.ip || t('未分配')}</span>
-            <span>${s.signal} dBm</span>
-            <span>${s.vip || (s.mac === m.pcMac ? m.vipAddr : '')}</span>
-            ${ic('chevron', 18)}
-          </button>`)}</div>`
+      ? html`<div class="client-list"><md-list>
+          ${m.stas.map((s) => html`
+            <md-list-item class="client-item ${sel && sel.mac === s.mac ? 'sel' : ''}" type="button"
+              @click=${() => selectClient(m, s.mac)}>
+              <div slot="headline" class="mono">${s.mac}</div>
+              <div slot="supporting-text">${s.ip || t('未分配')} · ${s.signal} dBm</div>
+              <div slot="trailing-supporting-text" class="mono">${s.vip || (s.mac === m.pcMac ? m.vipAddr : '')}</div>
+              <md-icon slot="end">${ic('chevron', 18)}</md-icon>
+            </md-list-item>`)}
+        </md-list></div>`
       : html`<p class="small muted" style="margin:0">暂无已关联设备</p>`}
     ${sel ? clientsDetail(m, sel) : nothing}
     ${Object.keys(m.neigh).filter((k) => !m.stas.some((s) => s.mac === k)).length
@@ -700,16 +701,6 @@ function ctrlCards() {
         ${fix ? html`<md-text-button @click=${() => useGeo(fix)}>设为围栏圆心</md-text-button>` : nothing}
       </div>
       <p class="small muted" style="margin:0">${t('立即定位最多要等 30~40 秒。')}</p>
-    </details>
-
-    <details class="more" ?open=${S.clientsOpen}>
-      <summary class="more-row"><h2>客户端与 AP</h2></summary>
-      <div class="row" style="flex-wrap:wrap">
-        <md-filled-tonal-button @click=${toggleClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? t('收起客户端') : t('查看客户端')}</md-filled-tonal-button>
-        <md-outlined-button @click=${toggleAp}>${S.apText ? t('收起 AP 配置') : t('读取 AP 配置')}</md-outlined-button>
-      </div>
-      ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
-      ${S.apText ? html`<pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word">${S.apText}</pre>` : nothing}
     </details>
     </div>`;
 }

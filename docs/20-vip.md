@@ -80,3 +80,4 @@ Android 16 的 DHCP 是 `networkstack` 的 Java `IpServer`，没有静态租约 
 
 ## 1.67 保护\n\n- 如果 VIP 地址等于目标 MAC 当前 IP（例如 PC 仍是静态 192.168.1.2），工具跳过该映射，避免手机和 PC 同时占用同一地址。\n- 启用 VIP 前，目标客户端必须处于 DHCP 地址（不能自身已占用 VIP）。\n
 ## 1.68 WebUI：在线设备详情\n\n- 设备页的在线客户端可点击，展开基本信息、详细信息、统计信息。\n- 详情页可直接填写 VIP，保存后写入 VIP_MAP=MAC=VIP 并自动开启 VIP_FORWARD=1；移除会删除该 MAC 的映射。\n- 数据来自 iw station dump（信号/速率/字节/包/重试/连接时间）和 ip neigh（IP）。\n
+## 1.69 稳定性修正\n\n- 删除 Status 页 ctrlCards 里的重复客户端块；客户端列表只用 md-list/md-list-item（M3）。\n- 修复 USB（rndis0）先占用 192.168.1.1 时，AP wlan2 的别名被 lias_conflict 跳过：AP 出现后把别名迁回 wlan2，USB-only 才留在 USB。\n- orceap off/on 可重建 SoftAP/DHCP（本次现场恢复：wlan2:67 与 lease 10.169.114.207 恢复）。\n

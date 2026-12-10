@@ -258,7 +258,7 @@ alias_conflict() {
 
 # 给 AP 接口加固定别名地址；配置改了地址会先移除旧别名
 apply_alias() {
-  local ifc old
+  local ifc old j
   ifc=$(ap_iface)
   if [ -z "$ifc" ]; then
     # USB-only：没有 AP 时把固定别名加到 USB 接口，5353/5354 和顶层 DNAT
@@ -279,6 +279,14 @@ apply_alias() {
   fi
 
   [ -z "$PHONE_ALIAS_IP" ] && return 0
+
+  # USB 先起来时别名会先落在 rndis0；AP 后来出现必须把别名迁回 wlan2，
+  # 否则 alias_conflict 会误判并把 wlan2 的 192.168.1.1 跳过（实测 PC 走 Wi-Fi 时 .1 不通）。
+  for j in $(ip -o link show 2>/dev/null | awk -F': ' '$2 !~ /^lo/ {print $2}' | cut -d@ -f1); do
+    [ "$j" = "$ifc" ] && continue
+    ip addr del "${PHONE_ALIAS_IP}/${PHONE_ALIAS_PREFIX:-24}" dev "$j" 2>/dev/null
+    ip route del "$(net24 "$PHONE_ALIAS_IP")" dev "$j" table local_network 2>/dev/null
+  done
 
   if alias_conflict "$ifc"; then
     if [ "$(cat "$ALIAS_SKIP" 2>/dev/null)" != "$PHONE_ALIAS_IP" ]; then

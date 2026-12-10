@@ -75,6 +75,11 @@ apply_net() {
   ap_pin_mac "$ifc"
 
   if [ -n "$PHONE_ALIAS_IP" ]; then
+    for j in $(ip -o link show 2>/dev/null | awk -F': ' '$2 !~ /^lo/ {print $2}' | cut -d@ -f1); do
+      [ "$j" = "$ifc" ] && continue
+      ip addr del "${PHONE_ALIAS_IP}/${PHONE_ALIAS_PREFIX:-24}" dev "$j" 2>/dev/null
+      ip route del "$(net24 "$PHONE_ALIAS_IP")" dev "$j" table local_network 2>/dev/null
+    done
     if alias_conflict "$ifc"; then
       echo "  ✗ 别名 ${PHONE_ALIAS_IP} 与其它接口同网段，已跳过"
       PHONE_ALIAS_IP=""
