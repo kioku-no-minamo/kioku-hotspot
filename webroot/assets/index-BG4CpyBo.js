@@ -673,7 +673,7 @@ failopen=0`),G.events=`${Math.floor(Date.now()/1e3)-120}|stability_start|\n${Mat
       <p class="small muted" style="margin:0">${z(`立即定位最多要等 30~40 秒。`)}</p>
     </details>
 
-    <details class="more">
+    <details class="more" ?open=${G.clientsOpen}>
       <summary class="more-row"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${_o}>${U(`list`,18,`icon`)}${G.clientsOpen?z(`收起客户端`):z(`查看客户端`)}</md-filled-tonal-button>

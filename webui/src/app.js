@@ -697,7 +697,7 @@ function ctrlCards() {
       <p class="small muted" style="margin:0">${t('立即定位最多要等 30~40 秒。')}</p>
     </details>
 
-    <details class="more">
+    <details class="more" ?open=${S.clientsOpen}>
       <summary class="more-row"><h2>客户端与 AP</h2></summary>
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${toggleClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? t('收起客户端') : t('查看客户端')}</md-filled-tonal-button>
