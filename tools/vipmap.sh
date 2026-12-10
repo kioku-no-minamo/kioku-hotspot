@@ -161,7 +161,7 @@ ensure() {
     vip="$VIP_ADDR"
     if [ "$vip" != "192.168.1.1" ]; then
       target=$(find_ip "$ifc" "$VIP_PC_MAC" 2>/dev/null)
-      [ -n "$target" ] && desired="$desired${ifc}|${vip}|${target}
+      [ -n "$target" ] && [ "$target" != "$vip" ] && desired="$desired${ifc}|${vip}|${target}
 "
     fi
   fi
