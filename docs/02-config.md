@@ -157,3 +157,4 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | `VIP_ADDR` | `192.168.1.2` | PC 固定入口 VIP |
 | `VIP_PC_MAC` | 空 | PC 的 MAC；VIP_ADDR 转发到它当前 DHCP 地址 |
 | `VIP_MAP` | 空 | MAC=VIP，逗号分隔，多客户端固定入口 |
+| `VIP_LOST_CONFIRM` | `3` | 连续几次查不到目标才撤销映射。`ip neigh` 会瞬时缺失，设 1 会让固定入口每分钟拆一次再建一次（1.72 实测 2.4 小时 36 次），表现为 `.2` 偶发不通 |

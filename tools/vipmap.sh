@@ -18,6 +18,8 @@ LOG=/data/local/tmp/auto_hotspot.log
 STATE=/data/local/tmp/ah_vip.state
 SIG=/data/local/tmp/ah_vip.sig
 LOCK=/data/local/tmp/ah_vip.lock
+MISS=/data/local/tmp/ah_vip.miss          # 连续解析失败次数
+LOGKEY=/data/local/tmp/ah_vip.logkey      # 日志去重：上一次输出的消息键
 CHAIN=ah-vip
 
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
@@ -28,8 +30,21 @@ CHAIN=ah-vip
 : "${VIP_MAP:=}"
 : "${VIP_IFACE:=}"
 : "${VPN_SHARE_USB:=1}"
+# 解析不到目标时不要立刻拆映射：ip neigh 会瞬时缺失，拆掉再建会让 PC 的
+# 固定入口闪断（实测 2.4 小时里重下发 36 次）。连续 N 次失败才认定目标真的不在。
+: "${VIP_LOST_CONFIRM:=3}"
+case "$VIP_LOST_CONFIRM" in ''|*[!0-9]*) VIP_LOST_CONFIRM=3 ;; esac
+[ "$VIP_LOST_CONFIRM" -lt 1 ] && VIP_LOST_CONFIRM=1
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [vipmap] $*" >> "$LOG"; }
+
+# 同 §7.12 的分组去重：stabilityd 每 5 秒调一次 ensure，同一种消息只应记一行。
+vip_log() {
+  local k="$1"; shift
+  [ "$(cat "$LOGKEY" 2>/dev/null)" = "$k" ] && return 0
+  printf '%s' "$k" > "$LOGKEY" 2>/dev/null
+  log "$*"
+}
 
 ap_iface() {
   ip link 2>/dev/null \
@@ -104,13 +119,22 @@ clean_state() {
   rm -f "$STATE" "$SIG"
 }
 
+# 只做撤销，不写日志：由调用方决定记哪一句（去重键在 vip_log 里）。
 stop_all() {
-  local had=0
-  [ -s "$STATE" ] && had=1
-  [ "$(rules_count)" -gt 0 ] && had=1
   clean_rules
   clean_state
-  [ "$had" = "1" ] && log "VIP 转发已停止"
+  rm -f "$MISS"
+}
+
+# 撤销现有设置；只有"确实有东西可撤"时才记一行，避免关闭状态下的空转日志。
+teardown_logged() { # key message
+  local k="$1"; shift
+  if [ -s "$STATE" ] || [ "$(rules_count)" -gt 0 ]; then
+    stop_all >/dev/null 2>&1
+    vip_log "$k" "$*"
+  else
+    rm -f "$MISS"
+  fi
 }
 
 add_mapping() { # iface vip target
@@ -152,9 +176,9 @@ status() {
 }
 
 ensure() {
-  local ifc mac vip target sig desired=""
-  [ "$VIP_FORWARD" = "1" ] || { stop_all >/dev/null 2>&1; return 0; }
-  ifc=$(vip_iface) || { stop_all >/dev/null 2>&1; return 0; }
+  local ifc mac vip target sig desired="" lines=0 miss=0 msg=""
+  [ "$VIP_FORWARD" = "1" ] || { teardown_logged disabled "· vip: forwarding withdrawn (disabled)"; return 0; }
+  ifc=$(vip_iface) || { teardown_logged noiface "· vip: forwarding withdrawn (no shared interface)"; return 0; }
 
   # PC 固定入口
   if [ -n "$VIP_PC_MAC" ] && is_mac "$VIP_PC_MAC" && is_ipv4 "$VIP_ADDR"; then
@@ -184,10 +208,26 @@ ensure() {
   # 去掉重复 VIP（后者不覆盖前者）
   desired=$(printf '%s' "$desired" | awk -F'|' 'NF==3 && !seen[$2]++ {print}')
   if [ -z "$desired" ]; then
-    stop_all >/dev/null 2>&1
-    log "没有可解析的 VIP 目标（PC 不在线？）"
+    # 目标解析不到：可能只是 ip neigh 的瞬时缺失。已有映射时先留着，
+    # 连续 VIP_LOST_CONFIRM 次都失败才认定"人真的走了"，此时才撤映射。
+    lines=$(grep -c . "$STATE" 2>/dev/null) || lines=0
+    case "$lines" in ''|*[!0-9]*) lines=0 ;; esac
+    miss=$(cat "$MISS" 2>/dev/null) || miss=0
+    case "$miss" in ''|*[!0-9]*) miss=0 ;; esac
+    miss=$((miss + 1))
+    printf '%s' "$miss" > "$MISS" 2>/dev/null
+    if [ "$lines" -gt 0 ] && [ "$miss" -lt "$VIP_LOST_CONFIRM" ]; then
+      vip_log kept "· vip: target not resolvable, keeping the current mapping"
+      return 0
+    fi
+    if [ "$lines" -gt 0 ]; then
+      teardown_logged notarget "· vip: forwarding withdrawn (target not resolvable)"
+    else
+      vip_log nomap "· vip: no resolvable target (PC offline?), nothing to map"
+    fi
     return 0
   fi
+  rm -f "$MISS"
   sig=$(printf '%s' "$desired" | sort | tr '\n' ';')
   [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] \
     && [ "$(grep -c . "$STATE" 2>/dev/null)" -gt 0 ] \
@@ -200,7 +240,11 @@ ensure() {
     [ -n "$ifc" ] && [ -n "$vip" ] && [ -n "$target" ] && add_mapping "$ifc" "$vip" "$target"
   done
   printf '%s' "$sig" > "$SIG"
-  log "VIP 固定入口已更新：${desired//$'\n'/ }"
+  # 用 awk 拼可读结果。不能写 ${ent%%|*}：mksh（root 的 /system/bin/sh）会把模式
+  # 里的 | 当成“或”，于是 `|*` 匹配整串、拼出来是空的——bash 下却完全正常（§7.20 同类）。
+  msg=$(printf '%s\n' "$desired" | awk -F'|' 'NF==3 {printf "%s%s→%s(%s)", (n++ ? " " : ""), $2, $3, $1}')
+  # 键里带上 sig：重复下发被压成一行，但目标 IP 真的变了仍然会记一条。
+  vip_log "on:$sig" "✓ vip: ${msg}"
 }
 
 map_current() {
@@ -249,7 +293,7 @@ map_action() {
   VIP_FORWARD=1
   VIP_MAP="$new"
   echo "OK"
-  log "MAC→VIP：$mac=${vip:-移除}"
+  vip_log "map:$mac" "· vip: MAC→VIP $mac=${vip:-removed}"
 }
 
 case "${1:-ensure}" in
@@ -266,9 +310,8 @@ case "${1:-ensure}" in
     ;;
   stop|off)
     acquire_lock || exit 0
-    clean_rules
-    clean_state
-    log "VIP 转发已停止"
+    stop_all
+    vip_log off "· vip: forwarding stopped"
     release_lock
     ;;
   map) shift; acquire_lock || exit 0; map_action "$@"; _rc=$?; release_lock; [ "$_rc" = 0 ] && sh "$0" ensure; exit "$_rc" ;;
