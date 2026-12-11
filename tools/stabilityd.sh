@@ -196,7 +196,7 @@ dns5353_dedupe() {
   for p in "$@"; do
     [ "$p" = "$keep" ] && continue
     kill "$p" 2>/dev/null
-    log "⚠ 清理重复 5353（kill $p，保留 $keep）"
+    log "⚠ duplicate 5353 resolver: killed $p, kept $keep"
   done
   echo "$keep" > "$NETMON_DIR/dns.pid"
 }
@@ -215,7 +215,7 @@ start_cell_dns() {
   rm -f "$CELLPID"
   mkdir -p "$NETMON_DIR" 2>/dev/null
   : > "$CELLLOG" 2>/dev/null
-  command -v dnsmasq >/dev/null 2>&1 || { log "! dnsmasq 不存在，DNS 备用实例无法启动"; return 1; }
+  command -v dnsmasq >/dev/null 2>&1 || { log "! dnsmasq not found; cannot start the DNS fallback instance"; return 1; }
   # dnsmasq 2.51 --no-daemon 会把 stdin 放进 select；stdin 是 /dev/null 时
   # 立刻 EOF 并 100% CPU 空转。用写端常开的 FIFO（netmon 5353 同款）。
   [ -p "$CELLFIFO" ] || { rm -f "$CELLFIFO"; mkfifo "$CELLFIFO" 2>/dev/null; }
@@ -226,7 +226,7 @@ start_cell_dns() {
   p=$!
   echo "$p" > "$CELLPID"
   CELL_TS=0; CELL_TICKS=0
-  log "DNS 备用实例启动：$ALIAS:$CELLPORT → $DNS_FALLBACK（pid $p）"
+  log "DNS fallback started: $ALIAS:$CELLPORT → $DNS_FALLBACK (pid $p)"
   event dns_cell_start
 }
 stop_cell_dns() {
@@ -251,7 +251,7 @@ cell_cpu_guard() {
   if [ $((now - CELL_TS)) -lt 3 ]; then return 0; fi
   b=$a
   if [ $((b - CELL_TICKS)) -gt 60 ]; then
-    log "⚠ DNS 备用实例 5354 CPU 空转（$((b - CELL_TICKS)) ticks/3s），重启"
+    log "⚠ DNS fallback on 5354 is spinning ($((b - CELL_TICKS)) ticks/3s); restarting"
     event dns_cell_spin
     kill "$p" 2>/dev/null
     rm -f "$CELLPID"
@@ -268,14 +268,14 @@ ensure_fallback_rule() {
   local cell
   cell=$(cell_iface)
   if [ -z "$cell" ] || ! ip route show table "$cell" 2>/dev/null | grep -q '^default'; then
-    [ "$FB_RULE_WARNED" = 1 ] || { log "! 找不到蜂窝默认路由表，DNS 兜底规则未下发"; FB_RULE_WARNED=1; }
+    [ "$FB_RULE_WARNED" = 1 ] || { log "! no cellular default-route table; DNS fallback rule not installed"; FB_RULE_WARNED=1; }
     return 1
   fi
   FB_RULE_WARNED=0
   ip rule 2>/dev/null | grep -q "to $DNS_FALLBACK lookup $cell" && return 0
   ip rule del pref $PREF_FB 2>/dev/null
   if ip rule add pref $PREF_FB to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
-    log "DNS 兜底策略：$DNS_FALLBACK via $cell（pref $PREF_FB）"
+    log "DNS fallback policy: $DNS_FALLBACK via $cell (pref $PREF_FB)"
   fi
 }
 
@@ -320,13 +320,13 @@ failopen_on() {
   [ -f "$FAILOPEN" ] && return 0
   printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$(cell_iface)" > "$FAILOPEN"
   event failopen_on
-  log "⚠ fail-open：已写标记，由 tunshare 单写者撤 20450"
+  log "⚠ fail-open: marker written; tunshare (single writer) withdraws 20450"
 }
 failopen_off() {
   [ -f "$FAILOPEN" ] || return 0
   rm -f "$FAILOPEN"
   event failopen_off
-  log "VPN/DNS 恢复：fail-open 关闭"
+  log "VPN/DNS recovered: fail-open off"
 }
 
 dns_refresh() {
@@ -340,7 +340,7 @@ dns_refresh() {
     rm -f "$NETMON_DIR/dns.pid"
   fi
   out=$(sh "$NETMON" dns on 2>&1)
-  log "DNS 代理刷新：${out:-无输出}"
+  log "DNS proxy refreshed: ${out:-no output}"
   # netmon 有时要等自己的 tick（最长 30 秒）才真正拉起；5354 已经兜底，
   # 但尽快恢复 5353 才能让境外 DNS 回到隧道。这里只让 netmon 单写者重启，
   # 不再由 stabilityd 直补第二个 5353（1.63 断网根因）。
@@ -424,12 +424,12 @@ maybe_restart_proxy() {
   pkg=$(printf '%s' "$PROXY_PKG" | tr -d ' \r\n')
   case "$pkg" in
     ''|android|com.android.systemui|com.android.settings|com.m.autohotspot)
-      [ "$PROXY_WARNED" = 1 ] || { log "! 代理包名为空或不可用，跳过假死重启"; PROXY_WARNED=1; }
+      [ "$PROXY_WARNED" = 1 ] || { log "! proxy package empty or unusable; skipping stale-proxy relaunch"; PROXY_WARNED=1; }
       return 0 ;;
   esac
   printf '%s' "$pkg" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || return 0
   pm list packages --user 0 2>/dev/null | cut -d: -f2 | grep -Fx "$pkg" >/dev/null 2>&1 || {
-    [ "$PROXY_WARNED" = 1 ] || { log "! 代理应用未安装：$pkg"; PROXY_WARNED=1; }
+    [ "$PROXY_WARNED" = 1 ] || { log "! proxy app not installed: $pkg"; PROXY_WARNED=1; }
     return 0
   }
   PROXY_WARNED=0
@@ -438,7 +438,7 @@ maybe_restart_proxy() {
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
   [ $((now - last)) -ge 120 ] || return 0
   echo "$now" > "$PROXY_TS"
-  log "VPN 假死：重启代理应用 $pkg"
+  log "VPN stale: relaunching proxy app $pkg"
   event proxy_restart "$pkg"
   am force-stop "$pkg" >/dev/null 2>&1
   sleep 1
@@ -452,7 +452,7 @@ restart_tunshare() {
   LAST_RESTART=$now
   rm -f /data/local/tmp/tunshare.pid
   setsid "$TUNSHARE" </dev/null >/dev/null 2>&1 &
-  log "tunshare 不在，已重新拉起"
+  log "tunshare missing; respawned"
   event tunshare_restart
 }
 
@@ -471,7 +471,7 @@ if [ "${1:-}" = "stop" ]; then
   ip rule del pref 12550 2>/dev/null
   rm -f "$PIDF" "$FAILOPEN" "$HEALTH" /data/local/tmp/stabilityd.guard.pid /data/local/tmp/stabilityd.super.pid
   rm -rf /data/local/tmp/stabilityd.guard.lock
-  log "已停止并清理 DNS 备用实例/fail-open"
+  log "stopped; DNS fallback and fail-open cleaned up"
   exit 0
 fi
 
@@ -483,7 +483,7 @@ echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 trap 'top_dns_off; stop_cell_dns; ip rule del pref 12550 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
 read_cfg
-log "启动（probe=$SB_PATH_PROBE fallback=$DNS_FALLBACK）"
+log "started (probe=$SB_PATH_PROBE fallback=$DNS_FALLBACK)"
 event stability_start
 
 while true; do

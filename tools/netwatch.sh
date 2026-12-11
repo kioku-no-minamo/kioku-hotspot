@@ -47,7 +47,7 @@ clear_all() {
   [ -f /data/local/tmp/tunshare.failopen ] \
     || printf 'dns=%s cell=%s\n' "$FALLBACK_DNS" "$(ip route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"&&$(i+1)~/^(rmnet|ccmni|wwan|pdp)/){print $(i+1);exit}}')" \
        > /data/local/tmp/tunshare.failopen
-  log "共享接口全部消失，已撤 $PREF/$TABLE"
+  log "all shared interfaces gone; withdrew $PREF/$TABLE"
 }
 
 if [ "${1:-}" = "stop" ]; then
@@ -72,13 +72,13 @@ fi
 echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 trap 'for c in $(pgrep -P $$ 2>/dev/null); do kill "$c" 2>/dev/null; done; rm -f "$PIDF"; exit 0' TERM INT
-log "启动（ip monitor link）"
+log "started (ip monitor link)"
 
 read_cfg
 ip monitor link 2>/dev/null | while read -r _line; do
   for i in $(ip rule 2>/dev/null | awk '/^20450:/ { for (n=1; n<=NF; n++) if ($n == "iif") { print $(n+1); break } }' | sort -u); do
     if ! iface_up "$i"; then
-      ip rule del pref "$PREF" iif "$i" 2>/dev/null && log "接口 $i 消失，已单独撤 $PREF"
+      ip rule del pref "$PREF" iif "$i" 2>/dev/null && log "interface $i gone; withdrew $PREF alone"
     fi
   done
   [ -z "$(share_ifaces)" ] && clear_all

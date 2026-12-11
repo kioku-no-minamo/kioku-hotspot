@@ -32,7 +32,7 @@ if [ "${1:-}" = "stop" ]; then
     tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'stabilityd-guard\.sh' && kill "$q" 2>/dev/null
   done
   rm -rf "$PIDF" "$LOCKD"
-  log "已停止"
+  log "stopped"
   exit 0
 fi
 
@@ -52,14 +52,14 @@ printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 trap 'rmdir "$LOCKD" 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
 rm -f "$STOP"
 
-log "启动父监督"
+log "parent supervisor started"
 while true; do
   [ -f "$STOP" ] && break
   p=$(cat /data/local/tmp/stabilityd.super.pid 2>/dev/null)
   if ! alive "$p"; then
     rm -f /data/local/tmp/stabilityd.super.pid
     setsid "$SUPER" >/dev/null 2>&1 &
-    log "stabilityd-super 不在，已重新拉起"
+    log "stabilityd-super missing; respawned"
   fi
   sleep 1
 done

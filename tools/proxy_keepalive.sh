@@ -120,7 +120,7 @@ apply() {
 
   # 守护自己尽量别被 LMK 先挑中
   printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
-  log "已启用：$pkg（白名单+AppOps，自动拉起=$PROXY_RESTART）"
+  log "enabled: $pkg (allowlist + AppOps, auto-relaunch=$PROXY_RESTART)"
 }
 
 ensure() {
@@ -176,7 +176,7 @@ if [ "${1:-}" = "stop" ]; then
   fi
   restore
   rm -f "$PIDF"
-  log "已停止并恢复系统设置"
+  log "stopped; system settings restored"
   exit 0
 fi
 
@@ -197,7 +197,7 @@ cleanup() {
 trap 'cleanup; exit 0' TERM INT
 
 read_cfg
-log "守护启动（初始 pkg=${PROXY_PKG:-无}, restart=$PROXY_RESTART）"
+log "daemon started (initial pkg=${PROXY_PKG:-none}, restart=$PROXY_RESTART)"
 
 # 主循环：5 秒一轮；配置关闭/包名变化都会自动处理
 while true; do
@@ -205,13 +205,13 @@ while true; do
   if [ "$PROXY_KEEPALIVE" != "1" ]; then
     restore
     rm -f "$PIDF"
-    log "配置已关闭，退出"
+    log "disabled in config; exiting"
     exit 0
   fi
 
   if ! valid_pkg "$PROXY_PKG" || ! pkg_installed "$PROXY_PKG"; then
     if [ "$INVALID_LOGGED" != "$PROXY_PKG" ]; then
-      log "! 包名无效或未安装：${PROXY_PKG:-空}（需要手动填写已安装的代理应用包名）"
+      log "! invalid or missing package: ${PROXY_PKG:-empty} (set the package of an installed proxy app)"
       INVALID_LOGGED=$PROXY_PKG
     fi
     restore
@@ -240,7 +240,7 @@ while true; do
   if [ -z "$pids" ]; then
     if [ -z "$MISS_SINCE" ]; then
       MISS_SINCE=$now
-      log "代理进程不在：$PROXY_PKG"
+      log "proxy process not running: $PROXY_PKG"
     fi
     if [ "$PROXY_RESTART" = "1" ] && [ $((now - MISS_SINCE)) -ge 10 ]; then
       last_start=$(state_get last_start)
@@ -248,14 +248,14 @@ while true; do
       if [ $((now - last_start)) -ge 60 ]; then
         monkey -p "$PROXY_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
         state_set last_start "$now"
-        log "尝试拉起 $PROXY_PKG（monkey）"
+        log "trying to relaunch $PROXY_PKG (monkey)"
         MISS_SINCE=$now
       fi
     fi
   else
     MISS_SINCE=""
     for pid in $pids; do
-      set_adj "$pid" || log "! 无法设置 oom_score_adj: pid=$pid"
+      set_adj "$pid" || log "! cannot set oom_score_adj: pid=$pid"
     done
   fi
 

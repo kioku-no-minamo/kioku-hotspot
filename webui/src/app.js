@@ -1540,6 +1540,8 @@ function demoLog() {
     '[18:01:40] · conditions met, hotspot kept (opened by this script)',
     '[18:01:41] · hotspot state: off',
     '[18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
+    // 带组件前缀的行：smoke 用它验证 trLog 会剥掉 [vipmap] 再匹配规则
+    '[18:02:30] [vipmap] ✓ vip: 192.168.1.2→10.203.100.207(wlan2)',
     '[18:02:52] ✗ skin temp 56.4℃ > 55℃',
     '[18:03:10] · conditions met, hotspot was opened manually, leaving it alone',
   ].join('\n');

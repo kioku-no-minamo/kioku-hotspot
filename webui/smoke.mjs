@@ -121,11 +121,14 @@ logTab[logTab.length - 1].click(); // 1.46 起日志卡在「关于」页（最�
 await new Promise((r) => setTimeout(r, 300));
 const zhLog = document.querySelector('.log-box')?.textContent || '';
 const zhLogOk = /[\u4e00-\u9fff]/.test(zhLog);
+// 带组件前缀的日志行（[vipmap] …）也必须命中规则：trLog 要先剥掉 [tag] 再匹配
+const tagLogOk = zhLog.includes('固定入口') && !zhLog.includes('✓ vip:');
 document.querySelector('.top-bar md-icon-button').click(); // zh -> en
 await new Promise((r) => setTimeout(r, 300));
 console.log('中文界面:', zhOk ? '✓ 为中文' : '✗ 没有中文');
 console.log('中文日志:', zhLogOk ? '✓ 日志行已译成中文' : '✗ 日志行还是英文');
-if (!zhOk || !zhLogOk) process.exitCode = 1;
+console.log('组件日志:', tagLogOk ? '✓ 带 [vipmap] 前缀的行也译成中文' : '✗ 组件前缀行未被翻译');
+if (!zhOk || !zhLogOk || !tagLogOk) process.exitCode = 1;
 
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
 // 1.46 的 tab 顺序：状态 / 配置 / 设备 / 关于

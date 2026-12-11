@@ -12,3 +12,5 @@
 *.allow    text eol=lf
 *.apk      binary
 *.dex      binary
+*.example  text eol=lf
+*.mjs      text eol=lf

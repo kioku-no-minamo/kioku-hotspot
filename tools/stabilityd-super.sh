@@ -23,7 +23,7 @@ if [ "${1:-}" = "stop" ]; then
   c=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
   [ -n "$c" ] && kill "$c" 2>/dev/null
   rm -f "$PIDF"
-  log "已停止"
+  log "stopped"
   exit 0
 fi
 
@@ -36,14 +36,14 @@ printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 rm -f "$STOP"
 trap 'rm -f "$PIDF"; exit 0' TERM INT
 
-log "启动父监督"
+log "parent supervisor started"
 while true; do
   [ -f "$STOP" ] && break
   p=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
   if ! alive "$p"; then
     rm -f /data/local/tmp/stabilityd.pid
     setsid "$CHILD" >/dev/null 2>&1 &
-    log "stabilityd 不在，已重新拉起"
+    log "stabilityd missing; respawned"
   fi
   sleep 1
 done

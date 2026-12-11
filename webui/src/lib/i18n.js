@@ -598,6 +598,141 @@ const LOG_RULES = [
    '✓ 已接电({1})，电量 {2}%（不设下限，{3}）', '✓ 充電中（{1}）{2}%（下限なし、{3}）'],
   [/^✗ charging but battery level unknown \(no level limit\)$/,
    '✗ 充电中但读不到电量（不设下限）', '✗ 充電中だが残量が読めない（下限なし）'],
+
+  /* VIP 固定入口（tools/vipmap.sh）。这些行是英文源文（§7.19），中文/日文界面
+     靠这里反向查表；加新日志时必须同步补一条，否则中文界面会冒出英文。 */
+  [/^✓ vip: (.+)$/, '✓ 固定入口：{1}', '✓ 固定入口：{1}'],
+  [/^· vip: target not resolvable, keeping the current mapping$/,
+   '· 固定入口：暂时查不到目标，保持现有映射', '· 固定入口：目標を解決できないため現状維持'],
+  [/^· vip: forwarding withdrawn \(target not resolvable\)$/,
+   '· 固定入口：查不到目标，已撤销映射', '· 固定入口：目標を解決できず解除'],
+  [/^· vip: forwarding withdrawn \(no shared interface\)$/,
+   '· 固定入口：没有共享接口，已撤销', '· 固定入口：共有インターフェース無しで解除'],
+  [/^· vip: forwarding withdrawn \(disabled\)$/,
+   '· 固定入口：已关闭', '· 固定入口：無効化'],
+  [/^· vip: no resolvable target \(PC offline\?\), nothing to map$/,
+   '· 固定入口：查不到目标（电脑离线？），无可映射', '· 固定入口：目標なし（PC オフライン？）、マップ無し'],
+  [/^· vip: MAC→VIP (.+)$/, '· 固定入口：MAC→VIP {1}', '· 固定入口：MAC→VIP {1}'],
+  [/^· vip: forwarding stopped$/, '· 固定入口：转发已停止', '· 固定入口：転送を停止'],
+
+  /* ---- tunshare.sh ---- */
+  [/^SPLIT_CN_LIST=1 but (.+) not found; using SPLIT_DIRECT only$/,
+   'SPLIT_CN_LIST=1 但找不到 {1}，只使用 SPLIT_DIRECT', 'SPLIT_CN_LIST=1 だが {1} が見つからず SPLIT_DIRECT のみ使用'],
+  [/^companion app \((.+)\) uid = (.+)$/,
+   'companion App（{1}）的 uid = {2}', 'companion アプリ（{1}）の uid = {2}'],
+  [/^! companion app \((.+)\) uid not found; falling back to root$/,
+   '! 找不到 companion App（{1}）的 uid，回落 root 运行', '! companion アプリ（{1}）の uid が見つからず root で実行'],
+  [/^service\.sh start hook written$/, 'service.sh 启动钩子已写入', 'service.sh 起動フックを書き込み'],
+  [/^sing-box binary restored$/, 'sing-box 二进制已恢复', 'sing-box バイナリを復元'],
+  [/^script restored$/, '脚本已恢复', 'スクリプトを復元'],
+  [/^direct domains: (.+) suffixes \((.+)\) → (.+)$/,
+   '域名直连：{1} 个后缀（{2}） → {3}', 'ドメイン直結：{1} 個のサフィックス（{2}） → {3}'],
+  [/^direct domains off \(SPLIT_DIRECT\/built-in list empty, or no cellular iface\)$/,
+   '域名直连已关闭（SPLIT_DIRECT/内置库为空或找不到蜂窝网卡）', 'ドメイン直結を停止（SPLIT_DIRECT／内蔵リストが空、またはセルラー NIC 無し）'],
+  [/^! (.+) direct suffixes configured but no cellular iface; direct domains off for now$/,
+   '! 已配置 {1} 个直连后缀但找不到蜂窝网卡，暂不启用域名直连', '! 直結サフィックス {1} 個を設定したがセルラー NIC が無いため保留'],
+  [/^! bin\/sbwrap missing; falling back to root$/, '! 缺 bin/sbwrap，回落 root 运行', '! bin/sbwrap が無く root で実行'],
+  [/^! failed to stage for the run uid; falling back to root$/,
+   '! 降权暂存失败，回落 root 运行', '! 実行 uid への配置に失敗し root で実行'],
+  [/^sing-box started \(uid (.+), pid (.+)\)$/,
+   'sing-box 已启动 (uid {1}, pid {2})', 'sing-box 起動 (uid {1}, pid {2})'],
+  [/^sing-box failed to start \(uid (.+)\)$/,
+   'sing-box 启动失败 (uid {1})', 'sing-box の起動に失敗 (uid {1})'],
+  [/^ip rule (.+) installed \(iif (.+)\)$/, '已下发 ip rule {1} (iif {2})', 'ip rule {1} を設定 (iif {2})'],
+  [/^ip rule (.+) removed$/, '已撤销 ip rule {1}', 'ip rule {1} を解除'],
+  [/^⚠ VPN data plane unhealthy: DNS fallback (.+) via (.+) \(pref (.+)\)$/,
+   '⚠ VPN 数据面异常：DNS 兜底 {1} via {2}（pref {3}）', '⚠ VPN データプレーン異常：DNS フォールバック {1} via {2}（pref {3}）'],
+  [/^! VPN unhealthy but no usable cellular table; DNS fallback not enabled$/,
+   '! VPN 异常但找不到可用蜂窝表，DNS 兜底未启用', '! VPN 異常だがセルラー表が無く DNS フォールバック未設定'],
+  [/^VPN data plane recovered: fail-open marker cleared$/,
+   'VPN 数据面恢复：fail-open 标记已撤销', 'VPN データプレーン回復：fail-open マーカー解除'],
+  [/^tunshare started \(embedded mode, MODDIR=(.+)\)$/,
+   'tunshare 启动（内嵌模式, MODDIR={1}）', 'tunshare 起動（組み込みモード, MODDIR={1}）'],
+  [/^shared interfaces changed: (.+) → (.+)$/, '共享接口变更：{1} → {2}', '共有インターフェース変更：{1} → {2}'],
+  [/^· split config changed; restarting sing-box$/, '· 分流配置变更，重启 sing-box', '· 分流設定の変更、sing-box を再起動'],
+  [/^· run uid changed \((.+) → (.+)\); restarting sing-box$/,
+   '· 运行 uid 变更（{1} → {2}），重启 sing-box', '· 実行 uid 変更（{1} → {2}）、sing-box を再起動'],
+  [/^sharing active \((.+)\)$/, '共享已生效（{1}）', '共有を有効化（{1}）'],
+  [/^⚠ sharing paused: (.+)$/, '⚠ 已暂停共享：{1}', '⚠ 共有を一時停止：{1}'],
+  [/^\s*it resumes automatically once fixed$/, '  修好后自动恢复', '  修正後は自動で復帰'],
+  [/^! start failed as uid (.+): that uid lacks INTERNET or cannot create a tun; falling back to root$/,
+   '! 非 root 启动失败（uid {1}）：该 uid 没有 INTERNET 权限或无法建 tun，回退 root 运行',
+   '! uid {1} で起動失敗：INTERNET 権限が無いか tun を作れず、root で再実行'],
+
+  /* ---- vpnshare.sh ---- */
+  [/^· tunshare took over forwarding; 20500 demoted to a direct fallback \((.+)\)$/,
+   '· tunshare 接管转发；20500 已降级为直连兜底（{1}）', '· tunshare が転送を引き継ぎ、20500 は直結フォールバックへ（{1}）'],
+
+  /* ---- daemon.sh ---- */
+  [/^⚠ tunshare is not running; withdrew 20450\/2001\/20500 \(clients go direct\)$/,
+   '⚠ tunshare 进程不在，已撤销 20450/2001/20500（客户端回直连）', '⚠ tunshare が不在、20450/2001/20500 を解除（クライアントは直結）'],
+  [/^· tunshare daemon respawned$/, '· tunshare 守护已重新拉起', '· tunshare デーモンを再起動'],
+  [/^· proxy keep-alive daemon started$/, '· 代理保活守护已启动', '· プロキシ常駐デーモン起動'],
+  [/^· stabilityd parent supervisor started$/, '· stabilityd 父监督已启动', '· stabilityd 親監督を起動'],
+
+  /* ---- tools/dhcpdns.sh ---- */
+  [/^! ndc not found; cannot advertise DHCP DNS$/, '! ndc 不存在，无法下发 DHCP DNS', '! ndc が無く DHCP DNS を通知できない'],
+  [/^! ndc tether dns set failed: (.+)$/, '! ndc tether dns set 失败：{1}', '! ndc tether dns set 失敗：{1}'],
+  [/^tether DNS restored: (.+)$/, '已恢复 tether DNS：{1}', 'tether DNS を復元：{1}'],
+  [/^failed to restore upstream; tether DNS cleared$/,
+   '恢复 upstream 失败，已 clear tether DNS', 'upstream を戻せず tether DNS を消去'],
+  [/^tether DNS cleared$/, '已清除 tether DNS', 'tether DNS を消去'],
+  [/^! invalid DHCP DNS address: (.+)$/, '! DHCP DNS 地址非法：{1}', '! DHCP DNS アドレスが不正：{1}'],
+  [/^DHCP DNS advertised: option6=(.+) \(iface (.+), upstream=(.+)\)$/,
+   'DHCP DNS 下发：option6={1}（接口 {2}，upstream={3}）', 'DHCP DNS 通知：option6={1}（IF {2}, upstream={3}）'],
+
+  /* ---- tools/netwatch.sh ---- */
+  [/^all shared interfaces gone; withdrew (.+)\/(.+)$/,
+   '共享接口全部消失，已撤 {1}/{2}', '共有 IF が全て消失、{1}/{2} を解除'],
+  [/^started \(ip monitor link\)$/, '启动（ip monitor link）', '起動（ip monitor link）'],
+  [/^interface (.+) gone; withdrew (.+) alone$/,
+   '接口 {1} 消失，已单独撤 {2}', 'IF {1} が消失、{2} のみ解除'],
+
+  /* ---- tools/proxy_keepalive.sh ---- */
+  [/^enabled: (.+) \(allowlist \+ AppOps, auto-relaunch=(.+)\)$/,
+   '已启用：{1}（白名单+AppOps，自动拉起={2}）', '有効化：{1}（許可リスト+AppOps、自動起動={2}）'],
+  [/^stopped; system settings restored$/, '已停止并恢复系统设置', '停止しシステム設定を復元'],
+  [/^daemon started \(initial pkg=(.+), restart=(.+)\)$/,
+   '守护启动（初始 pkg={1}, restart={2}）', 'デーモン起動（初期 pkg={1}, restart={2}）'],
+  [/^disabled in config; exiting$/, '配置已关闭，退出', '設定で無効のため終了'],
+  [/^! invalid or missing package: (.+) \(set the package of an installed proxy app\)$/,
+   '! 包名无效或未安装：{1}（需要手动填写已安装的代理应用包名）',
+   '! パッケージ名が無効または未インストール：{1}（インストール済みの代理アプリ名を入力）'],
+  [/^proxy process not running: (.+)$/, '代理进程不在：{1}', '代理プロセスが不在：{1}'],
+  [/^trying to relaunch (.+) \(monkey\)$/, '尝试拉起 {1}（monkey）', '{1} の再起動を試行（monkey）'],
+  [/^! cannot set oom_score_adj: pid=(.+)$/, '! 无法设置 oom_score_adj: pid={1}', '! oom_score_adj を設定できない: pid={1}'],
+
+  /* ---- tools/stabilityd-guard.sh / stabilityd-super.sh ---- */
+  [/^stopped$/, '已停止', '停止'],
+  [/^parent supervisor started$/, '父监督已启动', '親監督を起動'],
+  [/^stabilityd-super missing; respawned$/, 'stabilityd-super 不在，已重新拉起', 'stabilityd-super が不在、再起動'],
+  [/^stabilityd missing; respawned$/, 'stabilityd 不在，已重新拉起', 'stabilityd が不在、再起動'],
+
+  /* ---- tools/stabilityd.sh ---- */
+  [/^⚠ duplicate 5353 resolver: killed (.+), kept (.+)$/,
+   '⚠ 清理重复 5353（kill {1}，保留 {2}）', '⚠ 5353 の重複を整理（{1} を kill、{2} を残す）'],
+  [/^! dnsmasq not found; cannot start the DNS fallback instance$/,
+   '! dnsmasq 不存在，DNS 备用实例无法启动', '! dnsmasq が無く DNS 予備インスタンスを起動できない'],
+  [/^DNS fallback started: (.+) → (.+) \(pid (.+)\)$/,
+   'DNS 备用实例启动：{1} → {2}（pid {3}）', 'DNS 予備を起動：{1} → {2}（pid {3}）'],
+  [/^⚠ DNS fallback on 5354 is spinning \((.+) ticks\/3s\); restarting$/,
+   '⚠ DNS 备用实例 5354 CPU 空转（{1} ticks/3s），重启', '⚠ DNS 予備 5354 が空転（{1} ticks/3s）、再起動'],
+  [/^! no cellular default-route table; DNS fallback rule not installed$/,
+   '! 找不到蜂窝默认路由表，DNS 兜底规则未下发', '! セルラーの既定ルート表が無く DNS フォールバック未設定'],
+  [/^DNS fallback policy: (.+) via (.+) \(pref (.+)\)$/,
+   'DNS 兜底策略：{1} via {2}（pref {3}）', 'DNS フォールバック方針：{1} via {2}（pref {3}）'],
+  [/^⚠ fail-open: marker written; tunshare \(single writer\) withdraws 20450$/,
+   '⚠ fail-open：已写标记，由 tunshare 单写者撤 20450', '⚠ fail-open：マーカーを書き、tunshare（単一書き手）が 20450 を解除'],
+  [/^VPN\/DNS recovered: fail-open off$/, 'VPN/DNS 恢复：fail-open 关闭', 'VPN/DNS 回復：fail-open 解除'],
+  [/^DNS proxy refreshed: (.+)$/, 'DNS 代理刷新：{1}', 'DNS 代理を更新：{1}'],
+  [/^! proxy package empty or unusable; skipping stale-proxy relaunch$/,
+   '! 代理包名为空或不可用，跳过假死重启', '! 代理パッケージが空か使用不可、再起動を省略'],
+  [/^! proxy app not installed: (.+)$/, '! 代理应用未安装：{1}', '! 代理アプリが未インストール：{1}'],
+  [/^VPN stale: relaunching proxy app (.+)$/, 'VPN 假死：重启代理应用 {1}', 'VPN 停止：代理アプリ {1} を再起動'],
+  [/^tunshare missing; respawned$/, 'tunshare 不在，已重新拉起', 'tunshare が不在、再起動'],
+  [/^stopped; DNS fallback and fail-open cleaned up$/,
+   '已停止并清理 DNS 备用实例/fail-open', '停止し DNS 予備と fail-open を整理'],
+  [/^started \(probe=(.+) fallback=(.+)\)$/, '启动（probe={1} fallback={2}）', '起動（probe={1} fallback={2}）'],
 ];
 
 /* 计量单位：单独一张表，精确匹配。
@@ -628,8 +763,12 @@ function trLog(s, col) {
   // 日志行基本都带 "[12-03 22:00:00] " 前缀，规则只描述后面的正文，
   // 所以先把前缀剥掉、翻完再接回去（状态页那几行是已经去掉前缀的）。
   const pm = String(s).match(/^(\[[^\]]*\]\s*)([\s\S]*)$/);
-  const pre = pm ? pm[1] : '';
-  const body = pm ? pm[2] : s;
+  let pre = pm ? pm[1] : '';
+  let body = pm ? pm[2] : s;
+  // 组件前缀（[vipmap] / [stabilityd-guard] …）同样不参与匹配：
+  // 规则只写消息本体，否则每条都得把组件名抄进正则。
+  const cm = body.match(/^(\[[a-z0-9_-]+\]\s+)([\s\S]*)$/);
+  if (cm) { pre += cm[1]; body = cm[2]; }
   for (let i = 0; i < LOG_RULES.length; i++) {
     const m = body.match(LOG_RULES[i][0]);
     if (m) return pre + LOG_RULES[i][col].replace(/\{(\d)\}/g, (_, k) => m[+k]);

@@ -149,7 +149,7 @@ build_split_cache() {
 "
       CN_DB_WARNED=0
     elif [ "$CN_DB_WARNED" = 0 ]; then
-      log "! SPLIT_CN_LIST=1 但找不到 $CN_LIST_FILE，只使用 SPLIT_DIRECT"
+      log "! SPLIT_CN_LIST=1 but $CN_LIST_FILE not found; using SPLIT_DIRECT only"
       CN_DB_WARNED=1
     fi
   fi
@@ -177,9 +177,9 @@ resolve_uid() {
         CUID_TS=$now
         CUID_PKG=$SB_COMPANION_PKG
         if [ -n "$CUID" ]; then
-          log "companion App（$SB_COMPANION_PKG）的 uid = $CUID"
+          log "companion app ($SB_COMPANION_PKG) uid = $CUID"
         else
-          log "! 找不到 companion App（$SB_COMPANION_PKG）的 uid，回落 root 运行"
+          log "! companion app ($SB_COMPANION_PKG) uid not found; falling back to root"
         fi
       fi
       echo "${CUID:-0}" ;;
@@ -194,7 +194,7 @@ hook_service() {
   grep -q "tunshare-hook" "$S" 2>/dev/null && return 0
   line='[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook'
   awk -v L="$line" '/tunshare-hook/{next} /^exec .*daemon\.sh/ && !d {print L; d=1} {print}' "$S" > "$S.new" 2>/dev/null \
-    && mv -f "$S.new" "$S" && chmod 755 "$S" && log "已写入 service.sh 启动钩子"
+    && mv -f "$S.new" "$S" && chmod 755 "$S" && log "service.sh start hook written"
 }
 
 # ---- 自愈：模块目录被升级覆盖后从备份恢复 ----
@@ -214,11 +214,11 @@ heal() {
   [ -e "$BAK/service.sh.orig" ] || cp -f "$MODDIR/service.sh" "$BAK/service.sh.orig" 2>/dev/null
   if [ ! -s "$BIN" ]; then
     ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null && {
-      chmod 755 "$BIN"; log "已恢复 sing-box 二进制"; }
+      chmod 755 "$BIN"; log "sing-box binary restored"; }
   fi
   [ -s "$WRAP" ] || { ln -f "$BAK/sbwrap" "$WRAP" 2>/dev/null || cp -f "$BAK/sbwrap" "$WRAP" 2>/dev/null; chmod 755 "$WRAP" 2>/dev/null; }
   [ -s "$CONF" ] || cp -f "$BAK/singbox.json" "$CONF" 2>/dev/null
-  [ -s "$MODDIR/tunshare.sh" ] || { cp -f "$BAK/tunshare.sh" "$MODDIR/tunshare.sh" 2>/dev/null; chmod 755 "$MODDIR/tunshare.sh"; log "已恢复脚本"; }
+  [ -s "$MODDIR/tunshare.sh" ] || { cp -f "$BAK/tunshare.sh" "$MODDIR/tunshare.sh" 2>/dev/null; chmod 755 "$MODDIR/tunshare.sh"; log "script restored"; }
   hook_service
 }
 
@@ -298,17 +298,17 @@ build_conf() {
     if [ "$SPLIT_JSON" != "$LAST_SPLIT" ]; then
       src="SPLIT_DIRECT"
       [ "$SPLIT_CN_LIST" = "1" ] && src="内置库 + SPLIT_DIRECT"
-      log "域名直连：${SPLIT_COUNT} 个后缀（$src） → $cell"
+      log "direct domains: ${SPLIT_COUNT} suffixes ($src) → $cell"
       LAST_SPLIT=$SPLIT_JSON
     fi
   else
     cp -f "$CONF" "$tmp" 2>/dev/null || return 1
     if [ -n "$LAST_SPLIT" ]; then
-      log "域名直连已关闭（SPLIT_DIRECT/内置库为空或找不到蜂窝网卡）"
+      log "direct domains off (SPLIT_DIRECT/built-in list empty, or no cellular iface)"
       LAST_SPLIT=""
     fi
     if [ "$SPLIT_COUNT" -gt 0 ] && [ "$CELL_WARNED" = 0 ]; then
-      log "! 已配置 ${SPLIT_COUNT} 个直连后缀但找不到蜂窝网卡，暂不启用域名直连"
+      log "! ${SPLIT_COUNT} direct suffixes configured but no cellular iface; direct domains off for now"
       CELL_WARNED=1
     fi
   fi
@@ -341,10 +341,10 @@ stage_for_uid() {
 start_sb() {
   sb_up && return 0
   if [ "$SB_UID" != 0 ]; then
-    [ -x "$WRAP" ] || { log "! 缺 bin/sbwrap，回落 root 运行"; SB_UID=0; }
+    [ -x "$WRAP" ] || { log "! bin/sbwrap missing; falling back to root"; SB_UID=0; }
   fi
   if [ "$SB_UID" != 0 ]; then
-    if ! stage_for_uid; then log "! 降权暂存失败，回落 root 运行"; SB_UID=0; fi
+    if ! stage_for_uid; then log "! failed to stage for the run uid; falling back to root"; SB_UID=0; fi
   fi
   if [ "$SB_UID" != 0 ]; then
     setsid "$STAGE/sbwrap" "$SB_UID" "$STAGE/sing-box" run -c "$RUNCONF" >/dev/null 2>&1 &
@@ -355,9 +355,9 @@ start_sb() {
   local i=0
   while [ $i -lt 15 ]; do
     sleep 1; i=$((i+1))
-    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box 已启动 (uid $SB_UID, pid $(sb_pid))"; return 0; }
+    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box started (uid $SB_UID, pid $(sb_pid))"; return 0; }
   done
-  log "sing-box 启动失败 (uid $SB_UID)"
+  log "sing-box failed to start (uid $SB_UID)"
   return 1
 }
 
@@ -369,7 +369,7 @@ apply_rules() {
   local i
   for i in $IFACES; do
     ip rule 2>/dev/null | grep -q "iif $i lookup $TABLE" \
-      || { ip rule add pref $PREF from all iif "$i" lookup $TABLE; log "已下发 ip rule $PREF (iif $i)"; }
+      || { ip rule add pref $PREF from all iif "$i" lookup $TABLE; log "ip rule $PREF installed (iif $i)"; }
     iptables -w 5 -C FORWARD -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT 2>/dev/null \
       || iptables -w 5 -I FORWARD 1 -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT
     iptables -w 5 -C FORWARD -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT 2>/dev/null \
@@ -388,7 +388,7 @@ clear_rules() {
   local had=0 line i
   ip rule 2>/dev/null | grep -q "^$PREF:" && had=1
   while ip rule del pref $PREF 2>/dev/null; do :; done
-  [ "$had" = 1 ] && log "已撤销 ip rule $PREF"
+  [ "$had" = 1 ] && log "ip rule $PREF removed"
   ip route flush table $TABLE 2>/dev/null
   # 按注释清，接口名变了/USB 拔了也能收干净
   iptables -w 5 -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
@@ -411,13 +411,13 @@ set_failopen() {
     ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
     if ip rule add pref $PREF_DNS_FALLBACK to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
       printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN"
-      log "⚠ VPN 数据面异常：DNS 兜底 $DNS_FALLBACK via $cell（pref $PREF_DNS_FALLBACK）"
+      log "⚠ VPN data plane unhealthy: DNS fallback $DNS_FALLBACK via $cell (pref $PREF_DNS_FALLBACK)"
       FAILOPEN_WARNED=0
       return 0
     fi
   fi
   [ "${FAILOPEN_WARNED:-0}" = "1" ] || {
-    log "! VPN 异常但找不到可用蜂窝表，DNS 兜底未启用"
+    log "! VPN unhealthy but no usable cellular table; DNS fallback not enabled"
     FAILOPEN_WARNED=1
   }
   return 1
@@ -429,7 +429,7 @@ clear_failopen() {
   # 不删规则，避免把备用 DNS 的蜂窝出口一起拆掉。
   rm -f "$FAILOPEN"
   FAILOPEN_WARNED=0
-  log "VPN 数据面恢复：fail-open 标记已撤销"
+  log "VPN data plane recovered: fail-open marker cleared"
 }
 
 # 真实数据面探测：只验路由不够，Astrill 这类隧道可能“tun0 在、包全丢”。
@@ -517,7 +517,7 @@ path_gate() {
   return 1
 }
 
-log "tunshare 启动（内嵌模式, MODDIR=$MODDIR）"
+log "tunshare started (embedded mode, MODDIR=$MODDIR)"
 load_cfg
 heal
 state=""
@@ -529,7 +529,7 @@ while true; do
   conf_changed=0
   build_conf && conf_changed=1
   if [ "$IFACES" != "$last_ifaces" ]; then
-    [ "$state" = up ] && log "共享接口变更：${last_ifaces:-无} → ${IFACES:-无}"
+    [ "$state" = up ] && log "shared interfaces changed: ${last_ifaces:-none} → ${IFACES:-none}"
     clear_rules
     last_ifaces=$IFACES
     state=""
@@ -542,25 +542,25 @@ while true; do
       state=""
     fi
     if [ "$conf_changed" = 1 ] && sb_up; then
-      log "· 分流配置变更，重启 sing-box"
+      log "· split config changed; restarting sing-box"
       clear_rules
       p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
     if [ "$(cur_uid)" != "$SB_UID" ]; then
-      log "· 运行 uid 变更（$(cur_uid) → $SB_UID），重启 sing-box"
+      log "· run uid changed ($(cur_uid) → $SB_UID); restarting sing-box"
       clear_rules
       p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
     if start_sb; then
       if path_gate; then
         if apply_rules; then
-          [ "$state" != up ] && { log "共享已生效（$IFACES）"; state=up; }
+          [ "$state" != up ] && { log "sharing active ($IFACES)"; state=up; }
         fi
       else
         if [ "$state" != paused ]; then
           clear_rules
-          log "⚠ 已暂停共享：$PAUSE_WHY"
-          log "  修好后自动恢复"
+          log "⚠ sharing paused: $PAUSE_WHY"
+          log "  it resumes automatically once fixed"
           state=paused
         fi
       fi
@@ -570,7 +570,7 @@ while true; do
       clear_rules
       state=""
       if [ "$SB_UID" != 0 ] && [ "$FORCE_ROOT" != 1 ]; then
-        log "! 非 root 启动失败（uid $SB_UID）：该 uid 没有 INTERNET 权限或无法建 tun，回退 root 运行"
+        log "! start failed as uid $SB_UID: that uid lacks INTERNET or cannot create a tun; falling back to root"
         FORCE_ROOT=1
       fi
     fi

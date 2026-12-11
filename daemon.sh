@@ -12,6 +12,10 @@ MODDIR=${0%/*}
 # 1 = 关掉 Android 的 SoftAP 空闲超时（默认 10 分钟无客户端就关热点）。
 # 模块持有热点时这是可用性问题：USB 共享还在，热点却被系统关掉。
 : "${HOTSPOT_NO_IDLE_OFF:=1}"
+# 日志轮转：按"字节数"触发。行数/年龄都依赖正确的内容和时钟，而实际踩过
+# 一次开机时钟错乱（日志里出现几个月前的行、时间戳为空），所以只信大小。
+: "${LOG_MAX_KB:=512}"
+: "${LOG_KEEP_LINES:=400}"
 
 LOG=/data/local/tmp/auto_hotspot.log
 OWNED=/data/local/tmp/auto_hotspot.owned          # 存在 => 热点由本脚本开启
@@ -57,12 +61,18 @@ limit_on() {
 }
 
 log_rotate() {
-  local n
-  n=$(wc -l < "$LOG" 2>/dev/null || echo 0)
-  case "$n" in ''|*[!0-9]*) n=0 ;; esac
-  if [ "$n" -gt 1200 ]; then
-    tail -n 300 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
-    log "(log rotated, keeping the last 300 lines)"
+  local sz max keep
+  max=${LOG_MAX_KB:-512}
+  keep=${LOG_KEEP_LINES:-400}
+  case "$max"  in ''|*[!0-9]*) max=512 ;; esac
+  case "$keep" in ''|*[!0-9]*) keep=400 ;; esac
+  [ "$max" -lt 64 ] && max=64
+  [ "$keep" -lt 50 ] && keep=50
+  sz=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+  case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+  if [ "$sz" -gt $(( max * 1024 )) ]; then
+    tail -n "$keep" "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+    log "(log rotated: exceeded ${max} KB, kept the last ${keep} lines)"
   fi
 }
 
@@ -168,11 +178,11 @@ tunshare_guard() {
     # tunshare 不在时 20500 可能还指向 tun0；Astrill 会丢弃无 uid 的转发包，
     # 留着它就是死路。先撤掉，让客户端回系统 tethering 直连。
     while ip rule del pref 20500 2>/dev/null; do :; done
-    log "⚠ tunshare 进程不在，已撤销 20450/2001/20500（客户端回直连）"
+    log "⚠ tunshare is not running; withdrew 20450/2001/20500 (clients go direct)"
   fi
   rm -f "$TUNSHARE_PID"
   setsid "$TUNSHARE_SH" </dev/null >/dev/null 2>&1 &
-  log "· tunshare 守护已重新拉起"
+  log "· tunshare daemon respawned"
 }
 
 # 代理保活是独立的 5 秒循环；daemon 只负责在开启时把它拉起来/崩溃后补拉。
@@ -189,7 +199,7 @@ proxyka_guard() {
     return 0
   fi
   setsid "$PROXY_KA_SH" </dev/null >/dev/null 2>&1 &
-  log "· 代理保活守护已启动"
+  log "· proxy keep-alive daemon started"
 }
 
 stabilityd_guard() {
@@ -201,7 +211,7 @@ stabilityd_guard() {
     return 0
   fi
   setsid "$STABILITY_SH" </dev/null >/dev/null 2>&1 &
-  log "· stabilityd 父监督已启动"
+  log "· stabilityd parent supervisor started"
 }
 
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }

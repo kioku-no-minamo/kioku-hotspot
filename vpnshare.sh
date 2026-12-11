@@ -403,7 +403,7 @@ vs_apply() {
     err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$rtbl" 2>&1) || {
       vs_log "✗ failed to install ip rule for $ifc: $err"; vs_remove; return 1; }
   done
-  [ "$ts_fb" = 1 ] && vs_log "· tunshare 接管转发；20500 已降级为直连兜底（$dtbl）"
+  [ "$ts_fb" = 1 ] && vs_log "· tunshare took over forwarding; 20500 demoted to a direct fallback ($dtbl)"
 
   # ③ 防火墙：放行 + 反向回包 + 源 NAT（每个共享接口各一套）
   if ! $IPT -S tetherctrl_FORWARD >/dev/null 2>&1; then

@@ -54,11 +54,11 @@ upstream_dns() {
 
 dns_set() {
   local addrs="$*"
-  [ -x "$NDC" ] || { log "! ndc 不存在，无法下发 DHCP DNS"; return 1; }
+  [ -x "$NDC" ] || { log "! ndc not found; cannot advertise DHCP DNS"; return 1; }
   out=$($NDC tether dns set 0 $addrs 2>&1)
   case "$out" in
     200*) return 0 ;;
-    *) log "! ndc tether dns set 失败：${out:-无输出}"; return 1 ;;
+    *) log "! ndc tether dns set failed: ${out:-no output}"; return 1 ;;
   esac
 }
 
@@ -68,14 +68,14 @@ restore() {
   saved=$(sed -n 's/^dns=//p' "$MARK" 2>/dev/null)
   if [ -n "$saved" ]; then
     if dns_set $saved; then
-      log "已恢复 tether DNS：$saved"
+      log "tether DNS restored: $saved"
     else
       $NDC tether dns clear >/dev/null 2>&1
-      log "恢复 upstream 失败，已 clear tether DNS"
+      log "failed to restore upstream; tether DNS cleared"
     fi
   else
     $NDC tether dns clear >/dev/null 2>&1
-    log "已清除 tether DNS"
+    log "tether DNS cleared"
   fi
   rm -f "$MARK"
 }
@@ -97,7 +97,7 @@ ensure() {
     return 0
   fi
   echo "$DHCP_DNS_ADDR" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || {
-    log "! DHCP DNS 地址非法：$DHCP_DNS_ADDR"; return 1; }
+    log "! invalid DHCP DNS address: $DHCP_DNS_ADDR"; return 1; }
   # 已下发且地址没变：仍然重放一次，防止 Tethering 重建后把 forwarder 覆盖回 upstream。
   if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
     dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA && return 0
@@ -105,7 +105,7 @@ ensure() {
   saved=$(upstream_dns)
   if dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA; then
     printf 'addr=%s\ndns=%s\n' "$DHCP_DNS_ADDR" "$saved" > "$MARK"
-    log "DHCP DNS 下发：option6=$DHCP_DNS_ADDR${DHCP_DNS_EXTRA:+ + $DHCP_DNS_EXTRA}（接口 $(share_iface)，upstream=$saved）"
+    log "DHCP DNS advertised: option6=$DHCP_DNS_ADDR${DHCP_DNS_EXTRA:+ + $DHCP_DNS_EXTRA} (iface $(share_iface), upstream=$saved)"
     return 0
   fi
   return 1
