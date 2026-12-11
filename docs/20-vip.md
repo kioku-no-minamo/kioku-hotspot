@@ -82,3 +82,4 @@ Android 16 的 DHCP 是 `networkstack` 的 Java `IpServer`，没有静态租约 
 ## 1.68 WebUI：在线设备详情\n\n- 设备页的在线客户端可点击，展开基本信息、详细信息、统计信息。\n- 详情页可直接填写 VIP，保存后写入 VIP_MAP=MAC=VIP 并自动开启 VIP_FORWARD=1；移除会删除该 MAC 的映射。\n- 数据来自 iw station dump（信号/速率/字节/包/重试/连接时间）和 ip neigh（IP）。\n
 ## 1.69 稳定性修正\n\n- 删除 Status 页 ctrlCards 里的重复客户端块；客户端列表只用 md-list/md-list-item（M3）。\n- 修复 USB（rndis0）先占用 192.168.1.1 时，AP wlan2 的别名被 lias_conflict 跳过：AP 出现后把别名迁回 wlan2，USB-only 才留在 USB。\n- orceap off/on 可重建 SoftAP/DHCP（本次现场恢复：wlan2:67 与 lease 10.169.114.207 恢复）。\n
 ## 1.70 M3 详情\n\n- 客户端在线列表与详情都改用 M3 md-outlined-card + md-list/md-list-item；详情字段不再用自定义键值行。\n
+## 1.72 定位缓存\n\n- GetLoc 对 12 小时内的缓存坐标立即返回，不再阻塞等待新定位；daemon/API 不再因 12 秒超时误报 location unavailable。\n- pi loc 会把结果写回 /data/local/tmp/auto_hotspot.lastfix，并在日志写 ✓ location manual ...，状态页条件恢复。\n

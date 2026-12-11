@@ -188,6 +188,23 @@ do_clients() {
   kv vip_pc_mac "$vm"
   kv vipmap "$vmap"
 }
+do_loc() {
+  local out lat lon age ts
+  out=$(su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null || echo NONE)
+  case "$out" in
+    NONE|ERR:*|"") echo "NONE"; return 0 ;;
+  esac
+  lat=$(echo "$out" | cut -d, -f1)
+  lon=$(echo "$out" | cut -d, -f2)
+  age=$(echo "$out" | cut -d, -f5)
+  case "$age" in ''|*[!0-9-]*) age=0 ;; esac
+  [ "$age" -lt 0 ] && age=0
+  ts=$(( $(date +%s) - age ))
+  printf '%s %s %s\n' "$ts" "$lat" "$lon" > /data/local/tmp/auto_hotspot.lastfix
+  printf '[%s] ✓ location manual %s,%s age=%ss\n' "$(date '+%m-%d %H:%M:%S')" "$lat" "$lon" "$age" >> "$LOG"
+  echo "$out"
+}
+
 do_log() {
   case "${1:-}" in
     err) grep -aE '✗|ERROR|FAIL|ERR' "$LOG" 2>/dev/null | tail -n 40 ;;
@@ -449,7 +466,7 @@ case "$1" in
   dev)      do_dev ;;
   devact)   shift; do_devact "$@" ;;
   ap)       dumpsys wifi 2>/dev/null | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>12{exit}' ;;
-  loc)      su 1000 -c /data/local/tmp/getloc.sh 2>/dev/null || echo NONE ;;
+  loc)      do_loc ;;
   log)      shift; do_log "$@" ;;
   forceap)  shift; sh "$MOD/tools/forceap.sh" "$@" ;;
   restart)  sh "$MOD/tools/restart.sh" ;;

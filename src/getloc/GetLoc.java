@@ -27,6 +27,9 @@ public class GetLoc {
             if (lm == null) { out("ERR:NoLM"); return; }
 
             String[] providers = {"passive", "fused", "gps", "network"};
+            // 室内/热点开启时 GPS 常只有几小时前的缓存；只要缓存不超过 12h
+            // 就直接返回，避免 daemon 12s 超时后误报 location unavailable。
+            final long MAX_CACHED_AGE = 12 * 3600;
 
             // 1) 取所有 provider 的 lastKnown，挑"最新"的那个（age 最小）
             Method getLast = lm.getClass().getMethod("getLastKnownLocation", String.class);
@@ -42,16 +45,19 @@ public class GetLoc {
                 } catch (Throwable ignored) {}
             }
 
-            // 2) 缓存太旧（>120s）就主动请求一次新定位，最多等 20s
-            if (best == null || bestAge > 120) {
-                Object fresh = requestFresh(lm, providers);
-                if (fresh != null) {
-                    long a = ageOf(fresh);
-                    if (best == null || (a >= 0 && a < bestAge)) { best = fresh; bestAge = a; }
-                }
+            // 2) 有 12h 内缓存：立即返回，绝不阻塞 daemon/WebUI。
+            if (best != null && (bestAge < 0 || bestAge <= MAX_CACHED_AGE)) {
+                if (extract(best)) { out(result); return; }
             }
 
-            if (best != null && extract(best)) { out(result); return; }
+            // 3) 没有可用缓存才请求新定位；请求失败就明确返回 NONE，不拿过期坐标冒充。
+            Object fresh = requestFresh(lm, providers);
+            if (fresh != null) {
+                long a = ageOf(fresh);
+                if (a >= 0 && a <= MAX_CACHED_AGE && extract(fresh)) { out(result); return; }
+            }
+
+            out("NONE");
 
             Class<?> llClass = Class.forName("android.location.LocationListener");
             final CountDownLatch latch = new CountDownLatch(1);
