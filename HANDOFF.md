@@ -1,0 +1,445 @@
+# Auto Hotspot / kioku-hotspot —— 交接文档（HANDOFF）
+
+> 更新时间：2026-12-11  
+> 当前版本：**1.72**（`versionCode=72`）  
+> 最新提交：`592d777 fix(location): 1.72 定位缓存立即返回，修复 Locate now/last_geo`  
+> 设备：OnePlus 15T / Android 16 / KernelSU
+
+---
+
+## 1. 项目是什么
+
+这是一个 KernelSU 模块 + WebUI：
+
+- 按充电、温度、位置等条件自动开关热点；
+- 把热点/USB 客户端流量接入 VPN（Astrill 等）；
+- sing-box 作为客户端中转（`sb0`），上游 VPN 是 `tun0`；
+- 提供固定别名 `192.168.1.1`、DNS 代理、DHCP option 6、VIP 固定入口；
+- WebUI 用 Lit + `@material/web` 实现，设备页可以查看在线客户端并配置 VIP。
+
+当前稳定优先原则：
+
+> **一个网络资源只能有一个写入者。**
+> 不再用“再加一个兜底进程”解决稳定性问题。
+
+---
+
+## 2. 当前现场状态（2026-12-11 21:xx，快照，不是永久值）
+
+```text
+版本: 1.72
+force=1
+ap=wlan2
+wlan2: 10.203.100.86/24 + 192.168.1.1/24 + 192.168.1.2/32(VIP)
+PC:    10.203.100.207（DHCP）
+GW:    10.203.100.86
+DNS:   192.168.1.1, 223.5.5.5
+VIP_FORWARD=1
+VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_ADDR=192.168.1.2
+VIP target=10.203.100.207
+lastfix=7 小时前的 GPS
+last_geo=✓ location manual ...
+```
+
+- PC 的固定入口 `.2` 由 **VIP 转发**实现，PC 自身仍是 DHCP 地址。
+- 手机 `.1` 是 AP 别名，走 wlan2。
+- `wlan2:67` 有 DHCP；`5353` 只有 netmon 的 dnsmasq；`5354` 是蜂窝兜底。
+  注意：Android 的 `mdnsd` 也会绑定 `0.0.0.0:5353` / `[::]:5353`，那是 mDNS，
+  不是 DNS 解析器；检查重复 DNS 时要按 `192.168.1.1:5353` 过滤，不能只看端口号。
+- 当前 force 模式开启，会忽略充电/温度/位置条件。
+
+> PC 的 IP、AP 网段、VIP target 都是动态的。以 `api.sh status` 和 `vipmap.sh status` 为准。
+
+---
+
+## 3. 目录与主要组件
+
+```text
+daemon.sh             主条件循环、热点开关、温度/充电/位置判断
+service.sh            service 级父循环（daemon 被杀后重启）
+tunshare.sh           sb0/sing-box、20450/2001 的唯一写入者
+vpnshare.sh           20500/20400、VPN 接口选择
+tools/netmon.sh       5353 DNS 代理（唯一所有者）
+tools/stabilityd.sh   VPN 健康探测、5354 兜底、top DNS、fail-open 标记
+tools/dhcpdns.sh      DHCP option6 下发（ndc tether dns）
+tools/vipmap.sh       VIP 固定入口 + MAC→VIP
+tools/forceap.sh      force 模式开关 / 重建 SoftAP
+tools/getloc.sh       运行 GetLoc.dex 的包装脚本
+getloc/classes.dex    GetLoc 编译产物
+src/getloc/GetLoc.java
+webroot/api.sh        WebUI 后端 API
+webui/                Lit WebUI 源码
+docs/                 设计、配置、运维、排障文档
+```
+
+### 3.1 单写者约束（非常重要）
+
+| 资源 | 唯一所有者 | 其他组件只能做什么 |
+| :--- | :--- | :--- |
+| `5353` DNS | `netmon.sh` | stabilityd 只能请求 netmon 重启，不能自己拉 5353 |
+| `20450/2001` | `tunshare.sh` | stabilityd 只写 `/data/local/tmp/tunshare.failopen` 标记 |
+| `20500/20400` | `vpnshare.sh` | 其他脚本不要直接改 |
+| VIP 地址/`ah-vip` 规则 | `vipmap.sh` | 不碰 `.1`、DNS、20450 |
+| DHCP option6 | `dhcpdns.sh` | 默认 DNS 192.168.1.1，备用 DNS 由客户端自行配置 |
+
+**不要再引入第二个 5353 dnsmasq，也不要让 stabilityd 直接清 20450。** 1.63/1.64/1.65 的断网根因就是重复所有者。
+
+---
+
+## 4. 近期版本（1.62 → 1.72）
+
+| 版本 | 内容 |
+| :--- | :--- |
+| 1.62 | DHCP option6 下发模块 DNS；53 DNAT 保留兜底；USB-only 同一 forwarder |
+| 1.63 | 5353 只保留一个 dnsmasq；优先 netmon split 实例 |
+| 1.64 | `dns_alive` 校验 UDP 5353 真正 listen，不只 PID |
+| 1.65 | 单写者收口：netmon 唯一 5353；tunshare 唯一 20450；stabilityd 只写 fail-open 标记 |
+| 1.66 | VIP 固定入口（默认关闭）：VIP DNAT 到目标 MAC 当前 DHCP 地址 |
+| 1.67 | VIP 与目标当前 IP 相同时跳过，防止手机/PC 抢同一地址 |
+| 1.68 | Devices 在线客户端详情 + 按 MAC 设置 VIP |
+| 1.69 | 去重客户端详情；M3 列表；别名从 rndis0 迁回 wlan2 |
+| 1.70 | 客户端列表/详情改用 `md-outlined-card` + `md-list` |
+| 1.71 | 客户端详情默认折叠，点击展开/再点收起 |
+| 1.72 | GetLoc 12h 缓存立即返回；`api loc` 写回 lastfix/日志 |
+
+关键提交：
+
+```text
+592d777 fix(location): 1.72 定位缓存立即返回
+d896ca8 feat(webui): 1.71 客户端详情默认折叠
+4f99882 feat(webui): 1.70 M3 card + list
+ae27409 fix(stability/ui): 1.69 去重、别名迁移
+def7e58 fix(stability): 1.65 单写者架构
+```
+
+---
+
+## 5. 稳定性血泪（务必先读）
+
+### 5.1 5353 重复实例
+
+曾经 netmon 和 stabilityd 各自启动一个 5353 dnsmasq：一个上游是断开的 Astrill `198.19.255.254`，一个是 `223.5.5.5`。客户端随机命中坏实例，表现为：
+
+- PC DNS 时好时坏；
+- 浏览器/DeepSeek 偶发 transport failed；
+- 手机却正常。
+
+现在只允许 netmon 管理 5353；stabilityd 只请求 netmon 重启。
+
+### 5.2 不要 kill `networkstack.process`
+
+2026-12-11 为了重置 DHCP，执行过：
+
+```sh
+kill -9 <networkstack pid>
+```
+
+结果 networkstack 重启后 **SoftApManager=0**，但 `wlan2` 接口/IP 还残留：
+
+- PC 还能“连上”热点但拿不到 DHCP（169.254）；
+- `wlan2:67` 没有监听；
+- 模块 `is_hotspot_on` 只看接口，误判热点还开着，不会自动恢复。
+
+**正确恢复**：
+
+```sh
+sh /data/adb/modules/auto_hotspot/tools/forceap.sh off
+sh /data/adb/modules/auto_hotspot/tools/forceap.sh on
+```
+
+它会重建 SoftAP、DHCP、别名和防火墙。**不要再 kill networkstack。**
+
+### 5.3 rndis0 占用 192.168.1.1
+
+USB 先起来时，别名会先落到 `rndis0`。之后 AP `wlan2` 出现，`alias_conflict` 会误判并跳过 wlan2 的别名，导致 PC 走 Wi-Fi 时 `.1` 不通。
+
+1.69 已修：AP 出现后把别名从其他接口迁到 wlan2；USB-only 才留在 USB。
+
+### 5.4 定位缓存
+
+1.72 之前：
+
+- GetLoc 对 >120s 缓存强制等新定位，最长 20s+；
+- daemon 只等 12s，输出被 timeout 丢弃；
+- 报 `location unavailable`，lastfix 停在 12 天前；
+- `Locate now` 也超时失败。
+
+1.72 后：
+
+- 12h 内缓存立即返回；
+- 没有可用缓存才请求新定位；
+- `api loc` 写回 lastfix 并记录 `✓ location manual`。
+
+室内没有新 GPS 时，7h 缓存会被接受；这是有意为之。
+
+### 5.5 WebUI 缓存
+
+部署新 UI 后，WebView 可能还加载旧 `index-*.js`。表现：
+
+- 客户端详情仍重复；
+- 样式不是新 M3；
+- 点击没反应/详情被收起。
+
+处理：彻底关闭 WebUI/管理器再打开，确认 `index.html` 指向当前 bundle。
+
+---
+
+## 6. 运行手册
+
+### 6.1 连接设备
+
+```powershell
+ssh -i D:\Documents\deepseek-harness\default-workspace\.ssh\id_mobile `
+    -p 8022 u0_a484@192.168.1.1
+```
+
+> 私钥不要提交到仓库。PC 直连时优先使用 `192.168.1.1`（AP 别名），
+> 如果别名被占用/迁移，使用当前 AP 地址（`10.x.x.x`）。
+
+### 6.2 常用只读检查
+
+```sh
+su -c '
+  sed -n "1,4p" /data/adb/modules/auto_hotspot/module.prop
+  sh /data/adb/modules/auto_hotspot/webroot/api.sh status
+  sh /data/adb/modules/auto_hotspot/tools/vipmap.sh status
+  ss -lunp | grep -E "5353|5354|:67"
+  ip -4 addr show wlan2
+  dumpsys tethering | grep -E "IpServer|client:"
+'
+```
+
+### 6.3 热点/DHCP 坏了
+
+先确认：
+
+```sh
+dumpsys wifi | grep -m1 "SoftApManagers"
+ss -lunp | grep ":67"
+```
+
+如果 `SoftApManagers:0` 且 `wlan2:67` 缺失：
+
+```sh
+su -c 'sh /data/adb/modules/auto_hotspot/tools/forceap.sh off'
+su -c 'sh /data/adb/modules/auto_hotspot/tools/forceap.sh on'
+```
+
+**不要** kill networkstack。
+
+### 6.4 定位
+
+```sh
+su -c 'su 1000 -c /data/local/tmp/getloc.sh'
+su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh loc'
+```
+
+预期 1 秒内返回：
+
+```text
+lat,lon,accuracy,provider,ageSec
+```
+
+### 6.5 VIP
+
+```sh
+su -c 'sh /data/adb/modules/auto_hotspot/tools/vipmap.sh status'
+su -c 'iptables -t nat -S | grep ah-vip'
+```
+
+关闭：
+
+```sh
+su -c 'sh /data/adb/modules/auto_hotspot/tools/vipmap.sh stop'
+```
+
+开启 PC 固定入口：
+
+```ini
+VIP_FORWARD=1
+VIP_ADDR=192.168.1.2
+VIP_PC_MAC=80:13:16:8d:e3:b6
+```
+
+MAC→VIP：
+
+```ini
+VIP_MAP=aa:bb:cc:dd:ee:ff=192.168.1.3
+```
+
+注意：VIP 是“固定访问入口”，不是 DHCP 静态租约。
+
+### 6.6 冒烟测试
+
+```sh
+su -c 'sh /data/adb/modules/auto_hotspot/tools/smoke.sh --live'
+```
+
+PC 侧：
+
+```powershell
+curl.exe -4 --noproxy '*' -sS -o NUL -w "%{http_code} %{time_total}" --max-time 15 https://www.youtube.com/
+curl.exe -4 --noproxy '*' -sS -o NUL -w "%{http_code} %{time_total}" --max-time 10 https://api.deepseek.com/
+```
+
+预期：YouTube `200`，DeepSeek `401`。
+
+---
+
+## 7. 构建与部署
+
+### 7.1 WebUI
+
+```powershell
+cd webui
+npm run build:mod
+```
+
+产物：
+
+```text
+webroot/assets/index-*.js
+webroot/assets/style-*.css
+webroot/index.html
+```
+
+### 7.2 shell 规范化
+
+所有 `.sh`、`.conf`、`.md` 部署前必须是 LF：
+
+```powershell
+$t = [IO.File]::ReadAllText($p) -replace "`r`n","`n" -replace "`r","`n"
+[IO.File]::WriteAllText($p, $t, (New-Object Text.UTF8Encoding($false)))
+```
+
+Windows CRLF 会让 Android `sh -n` 全部失败。
+
+### 7.3 部署
+
+```sh
+# 只更新文件，不重启
+tar -xzf module.tar.gz -C /data/adb/modules/auto_hotspot
+chmod 755 .../tools/*.sh .../*.sh
+chmod 644 .../webroot/... .../module.prop
+```
+
+除非用户明确同意，不要用 `restart.sh` 或重启手机来部署 UI；会中断连接。
+
+---
+
+## 8. 当前配置要点
+
+```ini
+PHONE_ALIAS_IP=192.168.1.1
+PHONE_ALIAS_PREFIX=24
+PHONE_AP_MAC_STABLE=1
+
+VPN_SHARE=auto
+VPN_SHARE_USB=1
+VPN_SHARE_DNS_FALLBACK=223.5.5.5
+
+DHCP_DNS=1
+DHCP_DNS_ADDR=192.168.1.1
+
+VIP_FORWARD=1
+VIP_ADDR=192.168.1.2
+VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_MAP=
+```
+
+实际 config 不要提交到公开仓库；只提交 `config.conf.example`。
+
+---
+
+## 9. 已知问题 / 技术债
+
+1. **`is_hotspot_on` 只看接口**
+   - SoftApManager=0 但 wlan2 残留时会误判；
+   - 需要更可靠的 SoftAP 健康检查（`dumpsys wifi`/`cmd wifi status`），但避免每轮太重。
+2. **DHCP option6 只可靠下发一个 DNS**
+   - Android DHCP 实际只给 PC 一个 `192.168.1.1`；
+   - 223 备用需要客户端自己配；PC 目前是手动双 DNS。
+3. **真正的 DHCP 静态租约未实现**
+   - Android 16 DHCP 由 networkstack Java `IpServer` 持有 67；
+   - 接管/替换会与 Tethering 冲突，高风险；
+   - 当前只有 VIP 固定入口。
+4. **Astrill/外部网络抖动**
+   - Astrill 重连窗口内，已建立 TCP 仍可能失败；
+   - 模块只能 fail-open，不能保证零 transport error。
+5. **VIP PC 自身访问 `.2`**
+   - PREROUTING 排除了 target 自己，PC 访问 `.2` 不会 hairpin；
+   - PC 本机服务请用 `127.0.0.1`。
+6. **WebView 缓存**
+   - 部署 UI 后必须彻底关闭/重开管理器。
+7. **位置精度**
+   - 室内 GPS 可能只有几小时前缓存；
+   - 1.72 接受 12h 内缓存；需要更新鲜定位时到窗边/户外。
+
+---
+
+## 10. 待办建议（按优先级）
+
+1. **SoftAP/DHCP 健康检查**
+   - 在 `daemon`/`forceap` 中检测 `SoftApManagers` 与 `wlan2:67`；
+   - 异常时自动 `forceap off/on`，而不是只看 wlan2。
+2. **真正的按 MAC 固定 DHCP IP**
+   - 只在有把握接管 67 时做；
+   - 否则继续保持 VIP 方案，不混进稳定链路。
+3. **DHCP option6 备用 DNS**
+   - 先确认 Android DHCP 是否支持多 DNS；
+   - 不支持就明确文档写“客户端需自备 223”。
+4. **VIP 多客户端 UI**
+   - 当前后端 `VIP_MAP` 已支持；
+   - WebUI 设备详情可继续完善。
+5. **长稳测试**
+   - 连续 2h：`5353` 唯一、`20450` 不抖、PC 不 000；
+   - 失败时抓 `api status`、`ss`、`ip rule`、`dumpsys tethering`。
+
+---
+
+## 11. 不要做的事
+
+- 不要启动第二个 5353 dnsmasq。
+- 不要让 stabilityd 直接清 `20450/2001`。
+- 不要 kill `networkstack.process`。
+- 不要在用户正在使用时重启 daemon/手机来“验证”。
+- 不要把 Windows CRLF 的脚本部署到 Android。
+- 不要把真实 `config.conf`、SSH 私钥、代理密码提交到公开仓库。
+- 不要把 VIP 当成 DHCP 静态租约宣传。
+
+---
+
+## 12. 关键日志/文件
+
+```text
+/data/local/tmp/auto_hotspot.log
+/data/local/tmp/vpn.health
+/data/local/tmp/tunshare.failopen
+/data/local/tmp/ah_dhcpdns.on
+/data/local/tmp/ah_vip.state
+/data/local/tmp/ah_vip.sig
+/data/local/tmp/auto_hotspot.lastfix
+/data/local/tmp/auto_hotspot.force
+```
+
+WebUI 资源：
+
+```text
+/data/adb/modules/auto_hotspot/webroot/index.html
+/data/adb/modules/auto_hotspot/webroot/assets/
+```
+
+---
+
+## 13. 交接结论
+
+当前链路已经能稳定提供：
+
+- 手机固定 `192.168.1.1`；
+- PC 固定入口 `192.168.1.2`（VIP → PC 当前 DHCP）；
+- DHCP option6 下发 `/192.168.1.1`；
+- 5353 单实例、20450 单写者；
+- 在线设备 M3 详情 + MAC→VIP。
+
+但必须记住：**Android Tethering 的 SoftAP/DHCP 状态本身会有残留，模块不是网络栈的替代品。** 出问题时优先恢复 SoftAP/DHCP，不要在 DNS/规则层继续叠兜底。
