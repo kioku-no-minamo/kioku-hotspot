@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.74 | **No more self-inflicted VPN flaps**: when the path self-check failed (e.g. the upstream VPN was reconnecting), `vpnshare` re-applied its rules every 37 s — 36 rounds in 8 minutes — tearing `20500`/`20400` down and back up each time. It now keeps the rules and logs a single line, because once the sing-box relay has taken over, re-installing `20500` cannot restore a tunnel that is not there. **Booting no longer floods the log**: an empty-but-set `PATH` hides `date` and `setsid`, so the supervisors could not spawn their children and retried every second (289 lines at once); the boot-chain scripts now set `PATH` explicitly, respawns are limited to one line a minute, and a missing `setsid` falls back to a plain background start |
 | 1.73 | **The fixed entry stops flapping**: one failed `ip neigh` lookup used to tear the whole VIP down and rebuild it (36 times in 2.4 h, felt as `192.168.1.2` dropping out); new `VIP_LOST_CONFIRM=3` requires three consecutive misses, and repeated re-applies collapse into one log line. **Every log line is English now**: the last 70 Chinese `log` calls across 9 scripts were converted, with 76 new `LOG_RULES` entries (zh/ja) so the Chinese UI still reads naturally; `trLog` strips the `[component]` prefix before matching, and rotation is now size-based (`LOG_MAX_KB` / `LOG_KEEP_LINES`) instead of line-count, because a clock-skewed boot once left months-old lines in the file |
 | 1.72 | **Location cache fix**: GetLoc returns cached fixes up to 12 h immediately instead of blocking; `api loc` writes `lastfix` and a success log, so geofence/location UI no longer sticks on a stale failure |
 | 1.71 | **Client details collapsed by default**: reopening the clients panel clears the selection; clicking a client expands details, clicking the same client again collapses them |
@@ -258,4 +259,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-12 (v1.73)*
+*Last updated: 2026-12-12 (v1.74)*
