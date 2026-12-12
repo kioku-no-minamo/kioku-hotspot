@@ -1,4 +1,9 @@
 #!/system/bin/sh
+
+# 显式给一份 PATH：KernelSU / 开机早期启动的 env 可能完全不带 PATH，那时
+# date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
 # 自动热点守护：充电+电量+温度+位置 条件满足时开启热点
 MODDIR=${0%/*}
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null

@@ -1,4 +1,9 @@
 #!/system/bin/sh
+
+# 显式给一份 PATH：KernelSU / 开机早期启动的 env 可能完全不带 PATH，那时
+# date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
 # 重启守护：TERM -> 最多等 3s -> 仍存活则 kill -9 -> 拉新实例
 # 用法：su -c 'sh /data/adb/modules/auto_hotspot/tools/restart.sh'
 MODDIR=$(cd "${0%/*}/.." && pwd)

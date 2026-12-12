@@ -493,4 +493,51 @@ msg=$(printf '%s\n' "$desired" | awk -F'|' 'NF==3 {printf "%s%s→%s(%s)", (n++ 
 
 同类要注意的字符：`|` `(` `)` `[` `]` `?` `*` 放进模式里都有额外语义。
 
+### 7.25 「PATH 为空」比「PATH 没设」更糟
+
+**症状**：某次开机后日志最前面是 289 行 `[] [stabilityd-guard] stabilityd-super 不在，已重新拉起`
+——时间戳是空的，而且一秒一条，父监督和子监督互相「重新拉起」到天荒地老。
+
+**原因**：脚本里只有 `log() { echo "[$(date …)] …" }`，`date` 是外部命令。
+`/system/bin/sh`（mksh）在 PATH **未设置**时自带上图里的默认搜索路径，所以正常开机没事；
+但 PATH 被**设为空串**时，默认值不再生效，于是：
+
+```sh
+$ PATH= /system/bin/sh -c 'echo "[$(date +%H:%M:%S)]"; command -v setsid'
+[]                     # date 也找不到
+                       # setsid 也找不到
+$ env -i /system/bin/sh -c 'echo "[$(date +%H:%M:%S)]"'
+[19:49:52]             # 未设置 PATH 反而正常
+```
+
+`date` 没了 → 时间戳空；`setsid` 没了 → 子进程起不来 → 监督以为「它不在」→ 每秒重拉一次。
+**两种失败叠在一条日志上，看起来像进程问题，其实是环境问题。**
+
+**修法**：
+
+1. 启动链上的脚本（`service.sh` / `post-fs-data.sh` / `daemon.sh` / `tunshare.sh` /
+   `tools/restart.sh` / `tools/stabilityd-{guard,super}.sh`）开头显式给一份 PATH：
+   `PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}`。
+   `${PATH:+…}` 用「有没有值」判断，所以 PATH 为空和未设置两种情况都能补上。
+2. 守护重拉加**退避**：第一次记一行，之后每 60 次（约 1 分钟）记一次；恢复时记一行。
+   这样即使启动失败的原因还没查清，也不会把日志刷满。
+3. `setsid` 不存在时退化为直接后台起（`command -v setsid` 判断），别让整棵树起不来。
+
+### 7.26 路径自检失败 ≠ 需要重下发规则
+
+**症状**：VPN 抖动的那 8 分钟里，`[vpn] · re-applying (… reason: path check: not in tunnel)`
+每 37 秒来一次，连续 36 次；每次 `vs_apply` 都先 `vs_remove` 再装，客户端被反复断一下。
+
+**原因**：`vpnshare.sh` 把「路径自检不过」和「配置/接口/表/DNS/网段变了」混进同一个
+`why`，两者都触发重下发。但 tunshare 接管转发后，vpnshare 只装 20500（直连兜底），
+**客户端能不能进隧道由 tunshare 的 20450 + 表 2001 决定**——那时重装 20500 修不了任何东西。
+
+**修法**：`why` 只留「真的需要重装」的原因；路径自检失败时，如果 tunshare 在跑
+（或 20450 规则还在），只记一行 `⚠ clients are not in tun0 yet; keeping the current rules`，
+规则保持不动；恢复时再记一行。tunshare 没接管时才保留旧的「重下发试试」行为。
+
+这和 §7.23（VIP 单次解析失败不拆映射）是同一条原则：**探测失败不等于要动手**。
+实测：隔离测试里把探针伪造成出 `rmnet_data3`，20450 规则数 1→1、nat 表 22→22 行，
+日志只有一行。
+
 

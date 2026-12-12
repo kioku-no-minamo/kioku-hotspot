@@ -1,4 +1,9 @@
 #!/system/bin/sh
+
+# 显式给一份 PATH：KernelSU / 开机早期启动的 env 可能完全不带 PATH，那时
+# date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
 # stabilityd-super 的父监督：1 秒检查，父监督被杀后立即拉起。
 # 进程树：stabilityd-guard → stabilityd-super → stabilityd
 
@@ -10,6 +15,12 @@ SUPER="$MODDIR/tools/stabilityd-super.sh"
 STOP=/data/local/tmp/stabilityd.stop
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd-guard] $*" >> "$LOG"; }
+
+# setsid 不是每个 ROM 都有；没有就退化成直接后台起，别让整棵守护树起不来。
+spawn() {
+  if command -v setsid >/dev/null 2>&1; then setsid "$@" >/dev/null 2>&1 &
+  else "$@" >/dev/null 2>&1 & fi
+}
 
 alive() {
   local p="$1"
@@ -53,13 +64,23 @@ trap 'rmdir "$LOCKD" 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
 rm -f "$STOP"
 
 log "parent supervisor started"
+FAILS=0
 while true; do
   [ -f "$STOP" ] && break
   p=$(cat /data/local/tmp/stabilityd.super.pid 2>/dev/null)
   if ! alive "$p"; then
     rm -f /data/local/tmp/stabilityd.super.pid
-    setsid "$SUPER" >/dev/null 2>&1 &
-    log "stabilityd-super missing; respawned"
+    spawn "$SUPER"
+    # 起不来时不要每秒刷一行（踩过 289 行空时间戳的互拉风暴）：
+    # 第一次记，之后每分钟记一次。
+    FAILS=$((FAILS + 1))
+    case "$FAILS" in
+      1) log "stabilityd-super missing; respawned" ;;
+      *) [ $((FAILS % 60)) -eq 0 ] && log "· stabilityd-super still missing after $FAILS attempts; respawn retried" ;;
+    esac
+  else
+    [ "$FAILS" != 0 ] && log "· stabilityd-super is back (respawn attempts: $FAILS)"
+    FAILS=0
   fi
   sleep 1
 done

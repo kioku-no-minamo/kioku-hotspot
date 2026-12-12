@@ -1,4 +1,9 @@
 #!/system/bin/sh
+
+# 显式给一份 PATH：KernelSU / 开机早期启动的 env 可能完全不带 PATH，那时
+# date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
 # 热点透明共享（内嵌 auto_hotspot）：客户端 -> sb0 -> 本机 socket -> 上游 VPN
 #
 # 为什么要中转：上游 VPN 的引擎按"流的归属 uid"过滤，热点转发的包没有 uid 会被丢弃。

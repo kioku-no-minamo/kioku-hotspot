@@ -662,6 +662,10 @@ const LOG_RULES = [
   /* ---- vpnshare.sh ---- */
   [/^· tunshare took over forwarding; 20500 demoted to a direct fallback \((.+)\)$/,
    '· tunshare 接管转发；20500 已降级为直连兜底（{1}）', '· tunshare が転送を引き継ぎ、20500 は直結フォールバックへ（{1}）'],
+  [/^⚠ clients are not in (.+) yet; keeping the current rules \(the tunnel is probably reconnecting\)$/,
+   '⚠ 客户端还没回到 {1}；保持现有规则（隧道大概在重连）',
+   '⚠ クライアントがまだ {1} に入っていません。現状のルールを維持（トンネル再接続中と思われます）'],
+  [/^· clients are back in the tunnel$/, '· 客户端已回到隧道', '· クライアントがトンネルに戻りました'],
 
   /* ---- daemon.sh ---- */
   [/^⚠ tunshare is not running; withdrew 20450\/2001\/20500 \(clients go direct\)$/,
@@ -707,6 +711,10 @@ const LOG_RULES = [
   [/^parent supervisor started$/, '父监督已启动', '親監督を起動'],
   [/^stabilityd-super missing; respawned$/, 'stabilityd-super 不在，已重新拉起', 'stabilityd-super が不在、再起動'],
   [/^stabilityd missing; respawned$/, 'stabilityd 不在，已重新拉起', 'stabilityd が不在、再起動'],
+  [/^· (stabilityd-super|stabilityd) is back \(respawn attempts: (.+)\)$/,
+   '· {1} 已恢复（重启尝试 {2} 次后）', '· {1} が復帰（再起動試行 {2} 回）'],
+  [/^· (stabilityd-super|stabilityd) still missing after (.+) attempts; respawn retried$/,
+   '· {1} 仍不在（已重试 {2} 次，继续尝试）', '· {1} が不在のまま（{2} 回再試行、継続）'],
 
   /* ---- tools/stabilityd.sh ---- */
   [/^⚠ duplicate 5353 resolver: killed (.+), kept (.+)$/,
