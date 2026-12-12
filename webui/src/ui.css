@@ -349,3 +349,54 @@ details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
 .rule-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
 .rule-grid md-outlined-text-field { width: 100%; }
 md-list-item .badge { margin-right: 8px; }
+
+/* ------------------------------------------------------ 连接 / 分流规则 -- */
+.conn-summary .hero-grid { margin-bottom: var(--space-2); }
+.conn-item, .rule-item { --md-list-item-container-color: transparent; }
+.conn-item:active { --md-list-item-container-color: var(--md-sys-color-surface-container-high); }
+
+/* 出口色：VPN=主色，直连=第三色；live 表示连接还在 */
+.conn-dot { display: inline-flex; align-items: center; justify-content: center;
+            width: 32px; height: 32px; flex: 0 0 auto; border-radius: 50%;
+            background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.conn-dot.cn { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.conn-dot.live { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 18%, transparent); }
+.conn-dot svg { width: 16px; height: 16px; fill: currentColor; }
+
+.conn-host { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: 500;
+             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0;
+             font-size: var(--fs-caption); line-height: var(--lh-caption);
+             color: var(--md-sys-color-on-surface-variant); }
+.conn-meta .sep { color: var(--md-sys-color-outline-variant); }
+.num { font-variant-numeric: tabular-nums; }
+.conn-end { display: flex; align-items: center; gap: 6px; color: var(--md-sys-color-on-surface-variant); }
+.conn-end svg { width: 18px; height: 18px; fill: currentColor; opacity: .7; }
+
+.rule-ico { display: inline-flex; align-items: center; justify-content: center;
+            width: 32px; height: 32px; flex: 0 0 auto; border-radius: 50%;
+            background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.rule-ico.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+.rule-ico.cn { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.rule-ico svg { width: 16px; height: 16px; fill: currentColor; }
+
+.form-src { display: flex; align-items: center; flex-wrap: wrap; gap: 2px;
+            padding: 8px 12px; border-radius: var(--radius-sm);
+            background: var(--md-sys-color-surface-container-high);
+            font-size: var(--fs-caption); line-height: var(--lh-caption);
+            color: var(--md-sys-color-on-surface-variant); }
+.form-src .sep { margin: 0 6px; color: var(--md-sys-color-outline-variant); }
+
+.rule-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+                padding: 10px 12px; border-radius: var(--radius-sm);
+                background: var(--md-sys-color-secondary-container);
+                color: var(--md-sys-color-on-secondary-container);
+                font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.rule-preview .k { opacity: .75; }
+.rule-preview .arrow { opacity: .6; }
+.rule-preview .v { font-weight: 500; }
+
+.empty { display: flex; flex-direction: column; align-items: center; gap: 8px;
+         padding: var(--space-5) 0; color: var(--md-sys-color-on-surface-variant);
+         font-size: var(--fs-body); opacity: .8; }
+.empty svg { width: 28px; height: 28px; fill: currentColor; opacity: .6; }

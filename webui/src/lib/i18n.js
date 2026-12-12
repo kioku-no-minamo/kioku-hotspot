@@ -476,6 +476,13 @@ const DICT = {
   '规则已保存，中转会在几秒内重新加载配置': ['Rule saved; the relay reloads its config in a few seconds', 'ルールを保存しました。中継が数秒以内に再読み込みします'],
   '已删除规则': ['Rule deleted', 'ルールを削除しました'],
   '保存失败': ['Save failed', '保存に失敗しました'],
+  '按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。': [
+    'Newest first. Source: sing-box Clash API; collected only while the relay runs. Tap a row to build a routing rule from it.',
+    '新しい順。データ元は sing-box の Clash API（中継の稼働中のみ収集）。行をタップすると、それを元に振り分けルールを作れます。'],
+  '全部': ['All', 'すべて'],
+  '仅 VPN': ['VPN only', 'VPN のみ'],
+  '仅直连': ['Direct only', '直通のみ'],
+  '将匹配': ['Matches', '一致条件'],
 };
 
 Object.assign(DICT, {

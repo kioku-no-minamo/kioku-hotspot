@@ -53,6 +53,7 @@ const S = {
   apText: '',
   conn: '',             // 最近的连接（TSV，来自 tools/connlog.sh）
   rules: '',            // 分流规则（TSV，来自 tools/rules.sh）
+  connFilter: 'all',    // all | vpn | cn
   connSel: null,        // 选中的连接（作为规则模板）
   ruleForm: null,       // 正在编辑的规则
   vpnDetail: '',
@@ -1590,18 +1591,101 @@ function matchText(r) {
   return parts.join(' · ');
 }
 
-function ruleFormCard() {
-  const f = S.ruleForm;
-  const chip = (val, cur, set, label) => html`
-    <md-filter-chip label=${tf(label)} ?selected=${cur === val}
-      @click=${() => { set(val); paint(); }}></md-filter-chip>`;
+/** 列表顶部的三格概览 */
+function connStat(rows) {
+  let open = 0, bytes = 0, viaVpn = 0;
+  for (const r of rows) {
+    if (r.state === 'open') open++;
+    bytes += r.up + r.down;
+    if (r.chain !== 'cn') viaVpn++;
+  }
+  return { total: rows.length, open, bytes, viaVpn };
+}
+
+function connRow(c) {
+  const direct = c.chain === 'cn';
+  const open = c.state === 'open';
+  return html`
+    <md-list-item type="button" class="conn-item" @click=${() => pickConn(c)}>
+      <div slot="start" class="conn-dot ${direct ? 'cn' : 'vpn'} ${open ? 'live' : ''}">
+        ${ic(direct ? 'bolt' : 'shield', 16)}
+      </div>
+      <div slot="headline" class="conn-host">${c.host || c.dst}</div>
+      <div slot="supporting-text" class="conn-meta">
+        <span class="mono num">${stamp(c.start)}</span>
+        <span class="sep">·</span>
+        <span class="mono">${c.proto}${c.dport ? ':' + c.dport : ''}</span>
+        <span class="sep">·</span>
+        <span class="mono num">${fmtSize(c.up + c.down)}</span>
+        <span class="sep">·</span>
+        <span>${direct ? t('直连') : 'VPN'}</span>
+      </div>
+      <div slot="end" class="conn-end">
+        ${badge(open ? 'ok' : '', t(open ? '进行中' : '已结束'))}
+        ${ic('chevron', 18)}
+      </div>
+    </md-list-item>`;
+}
+
+function rulesCard(rules) {
+  const style = {
+    block: ['close', 'bad', '拦截'],
+    direct: ['bolt', 'cn', '直连'],
+    vpn: ['shield', 'vpn', 'VPN'],
+  };
   return html`
     <md-outlined-card>
       <div class="card-head">
-        <h2>${ic('shield', 20)}${t('新建分流规则')}</h2>
-        <md-text-button @click=${() => { S.ruleForm = null; S.connSel = null; paint(); }}>${t('取消')}</md-text-button>
+        <h2>${ic('shield', 20)}${t('分流规则')}</h2>
+        <span class="badge info num">${rules.length}</span>
       </div>
-      <p class="small muted">${t('来自连接')}：<span class="mono">${S.connSel ? (S.connSel.host || S.connSel.dst) : ''}</span></p>
+      <p class="note">${t('规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。')}</p>
+      ${rules.length
+        ? html`<md-list class="list-flat">
+            ${rules.map((r) => {
+              const [icon, cls, label] = style[r.action] || ['info', '', r.action];
+              return html`
+                <md-list-item class="rule-item">
+                  <div slot="start" class="rule-ico ${cls}">${ic(icon, 16)}</div>
+                  <div slot="headline" class="conn-host mono">${matchText(r) || t('无条件')}</div>
+                  <div slot="supporting-text" class="conn-meta">
+                    ${badge(r.action === 'block' ? 'bad' : 'ok', t(label))}
+                    ${r.note ? html`<span class="sep">·</span><span class="muted">${r.note}</span>` : nothing}
+                    ${r.on ? nothing : html`<span class="sep">·</span><span class="muted">${t('已停用')}</span>`}
+                  </div>
+                  <div slot="end" class="row" style="gap:2px">
+                    <md-switch ?selected=${r.on} @change=${() => toggleRule(r.id)}></md-switch>
+                    <md-icon-button @click=${() => delRule(r.id)} aria-label=${t('删除')}>${ic('delete', 20)}</md-icon-button>
+                  </div>
+                </md-list-item>`;
+            })}
+          </md-list>`
+        : html`<div class="empty">${ic('shield', 28)}<span>${t('还没有规则')}</span></div>`}
+    </md-outlined-card>`;
+}
+
+function ruleFormCard() {
+  const f = S.ruleForm;
+  const src = S.connSel;
+  const chip = (val, cur, set, label) => html`
+    <md-filter-chip label=${tf(label)} ?selected=${cur === val}
+      @click=${() => { set(val); paint(); }}></md-filter-chip>`;
+  const preview = matchText({ domain: f.domain, suffix: f.suffix, port: f.port, proto: f.proto });
+  const actLabel = (ACTIONS.find((a) => a[0] === f.action) || ['', f.action])[1];
+  return html`
+    <md-outlined-card class="rule-form">
+      <div class="card-head">
+        <h2>${ic('shield', 20)}${t('新建分流规则')}</h2>
+        <md-icon-button aria-label=${t('取消')}
+          @click=${() => { S.ruleForm = null; S.connSel = null; paint(); }}>${ic('close', 20)}</md-icon-button>
+      </div>
+      ${src
+        ? html`<div class="form-src">
+            <span class="mono">${src.host || src.dst}</span>
+            <span class="sep">·</span><span class="mono">${src.proto}${src.dport ? ':' + src.dport : ''}</span>
+            <span class="sep">·</span><span>${src.chain === 'cn' ? t('直连') : 'VPN'}</span>
+          </div>`
+        : nothing}
       <div class="sect-title">${t('动作')}</div>
       <div class="chips">${ACTIONS.map(([v, label]) => chip(v, f.action, (x) => { f.action = x; }, label))}</div>
       <div class="sect-title">${t('匹配条件（留空表示不限制）')}</div>
@@ -1617,66 +1701,65 @@ function ruleFormCard() {
       <div class="chips">${PROTOS.map(([v, label]) => chip(v, f.proto, (x) => { f.proto = x; }, label))}</div>
       <md-outlined-text-field label=${t('备注')} value=${f.note || ''}
         @input=${(e) => { f.note = e.target.value; }}></md-outlined-text-field>
+      <div class="rule-preview">
+        <span class="k">${t('将匹配')}</span>
+        <span class="mono">${preview || t('无条件')}</span>
+        <span class="arrow">→</span>
+        <span class="v">${t(actLabel)}</span>
+      </div>
       <div class="form-actions">
+        <md-text-button @click=${() => { S.ruleForm = null; S.connSel = null; paint(); }}>${t('取消')}</md-text-button>
         <md-filled-button @click=${saveRule}>${t('保存规则')}</md-filled-button>
       </div>
-      <p class="small muted">${t('保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。')}</p>
+      <p class="note">${t('保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。')}</p>
     </md-outlined-card>`;
 }
 
 function connView() {
-  const rows = connRows(S.conn);
+  const all = connRows(S.conn);
   const rules = ruleRows(S.rules);
+  const st = connStat(all);
+  const rows = all.filter((r) => (S.connFilter === 'all' ? true : S.connFilter === 'vpn' ? r.chain !== 'cn' : r.chain === 'cn'));
+  const filter = (v, label) => html`
+    <md-filter-chip label=${tf(label)} ?selected=${S.connFilter === v}
+      @click=${() => { S.connFilter = v; paint(); }}></md-filter-chip>`;
   return html`
     <div class="page">
       ${S.ruleForm ? ruleFormCard() : nothing}
+
+      <md-outlined-card class="conn-summary">
+        <div class="hero-grid">
+          <div class="hero-cell">
+            <div class="k">${ic('terminal', 14)}${t('连接')}</div>
+            <div class="v num">${st.total}</div>
+          </div>
+          <div class="hero-cell">
+            <div class="k">${ic('power', 14)}${t('进行中')}</div>
+            <div class="v num">${st.open}</div>
+          </div>
+          <div class="hero-cell">
+            <div class="k">${ic('memory', 14)}${t('流量')}</div>
+            <div class="v num">${fmtSize(st.bytes)}</div>
+          </div>
+        </div>
+        <div class="chips">${filter('all', '全部')}${filter('vpn', '仅 VPN')}${filter('cn', '仅直连')}</div>
+      </md-outlined-card>
+
       <md-outlined-card>
         <div class="card-head">
           <h2>${ic('terminal', 20)}${t('最近的连接')}</h2>
-          <div class="form-actions">
-            <md-text-button @click=${clearConns}>${t('清空')}</md-text-button>
-            <md-text-button @click=${refreshConn}>${t('刷新')}</md-text-button>
-          </div>
+          <md-icon-button @click=${refreshConn} aria-label=${t('刷新')}>${ic('refresh', 20)}</md-icon-button>
+          <md-icon-button @click=${clearConns} aria-label=${t('清空')}>${ic('delete', 20)}</md-icon-button>
         </div>
-        <p class="small muted">${t('按时间倒序，最近若干条；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
-        <md-list>
-          ${rows.length
-            ? rows.map((c) => html`
-              <md-list-item type="button" @click=${() => pickConn(c)}>
-                <div slot="headline" class="mono">${c.host || c.dst}${c.dport ? ':' + c.dport : ''}</div>
-                <div slot="supporting-text">
-                  ${stamp(c.start)} · ${c.proto} · ${c.chain === 'cn' ? t('直连') : 'VPN'} ·
-                  ${fmtSize(c.up + c.down)} · ${c.state === 'open' ? t('进行中') : t('已结束')}
-                </div>
-                <div slot="trailing-supporting-text">${ic('chevron', 20)}</div>
-              </md-list-item>`)
-            : html`<md-list-item><div slot="headline">${t('还没有连接记录')}</div></md-list-item>`}
-        </md-list>
+        <p class="note">${t('按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
+        ${rows.length
+          ? html`<md-list class="list-flat">${rows.map(connRow)}</md-list>`
+          : html`<div class="empty">${ic('terminal', 28)}<span>${t('还没有连接记录')}</span></div>`}
       </md-outlined-card>
-      <md-outlined-card>
-        <div class="card-head"><h2>${ic('shield', 20)}${t('分流规则')}</h2></div>
-        <p class="small muted">${t('规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。')}</p>
-        <md-list>
-          ${rules.length
-            ? rules.map((r) => html`
-              <md-list-item>
-                <div slot="headline">
-                  ${badge(r.action === 'block' ? 'bad' : 'ok', t(ACTIONS.find((a) => a[0] === r.action)?.[1] || r.action))}
-                  <span class="mono">${matchText(r) || t('无条件')}</span>
-                </div>
-                <div slot="supporting-text">${r.note || ''}${r.on ? '' : ' · ' + t('已停用')}</div>
-                <div slot="trailing-supporting-text">
-                  <md-switch ?selected=${r.on} @change=${() => toggleRule(r.id)}></md-switch>
-                  <md-icon-button @click=${() => delRule(r.id)} aria-label=${t('删除')}>${ic('delete', 20)}</md-icon-button>
-                </div>
-              </md-list-item>`)
-            : html`<md-list-item><div slot="headline">${t('还没有规则')}</div></md-list-item>`}
-        </md-list>
-      </md-outlined-card>
+
+      ${rulesCard(rules)}
     </div>`;
 }
-
-
 
 /* ================================================================ 渲染 -- */
 const VIEWS = { status: statusView, cfg: cfgView, dev: devView, conn: connView, about: aboutView };

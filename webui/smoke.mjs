@@ -137,10 +137,12 @@ const connOk = connItems >= 2;                 // 演示数据：3 条连接 + 2
 const firstConn = document.querySelector('.page md-list-item');
 if (firstConn) firstConn.click();
 await new Promise((r) => setTimeout(r, 300));
-const formOk = !!document.querySelector('.rule-grid');
+const formOk = !!document.querySelector('.rule-grid') && !!document.querySelector('.rule-preview');
+const dotsOk = document.querySelectorAll('.conn-dot').length === document.querySelectorAll('.conn-item').length;
 console.log('连接页:', connOk ? `✓ ${connItems} 行` : '✗ 没有连接记录');
-console.log('连接→规则:', formOk ? '✓ 点按后出现规则表单' : '✗ 没有出现表单');
-if (!connOk || !formOk) process.exitCode = 1;
+console.log('连接→规则:', formOk ? '✓ 点按后出现规则表单（含匹配预览）' : '✗ 表单不完整');
+console.log('连接行结构:', dotsOk ? '✓ 每行都有出口色点' : '✗ 行结构与色点数量不符');
+if (!connOk || !formOk || !dotsOk) process.exitCode = 1;
 
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
 // 1.46 的 tab 顺序：状态 / 配置 / 设备 / 关于
