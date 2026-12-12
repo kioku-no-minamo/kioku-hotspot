@@ -475,6 +475,7 @@ case "$1" in
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
   netdet)   shift; sh "$MOD/tools/netmon.sh" detail "$@" ;;
+demo)      shift; sh "$MOD/tools/demo.sh" "$@" ;;
 conn)      shift; sh "$MOD/tools/connlog.sh" list "${1:-200}" ;;
 connclear) sh "$MOD/tools/connlog.sh" clear ;;
 rules)     sh "$MOD/tools/rules.sh" list ;;

@@ -194,6 +194,18 @@ const geoOk = dist >= 0 && dist < 5000;
 console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读到配置，按 (0,0) 算了）`);
 if (!geoOk) process.exitCode = 1;
 
+// ---- 展示模式开关（配置页 / 高级）----
+tabBtns[1].click();
+await new Promise((r) => setTimeout(r, 300));
+const advBtn = [...document.querySelectorAll('md-outlined-segmented-button')]
+  .find((b) => /Advanced|高级/.test(b.getAttribute('label') || ''));
+if (advBtn) { advBtn.click(); await new Promise((r) => setTimeout(r, 300)); }
+const cfgText = document.getElementById('app').textContent;
+const demoCardOk = /Showcase mode|展示模式/.test(cfgText);
+const demoSwitchOk = !!document.querySelector('md-switch');
+console.log('展示模式开关:', (demoCardOk && demoSwitchOk) ? '✓ 高级页有开关' : `✗ 卡片=${demoCardOk} 开关=${demoSwitchOk}`);
+if (!demoCardOk || !demoSwitchOk) process.exitCode = 1;
+
 // ---- 关于页：耗电统计（1.46 起流量卡拆到「设备 / 关于」，旧 hero 卡已移除）----
 tabBtns[tabBtns.length - 1].click();   // 关于在最后（连接页在它前面）
 await new Promise((r) => setTimeout(r, 350));

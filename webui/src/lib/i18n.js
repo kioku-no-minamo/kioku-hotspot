@@ -483,6 +483,25 @@ const DICT = {
   '仅 VPN': ['VPN only', 'VPN のみ'],
   '仅直连': ['Direct only', '直通のみ'],
   '将匹配': ['Matches', '一致条件'],
+
+  /* 展示模式 */
+  '展示模式': ['Showcase mode', 'デモ表示モード'],
+  '已开启': ['On', 'オン'],
+  '已关闭': ['Off', 'オフ'],
+  '展示模式，不执行': ['Showcase mode: action skipped', 'デモ表示モード：実行しません'],
+  '展示模式已开启：模块功能已暂停，界面为演示数据': [
+    'Showcase mode on: module functions paused, showing demo data',
+    'デモ表示モードを有効化：機能を停止し、デモデータを表示しています'],
+  '展示模式已关闭：模块已恢复': ['Showcase mode off: module restored', 'デモ表示モードを解除：機能を復元しました'],
+  '正在切换…': ['Switching…', '切り替え中…'],
+  '正在恢复…': ['Restoring…', '復元中…'],
+  '切换失败': ['Switch failed', '切り替えに失敗しました'],
+  '打开后暂停模块的全部功能，界面里所有数据换成演示数据（域名、设备、日志、坐标都不来自本机），适合截图或演示。': [
+    'Pauses every module function and replaces all data with demo values (domains, devices, logs and coordinates never come from this phone). Handy for screenshots or demos.',
+    'モジュールの全機能を停止し、表示データをすべてデモ値に置き換えます（ドメイン・端末・ログ・座標は本機のものではありません）。'],
+  '本开关不写入 config.conf；模块重启（重启手机或重启守护）会自动关闭并恢复功能。': [
+    'This switch never writes config.conf. Restarting the module (rebooting the phone or restarting the daemon) turns it off and restores everything.',
+    'このスイッチは config.conf を書き換えません。モジュールの再起動（端末の再起動／デーモンの再起動）で自動的に解除され、機能が戻ります。'],
 };
 
 Object.assign(DICT, {

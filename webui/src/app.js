@@ -120,7 +120,32 @@ function boot() {
   paint();
   // 状态页要用 config.conf 里的围栏中心 / 半径 / 各阈值；不先读配置就会
   // 全部退化成默认值（距离按 (0,0) 算，能差出上万公里）
-  Promise.all([refreshStatus(), loadCfg()]);
+  // 展示模式必须**在第一次取数之前**确定，否则第一屏会闪一下真实数据。
+  initDemo().then(() => Promise.all([refreshStatus(), loadCfg()]));
+}
+
+/** 读一次展示模式标志；读不到就当关闭（宁可真机可用，不能卡在假数据里） */
+async function initDemo() {
+  if (!inManager) return;
+  try {
+    const r = await A.apiRaw('demo', 'status');
+    A.setDemo(String(r.out || '').trim() === '1');
+  } catch { /* 保持关闭 */ }
+}
+
+/** 展示模式的开关：这是唯一必须真的下发到设备的动作 */
+async function toggleDemo(on) {
+  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
+  await act(async () => {
+    const r = await A.apiRaw('demo', on ? 'on' : 'off');
+    const txt = String(r.out || '').trim();
+    if (r.code !== 0 || !/OK/.test(txt)) { snack(A.lastLine(r.err) || A.lastLine(txt) || '切换失败'); return; }
+    A.setDemo(!!on);
+    S.st = null; S.dev = null; S.net = null; S.cfg = null; S.about = null;
+    S.conn = ''; S.rules = ''; S.clientsData = ''; S.apText = ''; S.wifi = null;
+    await refreshStatus(); await loadCfg();
+    snack(on ? '展示模式已开启：模块功能已暂停，界面为演示数据' : '展示模式已关闭：模块已恢复');
+  }, on ? '正在切换…' : '正在恢复…');
 }
 
 const themeMQ = (typeof window !== 'undefined' && window.matchMedia)
@@ -180,7 +205,7 @@ function watchSystemTheme() {
 
 /* ------------------------------------------------------------------ 数据 -- */
 async function refreshStatus() {
-  if (!inManager) {
+  if (!inManager || A.isDemo()) {
     S.st = parseKV(demoStatus());
     S.avail = parseKV('relay=up\nsb=1234\nvpn=up\nifaces=wlan2 rndis0\nsplit=deepseek.com');
     S.stab = parseKV('health=up\nhealth_ts=0\nfailopen=0');
@@ -200,7 +225,7 @@ async function refreshStatus() {
 
 // withNet=false：只要设备/备份数据（配置页的备份卡用），不拉流量
 async function refreshDev(withNet = true) {
-  if (!inManager) {
+  if (!inManager || A.isDemo()) {
     S.dev = parseDev(demoDev());
     if (withNet) S.net = demoNet();
     paint(); return;
@@ -212,13 +237,13 @@ async function refreshDev(withNet = true) {
 }
 
 async function loadCfg() {
-  if (!inManager) { S.cfg = parseConfigText(demoConf()); paint(); return; }
+  if (!inManager || A.isDemo()) { S.cfg = parseConfigText(demoConf()); paint(); return; }
   S.cfg = parseConfigText(await A.api('config'));
   paint();
 }
 
 async function refreshLog() {
-  if (!inManager) { S.logText = demoLog(); paint(); return; }
+  if (!inManager || A.isDemo()) { S.logText = demoLog(); paint(); return; }
   S.logText = await A.api('log', S.logErr ? 'err' : '160');
   paint();
 }
@@ -241,7 +266,7 @@ async function switchTab(id) {
 
 /* ------------------------------------------------------------------ 动作 -- */
 async function act(fn, text) {
-  if (!inManager) return snack('预览模式，不执行');
+  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
   busyOn(text);
   try { await fn(); } catch (e) { snack(String(e && e.message || e)); }
   finally { busyOff(); }
@@ -286,6 +311,7 @@ function toggleClients() {
   doClients();
 }
 async function doReadAp() {
+  if (!inManager || A.isDemo()) { S.apText = demoAp(); paint(); return; }
   await act(async () => { S.apText = await A.api('ap'); paint(); }, '读取中…');
 }
 
@@ -296,7 +322,7 @@ function toggleAp() {
 
 /* ------------------------------------------------------------- 强制 / 配置 -- */
 async function saveCfg(restart) {
-  if (!inManager) return snack('预览模式，不执行');
+  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
   const badList = badEdits();
   if (badList.length) return snack(`有 ${badList.length} 项格式不对：${t(badList[0].label)}`);
   const keepaliveOn = String(editedVal('PROXY_KEEPALIVE', '0')).trim() === '1';
@@ -570,7 +596,7 @@ async function saveClientVip(m, mac, remove) {
     const r = await A.apiRaw(...args);
     if (!/^OK/m.test(String(r.out || ''))) { snack(String(r.out || r.err || '保存失败').trim().slice(0, 80)); return; }
     if (remove) S.clientVipInput = '';
-    S.clientsData = await A.api('clients');
+    S.clientsData = (A.isDemo() || !inManager) ? demoClients() : await A.api('clients');
     S.cfg = parseConfigText(await A.api('config'));
     await refreshStatus();
     paint();
@@ -749,6 +775,24 @@ function useGeo(fix) {
 }
 
 /* ================================================================ 视图：配置 -- */
+/* 展示模式卡片：只影响运行时，不写 config.conf；重启模块会自动关闭 */
+function demoCard() {
+  const on = A.isDemo();
+  return html`
+    <div class="card">
+      <div class="card-head">
+        <h2>${ic('info', 20)}${t('展示模式')}</h2>
+        <span class="sub">${on ? t('已开启') : t('已关闭')}</span>
+      </div>
+      <div class="row" style="align-items:flex-start;gap:12px">
+        <div style="flex:1;min-width:0">
+          <p class="small muted" style="margin:0">${t('打开后暂停模块的全部功能，界面里所有数据换成演示数据（域名、设备、日志、坐标都不来自本机），适合截图或演示。')}</p>
+          <p class="small muted" style="margin:6px 0 0">${t('本开关不写入 config.conf；模块重启（重启手机或重启守护）会自动关闭并恢复功能。')}</p>
+        </div>
+        <md-switch ?selected=${on} @change=${(e) => toggleDemo(e.target.selected)}></md-switch>
+      </div>
+    </div>`;
+}
 function cfgView() {
   if (!S.cfg) return loading();
 
@@ -856,6 +900,7 @@ function cfgView() {
               ${items.map(field)}
             </details>`)}
 
+    ${tab === 'adv' ? demoCard() : nothing}
     ${tab === 'adv' ? portfwdCard() : nothing}
 
     ${tab === 'adv' && extra.length
@@ -992,7 +1037,7 @@ function parseNet(txt) {
 }
 
 async function resetNet() {
-  if (!inManager) return snack('预览模式，不执行');
+  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
   const ok = await confirmDlg('清空流量统计', '只删除今天的流量记录，不动 config.conf 与日志。');
   if (!ok) return;
   await act(async () => { await A.apiRaw('netreset'); await refreshNet(); }, '正在清空…');
@@ -1030,9 +1075,9 @@ function netOf(mac) {
 async function toggleQr() {
   if (!S.qrOpen) {
     if (!S.wifi) {
-      S.wifi = inManager
+      S.wifi = (inManager && !A.isDemo())
         ? parseKV(await A.api('wifi'))
-        : { ssid: 'Demo-WiFi', security: '2', pass: 'demo1234' };
+        : { ssid: 'Sunrise-Home', security: '2', pass: 'sunrise2026' };
     }
   }
   S.qrOpen = !S.qrOpen;
@@ -1222,7 +1267,7 @@ function statsCard() {
 }
 
 async function openExt(url) {
-  if (!inManager) return snack('预览模式，不执行');
+  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
   const r = await A.apiRaw('open', url);
   if (r.code !== 0 || /^ERR/.test(String(r.out || ''))) {
     snack('打不开浏览器，链接已复制');
@@ -1332,7 +1377,7 @@ const DEMO_ABOUT = {
 
 async function refreshAbout() {
   if (S.about) return;
-  S.about = inManager ? parseKV(await A.api('about')) : { ...DEMO_ABOUT };
+  S.about = (inManager && !A.isDemo()) ? parseKV(await A.api('about')) : { ...DEMO_ABOUT };
   paint();
 }
 
@@ -1524,8 +1569,8 @@ function parentSuffix(host) {
 }
 
 async function refreshConn() {
-  if (!inManager) {
-    // 预览（没有管理器）时给一组假数据，方便看列表与表单的样子
+  if (!inManager || A.isDemo()) {
+    // 预览 / 展示模式：给一组假数据，方便看列表与表单的样子
     S.conn = demoConn();
     S.rules = S.rules || demoRules();
     paint();
@@ -1839,6 +1884,33 @@ function demoRules() {
   return [
     ['r1', '1', 'block', '', 'ads.example.com', '', '', 'demo: block one suffix'].join('\t'),
     ['r2', '1', 'direct', '', 'deepseek.com', '443', 'tcp', 'demo: direct deepseek'].join('\t'),
+  ].join('\n');
+}
+
+/** 展示模式：AP 参数原文（只用于显示，格式对齐 api.sh 的 do_ap） */
+function demoAp() {
+  return [
+    'SoftApConfiguration:',
+    '  ssid = "Sunrise-Home"',
+    '  bssid = 66:49:d5:eb:ee:d4',
+    '  band = 2',
+    '  channel = 6',
+    '  hiddenSsid = false',
+    '  securityType = 1',
+    '  passphrase = "sunrise2026"',
+    '  maxNumberOfClients = 0',
+    '  shutdownTimeoutMillis = 600000',
+    '  clientControl = { allowed: [] }',
+  ].join('\n');
+}
+
+/** 展示模式：在线客户端原始数据（对齐 do_clients 的 sta= 15 列） */
+function demoClients() {
+  const now = Math.floor(Date.now() / 1000);
+  return [
+    'ifc=wlan2',
+    `sta=aa:bb:cc:11:22:33|-48|120|${12345678}|${234567890}|0|0|0|0|1|${now - 3600}|${now - 120}|1700000000|true|`,
+    `sta=de:ad:be:ef:00:01|-61|8|${456789}|${2345678}|0|0|0|0|1|${now - 900}|${now - 8}|1700000100|true|`,
   ].join('\n');
 }
 

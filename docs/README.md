@@ -48,6 +48,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 18 | [1.59/1.60 代码审计记录](18-audit-1.59.md) | 那次审计的致命/高危项、修复方式与已知边界 |
 | 19 | [DHCP DNS 下发](19-dhcp-dns.md) | `ndc tether dns`、option6 下发与恢复、USB-only 场景 |
 | 20 | [VIP 固定入口](20-vip.md) | VIP 是什么、DNAT + 反向 SNAT 怎么走、`.2` 偶发不通的排查 |
+| 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |
 | 22 | [连接记录与分流规则](22-connections.md) | 采集来源（Clash API）、connlog.sh / 
 ules.tsv 格式、规则如何渲染成 sing-box route、API 与验证方法、已知边界 |
 | 21 | **[1.73/1.74 代码审计记录](21-audit-1.74.md)** | 本次改动的审计：轮转只在启动执行、i18n 漏规则、vipmap 残留规则等；附可复用检查清单 |

@@ -4,6 +4,8 @@
 # date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
 PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
 export PATH
+# 模块重启即退出展示模式（它只该是临时的演示状态）
+rm -f /data/local/tmp/ah_demo
 # 重启守护：TERM -> 最多等 3s -> 仍存活则 kill -9 -> 拉新实例
 # 用法：su -c 'sh /data/adb/modules/auto_hotspot/tools/restart.sh'
 MODDIR=$(cd "${0%/*}/.." && pwd)

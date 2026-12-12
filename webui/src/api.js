@@ -10,8 +10,20 @@ export const shellQuote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
 const sh = (parts) => parts.map(shellQuote).join(' ');
 
+/* ---------------------------------------------------------------------------
+   展示模式：开了之后 WebUI 里一个真实字段都不许出现。
+   做法是「读」全部走 app.js 里的预览数据（每个加载函数本来就有预览分支），
+   「写」在这里统一吞掉 —— 只有 demo 子命令本身必须真的下发，否则关不掉。
+   --------------------------------------------------------------------------- */
+let DEMO = false;
+export const isDemo = () => DEMO;
+export const setDemo = (v) => { DEMO = !!v; };
+
 /** 原始结果 {code,out,err}；args 逐个作为独立 argv，不拼接 */
-export const apiRaw = (sub, ...args) => run(`sh ${shellQuote(API)} ${sh([sub, ...args])}`);
+export const apiRaw = (sub, ...args) => {
+  if (DEMO && sub !== 'demo') return Promise.resolve({ code: 0, out: 'OK', err: '' });
+  return run(`sh ${shellQuote(API)} ${sh([sub, ...args])}`);
+};
 
 /** 只取 stdout（多数命令） */
 export async function api(sub, ...args) {
@@ -31,6 +43,7 @@ export const devact = (...parts) => apiRaw('devact', ...parts);
 
 /** 写入临时配置再 save */
 export async function saveConfigText(text) {
+  if (DEMO) return { ok: true, backup: 'demo' };
   const bytes = new TextEncoder().encode(text);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));

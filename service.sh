@@ -4,6 +4,8 @@
 # date、setsid、grep 全都找不到——踩过一次 guard/super 因此空时间戳互拉 289 次。
 PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
 export PATH
+# 模块重启即退出展示模式（它只该是临时的演示状态）
+rm -f /data/local/tmp/ah_demo
 MODDIR=${0%/*}
 
 until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 3; done

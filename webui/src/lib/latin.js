@@ -83,6 +83,39 @@ export const LATIN = {
   '关于': 'De hoc', '你点了 7 下': 'Septies pressisti',
   '版本': 'Versio', '更新于': 'Renovatum', '累计开启': 'Tempus totum',
   '体量': 'Magnitudo',
+
+  /* 连接 / 分流规则 */
+  '连接': 'Nexus', '最近的连接': 'Nexus recentes', '分流规则': 'Regulae divisionis',
+  '全部': 'Omnes', '仅 VPN': 'Tantum VPN', '仅直连': 'Tantum directa',
+  '清空': 'Purga', '刷新': 'Renova', '进行中': 'Apertus', '已结束': 'Clausus',
+  '已停用': 'Inactivus', '无条件': 'Sine condicione', '将匹配': 'Conveniet',
+  '新建分流规则': 'Nova regula divisionis', '来自连接': 'Ex nexu',
+  '动作': 'Actio', '协议': 'Protocollum', '端口': 'Portus', '备注': 'Nota',
+  '精确域名': 'Dominium exactum', '域名后缀': 'Suffixum dominii',
+  '保存规则': 'Serva regulam', '拦截': 'Interclude', '直连': 'Directe', '任意': 'Quilibet',
+  '匹配条件（留空表示不限制）': 'Condiciones (vacuum = sine limite)',
+  '还没有连接记录': 'Nullus nexus adhuc', '还没有规则': 'Nullae regulae adhuc',
+  '已清空连接记录': 'Nexus purgati',
+  '规则已保存，中转会在几秒内重新加载配置': 'Regula servata, transitus paucis secundis se renovat',
+  '已删除规则': 'Regula deleta', '保存失败': 'Servare non potui',
+  '按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。':
+    'Ordine temporis inverso; data ex Clash API sing-box, tantum dum transitus currit. Tange nexum ut regulam crees.',
+  '规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。':
+    'Regulae a sing-box exsequuntur: interclude = reice, directe = VPN praeteri per cellulam, VPN = coge cuniculum.',
+  '保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。':
+    'Post servationem transitus paucis secundis configurat se renovat; regulae directae rete cellulari egent.',
+
+  /* 展示模式 */
+  '展示模式': 'Modus ostentationis', '已开启': 'Activus', '已关闭': 'Inactivus',
+  '展示模式，不执行': 'Modus ostentationis: non exsequitur',
+  '展示模式已开启：模块功能已暂停，界面为演示数据':
+    'Modus ostentationis activus: functiones suspensae, data ficta monstrantur',
+  '展示模式已关闭：模块已恢复': 'Modus ostentationis inactivus: functiones restitutae',
+  '正在切换…': 'Commutatur…', '正在恢复…': 'Restituitur…', '切换失败': 'Commutare non potui',
+  '打开后暂停模块的全部功能，界面里所有数据换成演示数据（域名、设备、日志、坐标都不来自本机），适合截图或演示。':
+    'Cum activus est, omnes functiones suspenduntur et data ficta monstrantur (dominia, machinae, acta, locus non ex hoc telephono).',
+  '本开关不写入 config.conf；模块重启（重启手机或重启守护）会自动关闭并恢复功能。':
+    'Hic commutator config.conf non mutat; cum modulus iterum incipit, modus sponte clauditur.',
 };
 
 /** 带数字的整句：{1} 这种占位和 RULES 一致 */
