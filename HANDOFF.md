@@ -1,8 +1,8 @@
 # Auto Hotspot / kioku-hotspot —— 交接文档（HANDOFF）
 
-> 更新时间：2026-12-11  
-> 当前版本：**1.72**（`versionCode=72`）  
-> 最新提交：`592d777 fix(location): 1.72 定位缓存立即返回，修复 Locate now/last_geo`  
+> 更新时间：2026-12-12  
+> 当前版本：**1.73**（`versionCode=73`）  
+> 最新代码提交：`aa8e6a1 chore(log): 其余 70 处日志英文化，轮转改为按大小`  
 > 设备：OnePlus 15T / Android 16 / KernelSU
 
 ---
@@ -27,7 +27,7 @@
 ## 2. 当前现场状态（2026-12-11 21:xx，快照，不是永久值）
 
 ```text
-版本: 1.72
+版本: 1.73
 force=1
 ap=wlan2
 wlan2: 10.203.100.86/24 + 192.168.1.1/24 + 192.168.1.2/32(VIP)

@@ -166,6 +166,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.73 | **The fixed entry stops flapping**: one failed `ip neigh` lookup used to tear the whole VIP down and rebuild it (36 times in 2.4 h, felt as `192.168.1.2` dropping out); new `VIP_LOST_CONFIRM=3` requires three consecutive misses, and repeated re-applies collapse into one log line. **Every log line is English now**: the last 70 Chinese `log` calls across 9 scripts were converted, with 76 new `LOG_RULES` entries (zh/ja) so the Chinese UI still reads naturally; `trLog` strips the `[component]` prefix before matching, and rotation is now size-based (`LOG_MAX_KB` / `LOG_KEEP_LINES`) instead of line-count, because a clock-skewed boot once left months-old lines in the file |
 | 1.72 | **Location cache fix**: GetLoc returns cached fixes up to 12 h immediately instead of blocking; `api loc` writes `lastfix` and a success log, so geofence/location UI no longer sticks on a stale failure |
 | 1.71 | **Client details collapsed by default**: reopening the clients panel clears the selection; clicking a client expands details, clicking the same client again collapses them |
 | 1.70 | **M3 client detail**: both the online list and detail panel use `md-outlined-card` + `md-list`/`md-list-item`; detail fields no longer use custom key-value rows |
@@ -257,4 +258,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-09 (v1.72)*
+*Last updated: 2026-12-12 (v1.73)*
