@@ -1075,6 +1075,9 @@ vip_guard
 i=0
 fail_count=0
 while true; do
+  # 日志轮转每轮都查一次：只在启动时查的话，长跑期间永远不会触发
+  # （旧版按 1200 行也是启动时一次，所以那份日志里一直躺着几个月前的行）。
+  log_rotate
   # ---------- 飞行模式守护：优先级最高，连强制模式也让位 ----------
   if airplane_guard; then
     fail_count=0

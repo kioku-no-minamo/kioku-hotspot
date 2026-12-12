@@ -320,6 +320,8 @@ vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_
 # ---------------- 下发 / 撤销 ----------------
 
 vs_remove() {
+  # 规则撤了，路径告警的去重标记也一起清掉：下次重新下发后若仍不达标要能再记一行
+  rm -f "$PATH_NOTE" 2>/dev/null
   while $IP rule del pref $PREF_VPN 2>/dev/null; do :; done
   while $IP rule del pref $PREF_LAN 2>/dev/null; do :; done
   # 12500 只删"我们自己记过的网段"，避免误删别的工具的同优先级规则

@@ -220,7 +220,7 @@ ensure() {
       vip_log kept "· vip: target not resolvable, keeping the current mapping"
       return 0
     fi
-    if [ "$lines" -gt 0 ]; then
+    if [ "$lines" -gt 0 ] || [ "$(rules_count)" -gt 0 ]; then
       teardown_logged notarget "· vip: forwarding withdrawn (target not resolvable)"
     else
       vip_log nomap "· vip: no resolvable target (PC offline?), nothing to map"

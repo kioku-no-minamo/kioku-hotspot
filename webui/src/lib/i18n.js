@@ -616,8 +616,8 @@ const LOG_RULES = [
   [/^· vip: forwarding stopped$/, '· 固定入口：转发已停止', '· 固定入口：転送を停止'],
 
   /* ---- tunshare.sh ---- */
-  [/^SPLIT_CN_LIST=1 but (.+) not found; using SPLIT_DIRECT only$/,
-   'SPLIT_CN_LIST=1 但找不到 {1}，只使用 SPLIT_DIRECT', 'SPLIT_CN_LIST=1 だが {1} が見つからず SPLIT_DIRECT のみ使用'],
+  [/^! SPLIT_CN_LIST=1 but (.+) not found; using SPLIT_DIRECT only$/,
+   '! SPLIT_CN_LIST=1 但找不到 {1}，只使用 SPLIT_DIRECT', '! SPLIT_CN_LIST=1 だが {1} が見つからず SPLIT_DIRECT のみ使用'],
   [/^companion app \((.+)\) uid = (.+)$/,
    'companion App（{1}）的 uid = {2}', 'companion アプリ（{1}）の uid = {2}'],
   [/^! companion app \((.+)\) uid not found; falling back to root$/,
@@ -668,6 +668,8 @@ const LOG_RULES = [
   [/^· clients are back in the tunnel$/, '· 客户端已回到隧道', '· クライアントがトンネルに戻りました'],
 
   /* ---- daemon.sh ---- */
+  [/^\(log rotated: exceeded (.+) KB, kept the last (.+) lines\)$/,
+   '（日志轮转：超过 {1} KB，保留最后 {2} 行）', '（ログローテーション：{1} KB 超、末尾 {2} 行を保持）'],
   [/^⚠ tunshare is not running; withdrew 20450\/2001\/20500 \(clients go direct\)$/,
    '⚠ tunshare 进程不在，已撤销 20450/2001/20500（客户端回直连）', '⚠ tunshare が不在、20450/2001/20500 を解除（クライアントは直結）'],
   [/^· tunshare daemon respawned$/, '· tunshare 守护已重新拉起', '· tunshare デーモンを再起動'],
