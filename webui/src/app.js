@@ -23,6 +23,7 @@ const TABS = [
   { id: 'status', icon: 'bolt',   label: '状态' },
   { id: 'cfg',    icon: 'dns',    label: '配置' },
   { id: 'dev',    icon: 'memory', label: '设备' },
+  { id: 'conn',   icon: 'terminal', label: '连接' },
   { id: 'about',  icon: 'info',   label: '关于' },
 ];
 
@@ -50,6 +51,10 @@ const S = {
   clientSel: null,
   clientVipInput: '',
   apText: '',
+  conn: '',             // 最近的连接（TSV，来自 tools/connlog.sh）
+  rules: '',            // 分流规则（TSV，来自 tools/rules.sh）
+  connSel: null,        // 选中的连接（作为规则模板）
+  ruleForm: null,       // 正在编辑的规则
   vpnDetail: '',
   pfProto: 'tcp',
   pf: { lport: '', dip: '', dport: '' },
@@ -225,6 +230,7 @@ async function switchTab(id) {
   if (id === 'dev' && (!S.dev || !S.net)) refreshDev();
   if (id === 'cfg' && !S.cfg) loadCfg();
   if (id === 'cfg' && !S.dev) refreshDev(false);   // 备份列表的数据在 dev 里，不用拉流量
+  if (id === 'conn') refreshConn();
   if (id === 'about') {
     if (!S.about) refreshAbout();                  // 版本 / 作者 / 仓库
     if (!S.dev || !S.net) refreshDev(true);        // 耗电统计 + 按域名统计
@@ -1409,6 +1415,7 @@ function onRefresh() {
   if (S.tab === 'status') refreshStatus();
   else if (S.tab === 'dev') refreshDev();
   else if (S.tab === 'cfg') loadCfg();
+  else if (S.tab === 'conn') refreshConn();
   else { refreshAbout(); refreshLog(); refreshDev(false); }
 }
 
@@ -1474,8 +1481,205 @@ function snackBar() {
 }
 const a0 = (a) => (typeof a === 'string' ? a : a.label);
 
+/* ------------------------------------------------------ 连接 / 分流规则 -- */
+const ACTIONS = [['block', '拦截'], ['direct', '直连'], ['vpn', 'VPN']];
+const PROTOS = [['', '任意'], ['tcp', 'TCP'], ['udp', 'UDP']];
+
+function connRows(raw) {
+  if (!raw) return [];
+  return String(raw).trim().split('\n').filter(Boolean).map((line) => {
+    const f = line.split('\t');
+    return {
+      id: f[0], start: f[1] || '', last: +(f[2] || 0), src: f[3] || '', sport: f[4] || '',
+      host: f[5] || '', dst: f[6] || '', dport: f[7] || '', proto: f[8] || '',
+      chain: f[9] || '', rule: f[10] || '', up: +(f[11] || 0), down: +(f[12] || 0), state: f[13] || '',
+    };
+  });
+}
+
+function ruleRows(raw) {
+  if (!raw) return [];
+  return String(raw).trim().split('\n').filter(Boolean).map((line) => {
+    const f = line.split('\t');
+    return {
+      id: f[0], on: f[1] === '1', action: f[2] || '', domain: f[3] || '', suffix: f[4] || '',
+      port: f[5] || '', proto: f[6] || '', note: f[7] || '',
+    };
+  });
+}
+
+/** ISO 时间 → 本地 HH:MM:SS（拿不到就退回原串里的时间部分） */
+function stamp(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso).slice(11, 19);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** chat.deepseek.com → deepseek.com；只有两段时返回空（避免和精确域名重复） */
+function parentSuffix(host) {
+  const p = String(host || '').split('.').filter(Boolean);
+  return p.length >= 3 ? p.slice(-2).join('.') : '';
+}
+
+async function refreshConn() {
+  if (!inManager) {
+    // 预览（没有管理器）时给一组假数据，方便看列表与表单的样子
+    S.conn = demoConn();
+    S.rules = S.rules || demoRules();
+    paint();
+    return;
+  }
+  const [c, r] = await Promise.all([A.api('conn', 200), A.api('rules')]);
+  S.conn = c; S.rules = r;
+  paint();
+}
+
+async function clearConns() {
+  await A.api('connclear');
+  S.connSel = null; S.ruleForm = null;
+  await refreshConn();
+  snack('已清空连接记录');
+}
+
+function pickConn(c) {
+  const host = c.host && !/^\d+\.\d+\.\d+\.\d+$/.test(c.host) ? c.host : '';
+  S.connSel = c;
+  S.ruleForm = {
+    action: 'block',
+    domain: host,
+    suffix: parentSuffix(host),
+    port: c.dport || '',
+    proto: c.proto === 'tcp' || c.proto === 'udp' ? c.proto : '',
+    note: host || c.dst || '',
+  };
+  paint();
+}
+
+async function saveRule() {
+  const f = S.ruleForm;
+  if (!f) return;
+  const r = await A.apiRaw('ruleadd', f.action, f.domain, f.suffix, f.port, f.proto, f.note);
+  const out = String(r.out || '').trim();
+  if (r.code !== 0 || !out || /^ERR/.test(out)) {
+    snack(A.lastLine(r.err) || A.lastLine(out) || '保存失败');
+    return;
+  }
+  S.connSel = null; S.ruleForm = null;
+  await refreshConn();
+  snack('规则已保存，中转会在几秒内重新加载配置');
+}
+
+async function delRule(id) {
+  await A.api('ruledel', id);
+  await refreshConn();
+  snack('已删除规则');
+}
+
+async function toggleRule(id) {
+  await A.api('ruletoggle', id);
+  await refreshConn();
+}
+
+function matchText(r) {
+  const parts = [];
+  if (r.domain) parts.push(`domain=${r.domain}`);
+  if (r.suffix) parts.push(`suffix=${r.suffix}`);
+  if (r.port) parts.push(`port=${r.port}`);
+  if (r.proto) parts.push(r.proto);
+  return parts.join(' · ');
+}
+
+function ruleFormCard() {
+  const f = S.ruleForm;
+  const chip = (val, cur, set, label) => html`
+    <md-filter-chip label=${tf(label)} ?selected=${cur === val}
+      @click=${() => { set(val); paint(); }}></md-filter-chip>`;
+  return html`
+    <md-outlined-card>
+      <div class="card-head">
+        <h2>${ic('shield', 20)}${t('新建分流规则')}</h2>
+        <md-text-button @click=${() => { S.ruleForm = null; S.connSel = null; paint(); }}>${t('取消')}</md-text-button>
+      </div>
+      <p class="small muted">${t('来自连接')}：<span class="mono">${S.connSel ? (S.connSel.host || S.connSel.dst) : ''}</span></p>
+      <div class="sect-title">${t('动作')}</div>
+      <div class="chips">${ACTIONS.map(([v, label]) => chip(v, f.action, (x) => { f.action = x; }, label))}</div>
+      <div class="sect-title">${t('匹配条件（留空表示不限制）')}</div>
+      <div class="rule-grid">
+        <md-outlined-text-field label=${t('精确域名')} value=${f.domain || ''}
+          @input=${(e) => { f.domain = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field label=${t('域名后缀')} value=${f.suffix || ''}
+          @input=${(e) => { f.suffix = e.target.value; }}></md-outlined-text-field>
+        <md-outlined-text-field label=${t('端口')} value=${f.port || ''} placeholder="443,8443"
+          @input=${(e) => { f.port = e.target.value; }}></md-outlined-text-field>
+      </div>
+      <div class="sect-title">${t('协议')}</div>
+      <div class="chips">${PROTOS.map(([v, label]) => chip(v, f.proto, (x) => { f.proto = x; }, label))}</div>
+      <md-outlined-text-field label=${t('备注')} value=${f.note || ''}
+        @input=${(e) => { f.note = e.target.value; }}></md-outlined-text-field>
+      <div class="form-actions">
+        <md-filled-button @click=${saveRule}>${t('保存规则')}</md-filled-button>
+      </div>
+      <p class="small muted">${t('保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。')}</p>
+    </md-outlined-card>`;
+}
+
+function connView() {
+  const rows = connRows(S.conn);
+  const rules = ruleRows(S.rules);
+  return html`
+    <div class="page">
+      ${S.ruleForm ? ruleFormCard() : nothing}
+      <md-outlined-card>
+        <div class="card-head">
+          <h2>${ic('terminal', 20)}${t('最近的连接')}</h2>
+          <div class="form-actions">
+            <md-text-button @click=${clearConns}>${t('清空')}</md-text-button>
+            <md-text-button @click=${refreshConn}>${t('刷新')}</md-text-button>
+          </div>
+        </div>
+        <p class="small muted">${t('按时间倒序，最近若干条；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
+        <md-list>
+          ${rows.length
+            ? rows.map((c) => html`
+              <md-list-item type="button" @click=${() => pickConn(c)}>
+                <div slot="headline" class="mono">${c.host || c.dst}${c.dport ? ':' + c.dport : ''}</div>
+                <div slot="supporting-text">
+                  ${stamp(c.start)} · ${c.proto} · ${c.chain === 'cn' ? t('直连') : 'VPN'} ·
+                  ${fmtSize(c.up + c.down)} · ${c.state === 'open' ? t('进行中') : t('已结束')}
+                </div>
+                <div slot="trailing-supporting-text">${ic('chevron', 20)}</div>
+              </md-list-item>`)
+            : html`<md-list-item><div slot="headline">${t('还没有连接记录')}</div></md-list-item>`}
+        </md-list>
+      </md-outlined-card>
+      <md-outlined-card>
+        <div class="card-head"><h2>${ic('shield', 20)}${t('分流规则')}</h2></div>
+        <p class="small muted">${t('规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。')}</p>
+        <md-list>
+          ${rules.length
+            ? rules.map((r) => html`
+              <md-list-item>
+                <div slot="headline">
+                  ${badge(r.action === 'block' ? 'bad' : 'ok', t(ACTIONS.find((a) => a[0] === r.action)?.[1] || r.action))}
+                  <span class="mono">${matchText(r) || t('无条件')}</span>
+                </div>
+                <div slot="supporting-text">${r.note || ''}${r.on ? '' : ' · ' + t('已停用')}</div>
+                <div slot="trailing-supporting-text">
+                  <md-switch ?selected=${r.on} @change=${() => toggleRule(r.id)}></md-switch>
+                  <md-icon-button @click=${() => delRule(r.id)} aria-label=${t('删除')}>${ic('delete', 20)}</md-icon-button>
+                </div>
+              </md-list-item>`)
+            : html`<md-list-item><div slot="headline">${t('还没有规则')}</div></md-list-item>`}
+        </md-list>
+      </md-outlined-card>
+    </div>`;
+}
+
+
+
 /* ================================================================ 渲染 -- */
-const VIEWS = { status: statusView, cfg: cfgView, dev: devView, about: aboutView };
+const VIEWS = { status: statusView, cfg: cfgView, dev: devView, conn: connView, about: aboutView };
 
 function paint() {
   const root = document.getElementById('app');
@@ -1535,6 +1739,26 @@ function demoConf() {
     'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1', 'SB_UID=0', 'SB_PATH_CHECK=1',
   ].join('\n');
 }
+/** 预览用：3 条连接（列与 tools/connlog.sh list 一致） */
+function demoConn() {
+  const now = Math.floor(Date.now() / 1000);
+  const iso = (ago) => new Date((now - ago) * 1000).toISOString();
+  const rows = [
+    ['c1', iso(4), now, '10.216.160.207', '7016', 'api.deepseek.com', '112.84.131.227', '443', 'tcp', 'cn', 'builtin cn list', 9047812, 169357, 'open'],
+    ['c2', iso(18), now, '10.216.160.207', '63698', '', '74.125.21.94', '443', 'udp', 'vpn', 'default', 6148, 5868, 'open'],
+    ['c3', iso(120), now - 95, '10.216.160.207', '8484', 'activity.windows.com', '4.145.11.36', '443', 'tcp', 'vpn', 'default', 7629, 13365, 'closed'],
+  ];
+  return rows.map((r) => r.join('\t')).join('\n');
+}
+
+/** 预览用：2 条规则（列与 rules.tsv 一致） */
+function demoRules() {
+  return [
+    ['r1', '1', 'block', '', 'ads.example.com', '', '', 'demo: block one suffix'].join('\t'),
+    ['r2', '1', 'direct', '', 'deepseek.com', '443', 'tcp', 'demo: direct deepseek'].join('\t'),
+  ].join('\n');
+}
+
 function demoLog() {
   return [
     '[18:01:40] · conditions met, hotspot kept (opened by this script)',

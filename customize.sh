@@ -37,7 +37,7 @@ fi
 # 刷入会替换整个模块目录，而这些东西都不在 zip 里（或会被 zip 里的默认版覆盖），
 # 不主动保留就是每次升级都重置：热点密码、精确坐标、白名单、端口转发规则。
 MODID=${MODID:-auto_hotspot}
-PRESERVE="config.conf clients.allow portfwd.conf"
+PRESERVE="config.conf clients.allow portfwd.conf rules.tsv"
 # 其中只有 config.conf 会被 sh source，需要语法自检；另外两个是纯数据文件，
 # 格式不是 shell（MAC 列表 / 协议:端口>IP:端口），不能拿 sh -n 去判。
 SHELL_SOURCED="config.conf"

@@ -33,6 +33,7 @@ TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器�
 TUNSHARE_SH="$MODDIR/tunshare.sh"                 # 热点/USB 中转守护
 TUNSHARE_PID=/data/local/tmp/tunshare.pid
 PROXY_KA_SH="$MODDIR/tools/proxy_keepalive.sh"    # 代理应用保活（默认关闭）
+CONNLOG_SH="$MODDIR/tools/connlog.sh"             # 最近的连接记录（只读采集）
 PROXY_KA_PID=/data/local/tmp/auto_hotspot.proxyka.pid
 STABILITY_SH="$MODDIR/tools/stabilityd-guard.sh"    # 1.55/1.56 稳定性进程树父监督
 DHCPDNS_SH="$MODDIR/tools/dhcpdns.sh"             # DHCP option6 DNS 下发
@@ -220,6 +221,20 @@ stabilityd_guard() {
 }
 
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
+
+# 连接记录采集（只读，来自 sing-box 的 Clash API）。没有中转就没有数据源，
+# 所以只是保证它在跑；采集器自己会判断 sb0 在不在。
+connlog_guard() {
+  [ -x "$CONNLOG_SH" ] || return 0
+  local p
+  p=$(cat /data/local/tmp/ah_conn/connlog.pid 2>/dev/null)
+  if [ -n "$p" ] && [ -d "/proc/$p" ] \
+     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q connlog; then
+    return 0
+  fi
+  setsid "$CONNLOG_SH" start </dev/null >/dev/null 2>&1 &
+  log "· connection recorder started"
+}
 
 # Android 的 SoftAP 默认是 NON_PERSISTENT 随机 MAC（MacRandomizationSetting=2）：
 # 每开一次热点 AP 接口就换一张脸，而别名地址钉在这张脸上 —— 客户端眼里就是
@@ -1087,6 +1102,7 @@ while true; do
 
   proxyka_guard
 stabilityd_guard
+  connlog_guard
   dhcp_dns_guard
   vip_guard
 

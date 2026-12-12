@@ -475,6 +475,12 @@ case "$1" in
   pcip)     shift; sh "$MOD/tools/pcip.sh" "$@" ;;
   net)      shift; do_net "${1:-1}" ;;
   netdet)   shift; sh "$MOD/tools/netmon.sh" detail "$@" ;;
+conn)      shift; sh "$MOD/tools/connlog.sh" list "${1:-200}" ;;
+connclear) sh "$MOD/tools/connlog.sh" clear ;;
+rules)     sh "$MOD/tools/rules.sh" list ;;
+ruleadd)   shift; sh "$MOD/tools/rules.sh" add "$@" ;;
+ruledel)   shift; sh "$MOD/tools/rules.sh" del "$@" ;;
+ruletoggle) shift; sh "$MOD/tools/rules.sh" toggle "$@" ;;
   wifi)     do_wifi ;;
   about)    do_about ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;

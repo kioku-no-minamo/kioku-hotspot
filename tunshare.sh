@@ -17,6 +17,8 @@ export PATH
 MODDIR=$(cd "$(dirname "$0")" && pwd)
 CONF="$MODDIR/conf/singbox.json"          # 基础配置（无分流时原样使用）
 TPLCONF="$MODDIR/conf/singbox.template.json"  # 有分流时用来生成运行配置
+RULES_TSV="$MODDIR/rules.tsv"             # 用户分流规则（WebUI 维护）
+RULES_SH="$MODDIR/tools/rules.sh"         # 把 rules.tsv 渲染成 sing-box 规则
 RUNCONF=/data/local/tmp/tunshare/singbox.json
 BIN="$MODDIR/bin/sing-box"
 WRAP="$MODDIR/bin/sbwrap"
@@ -291,16 +293,26 @@ cell_iface() {
 #   否则原样使用 conf/singbox.json（全部走 final=vpn）
 # 返回 0 表示配置变了（调用方需要重启 sing-box）。
 build_conf() {
-  local cell outbounds rules tmp src
+  local cell outbounds rules tmp src user
   mkdir -p "$STAGE" 2>/dev/null
   chmod 755 "$STAGE" 2>/dev/null
   tmp="$STAGE/.singbox.json.new"
   cell=${SPLIT_CELL_IFACE:-$(cell_iface)}
-  if [ -n "$SPLIT_JSON" ] && [ -n "$cell" ] && [ -f "$TPLCONF" ]; then
-    outbounds='{"type":"direct","tag":"vpn"},{"type":"direct","tag":"cn","bind_interface":"'"$cell"'"}'
-    rules='{"action":"sniff"},{"domain_suffix":['"$SPLIT_JSON"'],"outbound":"cn"}'
+  # 用户分流规则（WebUI 里按连接模板创建的）。没有蜂窝网卡时 direct 规则无法表达，
+  # rules.sh 会跳过它们并把其余规则照常渲染。
+  user=""
+  if [ -f "$RULES_TSV" ] && [ -f "$RULES_SH" ]; then
+    user=$(sh "$RULES_SH" json "$cell" 2>/dev/null)
+  fi
+  # 只要「有分流后缀」或「有用户规则」就走模板渲染；否则保持原来的静态配置不动。
+  if [ -f "$TPLCONF" ] && { [ -n "$user" ] || { [ -n "$SPLIT_JSON" ] && [ -n "$cell" ]; }; }; then
+    outbounds='{"type":"direct","tag":"vpn"}'
+    [ -n "$cell" ] && outbounds="$outbounds"',{"type":"direct","tag":"cn","bind_interface":"'"$cell"'"}'
+    rules='{"action":"sniff"}'
+    [ -n "$user" ] && rules="$rules,$user"
+    [ -n "$SPLIT_JSON" ] && [ -n "$cell" ] && rules="$rules"',{"domain_suffix":['"$SPLIT_JSON"'],"outbound":"cn"}'
     sed -e "s|__OUTBOUNDS__|$outbounds|" -e "s|__RULES__|$rules|" "$TPLCONF" > "$tmp" 2>/dev/null || return 1
-    if [ "$SPLIT_JSON" != "$LAST_SPLIT" ]; then
+    if [ -n "$SPLIT_JSON" ] && [ "$SPLIT_JSON" != "$LAST_SPLIT" ]; then
       src="SPLIT_DIRECT"
       [ "$SPLIT_CN_LIST" = "1" ] && src="内置库 + SPLIT_DIRECT"
       log "direct domains: ${SPLIT_COUNT} suffixes ($src) → $cell"

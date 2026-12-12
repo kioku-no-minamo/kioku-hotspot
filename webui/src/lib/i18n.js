@@ -438,6 +438,44 @@ const DICT = {
   '未映射的 IP': ['Unmapped IPs','未マップの IP'],
   '解析到的 IP': ['Resolved IPs','解決先の IP'],
   '无明细': ['No detail','明細なし'],
+
+  /* 连接 / 分流规则 */
+  '连接': ['Connections', '接続'],
+  '最近的连接': ['Recent connections', '最近の接続'],
+  '按时间倒序，最近若干条；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。': [
+    'Newest first. Source: sing-box Clash API; collected only while the relay runs. Tap a row to build a routing rule from it.',
+    '新しい順。データ元は sing-box の Clash API（中継の稼働中のみ収集）。行をタップすると、それを元に振り分けルールを作れます。'],
+  '清空': ['Clear', 'クリア'],
+  '分流规则': ['Routing rules', '振り分けルール'],
+  '规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。': [
+    'Enforced by sing-box: block = reject, direct = bypass the VPN via cellular, VPN = force the tunnel. Evaluated in creation order.',
+    'sing-box が実行します：ブロック＝拒否、直通＝VPN を迂回してモバイル回線、VPN＝トンネルを強制。作成順に評価されます。'],
+  '还没有连接记录': ['No connections yet', '接続記録はまだありません'],
+  '还没有规则': ['No rules yet', 'ルールはまだありません'],
+  '进行中': ['Open', '進行中'],
+  '已结束': ['Closed', '終了'],
+  '已停用': ['Disabled', '無効'],
+  '无条件': ['Any', '条件なし'],
+  '新建分流规则': ['New routing rule', '振り分けルールを作成'],
+  '来自连接': ['From connection', '接続から'],
+  '动作': ['Action', '動作'],
+  '匹配条件（留空表示不限制）': ['Match (blank = any)', '一致条件（空欄＝制限なし）'],
+  '协议': ['Protocol', 'プロトコル'],
+  '精确域名': ['Exact domain', '完全一致ドメイン'],
+  '域名后缀': ['Domain suffix', 'ドメイン接尾辞'],
+  '端口': ['Port', 'ポート'],
+  '备注': ['Note', 'メモ'],
+  '保存规则': ['Save rule', 'ルールを保存'],
+  '直连': ['Direct', '直通'],
+  '拦截': ['Block', 'ブロック'],
+  '任意': ['Any', '任意'],
+  '保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。': [
+    'The relay reloads its config within a few seconds. Direct rules need a cellular interface; without one they stay inactive.',
+    '保存後、中継は数秒以内に設定を再読み込みします。直通ルールはモバイル回線が必要で、無い場合は無効のままです。'],
+  '已清空连接记录': ['Connection log cleared', '接続記録を消去しました'],
+  '规则已保存，中转会在几秒内重新加载配置': ['Rule saved; the relay reloads its config in a few seconds', 'ルールを保存しました。中継が数秒以内に再読み込みします'],
+  '已删除规则': ['Rule deleted', 'ルールを削除しました'],
+  '保存失败': ['Save failed', '保存に失敗しました'],
 };
 
 Object.assign(DICT, {

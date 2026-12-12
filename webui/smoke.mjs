@@ -129,6 +129,18 @@ console.log('中文界面:', zhOk ? '✓ 为中文' : '✗ 没有中文');
 console.log('中文日志:', zhLogOk ? '✓ 日志行已译成中文' : '✗ 日志行还是英文');
 console.log('组件日志:', tagLogOk ? '✓ 带 [vipmap] 前缀的行也译成中文' : '✗ 组件前缀行未被翻译');
 if (!zhOk || !zhLogOk || !tagLogOk) process.exitCode = 1;
+// ---- 连接页：列表渲染 + 点按生成规则表单 ----
+tabBtns[3].click();
+await new Promise((r) => setTimeout(r, 350));
+const connItems = document.querySelectorAll('.page md-list-item').length;
+const connOk = connItems >= 2;                 // 演示数据：3 条连接 + 2 条规则
+const firstConn = document.querySelector('.page md-list-item');
+if (firstConn) firstConn.click();
+await new Promise((r) => setTimeout(r, 300));
+const formOk = !!document.querySelector('.rule-grid');
+console.log('连接页:', connOk ? `✓ ${connItems} 行` : '✗ 没有连接记录');
+console.log('连接→规则:', formOk ? '✓ 点按后出现规则表单' : '✗ 没有出现表单');
+if (!connOk || !formOk) process.exitCode = 1;
 
 // ---- 配置页：放弃按钮（1.22 曾因 anyInvalid() 把三个按钮全禁用）----
 // 1.46 的 tab 顺序：状态 / 配置 / 设备 / 关于
@@ -181,7 +193,7 @@ console.log('围栏距离:', geoOk ? `✓ ${dist} m` : `✗ ${dist} m（没读�
 if (!geoOk) process.exitCode = 1;
 
 // ---- 关于页：耗电统计（1.46 起流量卡拆到「设备 / 关于」，旧 hero 卡已移除）----
-tabBtns[3].click();
+tabBtns[tabBtns.length - 1].click();   // 关于在最后（连接页在它前面）
 await new Promise((r) => setTimeout(r, 350));
 const aboutText = document.getElementById('app').textContent;
 const statsOk = /Power stats|耗电统计/.test(aboutText) && /mAh/.test(aboutText);

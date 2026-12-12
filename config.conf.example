@@ -145,6 +145,17 @@ VPN_SHARE_USB=1
 # 让客户端回落到蜂窝，避免一直断网。
 VPN_SHARE_IDLE_TEARDOWN=120
 
+# ============ 连接记录 + 分流规则 ============
+# 记录最近的连接（来源：sing-box 的 Clash API，含嗅探到的域名/端口/协议/出口/字节），
+# 在 WebUI 的「连接」页按时间倒序查看，可点一条直接生成分流规则。
+# 规则存 <模块目录>/rules.tsv，由 sing-box 执行（block=拒绝、direct=绕过 VPN 走蜂窝、
+# vpn=强制走 VPN）；没有蜂窝网卡时 direct 规则暂不生效。
+CONN_LOG=1
+# 采集间隔（秒）。只在热点中转（sb0）存在时才真正去拉数据。
+CONN_LOG_INTERVAL=3
+# 保留最近多少条连接。
+CONN_KEEP=300
+
 # ============ 热点中转（sing-box） ============
 # 客户端流量不直接塞进上游 VPN 的 tun，而是先进 sing-box 的 tun，再由 sing-box 以本机
 # socket 重新发起 —— 绕开"上游 VPN 按流归属 uid 过滤、丢弃无 uid 转发包"的问题。

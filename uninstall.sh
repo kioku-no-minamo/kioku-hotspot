@@ -28,6 +28,9 @@ if [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshar
   kill "$p" 2>/dev/null
 fi
 
+# 连接记录采集器（只读；daemon 停了之后再停，否则会被守护重新拉起）
+[ -f "$MODDIR/tools/connlog.sh" ] && sh "$MODDIR/tools/connlog.sh" stop >/dev/null 2>&1
+
 # 3) 只杀本模块的 sing-box，不能误杀用户自己的 sing-box。
 for p in $(pidof sing-box 2>/dev/null); do
   cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
