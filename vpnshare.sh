@@ -45,6 +45,7 @@ IPT="/system/bin/iptables -w 5"     # -w：撞到 xtables 锁时等 5 秒，而�
 IPT6="/system/bin/ip6tables -w 5"
 LOG=${LOG:-/data/local/tmp/auto_hotspot.log}
 STATE=/data/local/tmp/auto_hotspot.vpn          # ts|tun|tbl|dns|ifc|cfg
+PATH_NOTE=/data/local/tmp/auto_hotspot.vpn.path # 路径自检的"已告警"标记（去重）
 OFF_FLAG=/data/local/tmp/auto_hotspot.vpn.off   # 存在 => 临时关闭（重启失效）
 NETMON_DIR=/data/local/tmp/ah_net
 DNS_PID="$NETMON_DIR/dns.pid"                   # netmon 的 dnsmasq 进程号
@@ -199,6 +200,20 @@ vs_path_ok_all() {
     vs_path_ok "$i" "$2" || return 1
   done
   return 0
+}
+
+# 路径不达标但规则还在：只记一次，恢复时再记一次。
+# 这和 §7.23 是同一条原则——探测失败不等于要动手；尤其是 tunshare 接管时，
+# 重装 20500/20400/DNAT 根本治不了"隧道本身不在"，只会每轮把客户端断一次。
+vs_path_wait() {
+  [ "$(cat "$PATH_NOTE" 2>/dev/null)" = "bad" ] && return 0
+  printf 'bad' > "$PATH_NOTE" 2>/dev/null
+  vs_log "⚠ clients are not in $1 yet; keeping the current rules (the tunnel is probably reconnecting)"
+}
+vs_path_ok_note() {
+  [ -f "$PATH_NOTE" ] || return 0
+  rm -f "$PATH_NOTE" 2>/dev/null
+  vs_log "· clients are back in the tunnel"
 }
 
 # /30 对端地址（sing-box / NekoBox 这类 172.19.0.1/30 的写法）
@@ -561,6 +576,7 @@ vs_ensure() {
       # 一切正常：只刷新时间戳（不重算 DNS，省一次 dumpsys）
       printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$cur_tun" "$cur_tbl" "$cur_tblid" \
         "$cur_dns" "$cur_ifc" "$cur_cfg" "$cur_lans" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
+      vs_path_ok_note
       return 0
     fi
     why=""
@@ -571,7 +587,16 @@ vs_ensure() {
     [ "$cur_cfg" != "$(vs_cfgfp)" ] && why="$why config changed"
     [ "$cur_dns" != "$newdns" ] && why="$why dns:${cur_dns:-off}→${newdns:-off}"
     [ "$cur_lans" != "$newlans" ] && why="$why lans changed"
-    vs_path_ok_all "$ifcs" "$tun" || why="$why path check: not in tunnel"
+    if ! vs_path_ok_all "$ifcs" "$tun"; then
+      # 只有 tunshare 没接管时才把"路径不对"当成必须重下发的理由：那种情况下
+      # 20500 真的指向隧道表，重写它有可能修好。tunshare 接管时 20500 只是直连
+      # 兜底，路径不对等于"中转/上游 VPN 自己不在"，重下发只会把客户端断一次。
+      if [ -z "$why" ] && { vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:"; }; then
+        vs_path_wait "$tun"
+        return 0
+      fi
+      why="$why path check: not in tunnel"
+    fi
     vs_log "· re-applying ($tun table $tbl #$tblid, reason:${why:- state not ON})"
   fi
 
