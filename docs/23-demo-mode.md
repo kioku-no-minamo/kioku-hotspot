@@ -58,3 +58,61 @@ sh $M/webroot/api.sh demo off           # 约 25 秒后 daemon / tunshare / conn
 ```
 
 实测（1.75-dev）：`on` 后模块进程 0 个、`20450` 0 条、`table 2001` 空、`ap_up=1`；`off` 后 `alive=1 ap_up=1 clients=1 vpn_rules=4`、`20450` 恢复。
+
+## 7. 自定义演示数据（彩蛋）
+
+模块目录放一个 `demo.conf`（`/data/adb/modules/auto_hotspot/demo.conf`，权限 600），
+`DEMO_` 开头的键会覆盖内置演示数据；文件不存在 / 读不到 / 超过 64 KB，就整份退回内置默认。
+
+读取方式是用 `awk` 只挑 `DEMO_*` 行，**不会 source 这个文件**——演示配置没有理由能执行命令
+（实测在里面写 `rm -rf …` 会被直接忽略）。
+
+### 7.1 单值键
+
+| 键 | 默认 | 作用 |
+| :--- | :--- | :--- |
+| `DEMO_SSID` / `DEMO_PASS` | `Sunrise-Home` / `sunrise2026` | 热点名与密码（配置页、二维码、AP 详情都用它） |
+| `DEMO_BATT_LEVEL` / `DEMO_BATT_STATUS` / `DEMO_BATT_TEMP` | `75` / `Charging` / `31.2` | 状态页电量与温度 |
+| `DEMO_GEO_LAT` / `DEMO_GEO_LON` / `DEMO_GEO_RADIUS` | `31.230416` / `121.473701` / `200` | 围栏中心与半径（状态页距离、配置页都跟着变） |
+| `DEMO_ALIAS_IP` | `192.168.1.1` | 手机固定地址（连接页源地址、设备页网关） |
+| `DEMO_POLL` | `30` | 轮询间隔 |
+| `DEMO_VPN_IFACE` / `DEMO_VPN_RULES` | `tun0` / `3` | 状态页 VPN 接口与规则数 |
+| `DEMO_AP_IFACE` / `DEMO_AP_MAC` / `DEMO_AP_CHANNEL` / `DEMO_AP_BAND` | `ap0` / `66:49:d5:eb:ee:d4` / `6` / `2` | 热点接口、BSSID、信道、频段 |
+| `DEMO_AP_UP` / `DEMO_CLIENT_COUNT` | `1` / `2` | 热点开关状态与客户端数 |
+| `DEMO_WHITELIST` / `DEMO_MAX_CLIENTS` | `1` / `0` | 设备页白名单开关与人数上限 |
+| `DEMO_MIN_BATT` / `DEMO_MAX_BATT_TEMP` / `DEMO_MAX_SKIN_TEMP` / `DEMO_MAX_DIE_TEMP` | `50` / `45` / `55` / `90` | 配置页阈值 |
+| `DEMO_VPN_SHARE` | `auto` | 配置页自动共享 |
+
+### 7.2 列表键（第 n 条，字段用 `|` 分隔）
+
+| 键 | 格式 | 说明 |
+| :--- | :--- | :--- |
+| `DEMO_CLIENT_n` | `MAC|信号|空闲秒` | 设备页 / 客户端详情 |
+| `DEMO_CONN_n` | `域名|端口|协议|出口[|目标IP]` | 连接页（出口填 `vpn` 或 `cn`） |
+| `DEMO_RULE_n` | `动作|域名后缀|端口|协议|备注` | 规则列表（动作 `block`/`direct`/`vpn`） |
+| `DEMO_LOG_n` | 整行原文 | 日志卡（会走中/日/拉丁翻译） |
+| `DEMO_AP_n` | 整行原文 | AP 详情（给了就整段替换内置 dumpsys 样式） |
+| `DEMO_NET_n` | `cli|名字|上行|下行` 或 `dom|域名|上行|下行` 或 `sum|上行|下行` | 流量统计（设备页/关于页） |
+| `DEMO_CFG_n` | `KEY=VALUE` | 追加/覆盖配置页里的任意配置行 |
+
+### 7.3 例子
+
+```sh
+cat > /data/adb/modules/auto_hotspot/demo.conf <<'EOF'
+# 演示数据自定义
+DEMO_SSID=Coffee-Shop-WiFi
+DEMO_PASS=latte2026
+DEMO_BATT_LEVEL=88
+DEMO_GEO_LAT=35.681236
+DEMO_GEO_LON=139.767125
+DEMO_CLIENT_1=11:22:33:44:55:66|-52|42
+DEMO_CLIENT_2=77:88:99:aa:bb:cc|-58|15
+DEMO_CONN_1=www.wikipedia.org|443|tcp|vpn
+DEMO_RULE_1=block|ads.example.com|||demo rule
+DEMO_LOG_1=[09:00:00] ✓ on charger (AC), battery 88% > 50%
+DEMO_NET_1=dom|www.wikipedia.org|12000|340000
+EOF
+chmod 600 /data/adb/modules/auto_hotspot/demo.conf
+```
+
+改完不用重开管理器：关掉展示模式再打开（或下拉刷新）就会重新读取；升级模块时这个文件会被保留。

@@ -97,5 +97,18 @@ case "${1:-status}" in
   off)    demo_off ;;
   status) [ -f "$FLAG" ] && echo 1 || echo 0 ;;
   stop)   rm -f "$FLAG" "$SVC_STOP" ;;      # 开机/重启时静默清除
-  *) echo "用法: demo.sh on|off|status|stop" >&2; exit 2 ;;
+  data)
+    # 彩蛋：模块目录里的 demo.conf 可以自定义所有演示数据。
+    # 用 awk 只挑 DEMO_* 行，**不 source**——演示文件没有理由能执行命令。
+    [ -f "$MODDIR/demo.conf" ] || exit 0
+    [ "$(wc -c < "$MODDIR/demo.conf" 2>/dev/null | tr -d ' ')" -le 65536 ] 2>/dev/null || exit 0
+    awk '
+      /^[[:space:]]*#/ { next }
+      /^[[:space:]]*DEMO_[A-Z0-9_]+[[:space:]]*=/ {
+        k = $0; sub(/^[[:space:]]+/, "", k); sub(/[[:space:]]*=.*$/, "", k)
+        v = $0; sub(/^[^=]*=/, "", v); sub(/[[:space:]]+$/, "", v)
+        print k "=" v
+      }' "$MODDIR/demo.conf" 2>/dev/null
+    ;;
+  *) echo "用法: demo.sh on|off|status|stop|data" >&2; exit 2 ;;
 esac

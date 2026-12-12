@@ -130,7 +130,21 @@ async function initDemo() {
   try {
     const r = await A.apiRaw('demo', 'status');
     A.setDemo(String(r.out || '').trim() === '1');
+    if (A.isDemo()) await loadDemoData();
   } catch { /* 保持关闭 */ }
+}
+
+/** 彩蛋：把模块目录 demo.conf 里的 DEMO_* 读进来覆盖内置演示数据 */
+async function loadDemoData() {
+  try {
+    const r = await A.apiRaw('demo', 'data');
+    const map = {};
+    String(r.out || '').split('\n').forEach((line) => {
+      const m = line.match(/^\s*(DEMO_[A-Z0-9_]+)=(.*)$/);
+      if (m) map[m[1]] = m[2];
+    });
+    setDemoOverrides(map);
+  } catch { setDemoOverrides({}); }
 }
 
 /** 展示模式的开关：这是唯一必须真的下发到设备的动作 */
@@ -141,6 +155,7 @@ async function toggleDemo(on) {
     const txt = String(r.out || '').trim();
     if (r.code !== 0 || !/OK/.test(txt)) { snack(A.lastLine(r.err) || A.lastLine(txt) || '切换失败'); return; }
     A.setDemo(!!on);
+    if (on) await loadDemoData(); else setDemoOverrides({});
     S.st = null; S.dev = null; S.net = null; S.cfg = null; S.about = null;
     S.conn = ''; S.rules = ''; S.clientsData = ''; S.apText = ''; S.wifi = null;
     await refreshStatus(); await loadCfg();
@@ -1194,6 +1209,18 @@ function netDomains() {
 }
 
 function demoNet() {
+  // demo.conf 覆盖：DEMO_NET_n = cli|名字|上行|下行 / dom|域名|上行|下行 / sum|上行|下行
+  const custom = demoRows('DEMO_NET', 30);
+  if (custom.length) {
+    const out = { cli: [], dom: [], sum: [0, 0] };
+    for (const r of custom) {
+      const kind = String(r[0] || 'dom').toLowerCase();
+      if (kind === 'sum') out.sum = [+r[1] || 0, +r[2] || 0];
+      else if (kind === 'cli') out.cli.push([r[1] || '', +r[2] || 0, +r[3] || 0]);
+      else out.dom.push([r[1] || '', +r[2] || 0, +r[3] || 0]);
+    }
+    return out;
+  }
   // 故意多给几条，预览里能试到「展开全部」的折叠
   const doms = [
     ['upos-sz-mirrorcos.bilivideo.com', 3456789, 123456789],
@@ -1827,98 +1854,197 @@ function paint() {
 }
 
 /* ================================================================ 预览数据 -- */
-function demoStatus() {
-  return [
-    'alive=1', 'pid=22886', 'force=0', 'ap_up=1', 'ap=ap0', 'owned=1',
-    'clients=2', 'batt_level=75', 'batt_status=Charging', 'batt_temp=31.2',
-    'last_charge=[2026-12-01 18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
-    'last_temp=[2026-12-01 18:02:11] ✓ temps: battery 31.2℃ / skin 34.0℃ / die avg 42.0℃ (peak 45.0℃)',
-    'last_geo=[2026-12-01 18:02:11] ✓ location(gps) 31.230416,121.473701 within 42m',
-    'lastfix=' + Math.floor(Date.now() / 1000 - 90) + ' 31.230416 121.473701',
-    'alias_ip=192.168.1.1', 'poll=30', 'now=' + Math.floor(Date.now() / 1000),
-    'vpn_iface=tun0', 'vpn_rules=3', 'last_act=[2026-12-01 18:01:40] · conditions met, hotspot kept (opened by this script)',
-    'cfg_mtime=' + Math.floor(Date.now() / 1000 - 3600),
-  ].join('\n');
+/* ------------------------------------------------------- 演示数据（彩蛋） -- */
+/* 模块目录里的 demo.conf 能覆盖这里的一切（DEMO_ 开头的 key=value）。
+   文件不存在 / 读不到 / 被改坏，都退回下面这套内置默认值——它本身不含真实数据。 */
+const DEMO_OVR = {};
+
+function setDemoOverrides(map) {
+  for (const k of Object.keys(DEMO_OVR)) delete DEMO_OVR[k];
+  Object.assign(DEMO_OVR, map || {});
 }
+
+/** 取覆盖值；空串当没设 */
+function dv(key, def) {
+  const v = DEMO_OVR[key];
+  return v === undefined || String(v).trim() === '' ? def : String(v).trim();
+}
+
+/** 收集 DEMO_X_1..N，每行按 | 分字段 */
+function demoRows(prefix, max = 24) {
+  const out = [];
+  for (let i = 1; i <= max; i++) {
+    const v = DEMO_OVR[`${prefix}_${i}`];
+    if (v === undefined || String(v).trim() === '') continue;
+    out.push(String(v).split('|').map((s) => s.trim()));
+  }
+  return out;
+}
+
+/** 收集 DEMO_X_1..N 的原始整行（不切字段，给日志/AP 原文用） */
+function demoLines(prefix, max = 40) {
+  const out = [];
+  for (let i = 1; i <= max; i++) {
+    const v = DEMO_OVR[`${prefix}_${i}`];
+    if (v === undefined || String(v).trim() === '') continue;
+    out.push(String(v).trim());
+  }
+  return out;
+}
+
+/** 把 text 里 key=value 的值按 DEMO_<KEY> 覆盖（KEY 转大写） */
+function ovr(text) {
+  return String(text).split('\n').map((line) => {
+    const m = line.match(/^([A-Za-z0-9_]+)=(.*)$/);
+    if (!m) return line;
+    const v = DEMO_OVR['DEMO_' + m[1].toUpperCase()];
+    return v === undefined || String(v).trim() === '' ? line : `${m[1]}=${String(v).trim()}`;
+  }).join('\n');
+}
+
+function demoStatus() {
+  const lat = dv('DEMO_GEO_LAT', '31.230416');
+  const lon = dv('DEMO_GEO_LON', '121.473701');
+  return ovr([
+    'alive=1', 'pid=22886', 'force=0',
+    'ap_up=' + dv('DEMO_AP_UP', '1'), 'ap=' + dv('DEMO_AP_IFACE', 'ap0'), 'owned=1',
+    'clients=' + dv('DEMO_CLIENT_COUNT', '2'),
+    'batt_level=' + dv('DEMO_BATT_LEVEL', '75'),
+    'batt_status=' + dv('DEMO_BATT_STATUS', 'Charging'),
+    'batt_temp=' + dv('DEMO_BATT_TEMP', '31.2'),
+    `last_charge=[2026-12-01 18:02:11] ✓ on charger (AC), battery ${dv('DEMO_BATT_LEVEL', '75')}% > 50% (12.3W)`,
+    `last_temp=[2026-12-01 18:02:11] ✓ temps: battery ${dv('DEMO_BATT_TEMP', '31.2')}℃ / skin 34.0℃ / die avg 42.0℃ (peak 45.0℃)`,
+    `last_geo=[2026-12-01 18:02:11] ✓ location(gps) ${lat},${lon} within 42m`,
+    'lastfix=' + Math.floor(Date.now() / 1000 - 90) + ' ' + lat + ' ' + lon,
+    'alias_ip=' + dv('DEMO_ALIAS_IP', '192.168.1.1'),
+    'poll=' + dv('DEMO_POLL', '30'),
+    'now=' + Math.floor(Date.now() / 1000),
+    'vpn_iface=' + dv('DEMO_VPN_IFACE', 'tun0'),
+    'vpn_rules=' + dv('DEMO_VPN_RULES', '3'),
+    'last_act=[2026-12-01 18:01:40] · conditions met, hotspot kept (opened by this script)',
+    'cfg_mtime=' + Math.floor(Date.now() / 1000 - 3600),
+  ].join('\n'));
+}
+
 function demoDev() {
   const now = Math.floor(Date.now() / 1000);
-  // 前缀必须和 api.sh 的真实输出一致（sta= / allow= / block= / pf= / st= / bk=），
-  // 否则 parseDev 会把整行当成无效行丢掉，预览里设备列表永远是空的
-  return [
-    'whitelist=1', 'portal=1', 'portal_port=8088', 'max_clients=0',
-    'ifc=ap0', 'ap_ip=192.168.1.1',
-    '#sta', 'sta=aa:bb:cc:11:22:33|-48|120', 'sta=de:ad:be:ef:00:01|-61|8',
-    '#allow', 'allow=aa:bb:cc:11:22:33',
-    '#block', 'block=de:ad:be:ef:00:02|' + (now + 240),
-    '#pause', 'pause=de:ad:be:ef:00:01',
+  const cl = demoRows('DEMO_CLIENT', 8);
+  const stas = cl.length ? cl : [['aa:bb:cc:11:22:33', '-48', '120'], ['de:ad:be:ef:00:01', '-61', '8']];
+  const first = stas[0][0] || 'aa:bb:cc:11:22:33';
+  const second = (stas[1] && stas[1][0]) || first;
+  return ovr([
+    'whitelist=' + dv('DEMO_WHITELIST', '1'), 'portal=1', 'portal_port=8088',
+    'max_clients=' + dv('DEMO_MAX_CLIENTS', '0'),
+    'ifc=' + dv('DEMO_AP_IFACE', 'ap0'), 'ap_ip=' + dv('DEMO_ALIAS_IP', '192.168.1.1'),
+    '#sta', ...stas.map((m) => 'sta=' + [m[0], m[1] || '?', m[2] || '0'].join('|')),
+    '#allow', 'allow=' + first,
+    '#block', 'block=' + second + '|' + (now + 240),
+    '#pause', 'pause=' + second,
     '#portfwd', 'pf=1|tcp|8080|192.168.1.2|80',
     '#stats', 'st=2026-12-01|3600|3|5|120.5|38.2', 'st=2026-11-30|7200|6|4|240.1|39.0',
     '#backup', 'bk=ah_backup_20261201_1800.tar.gz|20480|' + (now - 600),
     '#portal', 'portal_line=状态: 未运行',
-  ].join('\n');
+  ].join('\n'));
 }
 
 function demoConf() {
-  return [
+  const extra = demoRows('DEMO_CFG', 24).map((r) => r.join('='));
+  return ovr([
     '# Auto Hotspot 配置', '',
-    'MIN_BATTERY_LEVEL=50', 'GEO_CENTER_LAT=31.230416', 'GEO_CENTER_LON=121.473701',
-    'GEO_RADIUS_M=200', 'POLL_INTERVAL=30', 'MAX_BATTERY_TEMP_C=45',
-    'MAX_SKIN_TEMP_C=55', 'MAX_DIE_TEMP_C=90', 'VPN_SHARE=auto',
-    'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1', 'SB_UID=0', 'SB_PATH_CHECK=1',
-  ].join('\n');
+    'HOTSPOT_SSID=' + dv('DEMO_SSID', 'Sunrise-Home'),
+    'HOTSPOT_PASSWORD=' + dv('DEMO_PASS', 'sunrise2026'),
+    'MIN_BATTERY_LEVEL=' + dv('DEMO_MIN_BATT', '50'),
+    'GEO_CENTER_LAT=' + dv('DEMO_GEO_LAT', '31.230416'),
+    'GEO_CENTER_LON=' + dv('DEMO_GEO_LON', '121.473701'),
+    'GEO_RADIUS_M=' + dv('DEMO_GEO_RADIUS', '200'),
+    'POLL_INTERVAL=' + dv('DEMO_POLL', '30'),
+    'MAX_BATTERY_TEMP_C=' + dv('DEMO_MAX_BATT_TEMP', '45'),
+    'MAX_SKIN_TEMP_C=' + dv('DEMO_MAX_SKIN_TEMP', '55'),
+    'MAX_DIE_TEMP_C=' + dv('DEMO_MAX_DIE_TEMP', '90'),
+    'VPN_SHARE=' + dv('DEMO_VPN_SHARE', 'auto'),
+    'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1',
+    'SB_UID=0', 'SB_PATH_CHECK=1',
+    ...extra,
+  ].join('\n'));
 }
-/** 预览用：3 条连接（列与 tools/connlog.sh list 一致） */
+
+/** 3 条连接（列与 tools/connlog.sh list 一致） */
 function demoConn() {
   const now = Math.floor(Date.now() / 1000);
   const iso = (ago) => new Date((now - ago) * 1000).toISOString();
+  const src = dv('DEMO_ALIAS_IP', '192.168.1.1');
+  const custom = demoRows('DEMO_CONN', 12);
+  if (custom.length) {
+    return custom.map((r, i) => [
+      'c' + (i + 1), iso(6 * (i + 1)), now - (i ? 40 : 0), src, String(40000 + i * 137),
+      r[0] || '', r[4] || ('203.0.113.' + (10 + i)), r[1] || '443', r[2] || 'tcp',
+      r[3] || 'vpn', 'default', 1200 + i * 300, 3400 + i * 800,
+      i === 0 ? 'open' : 'closed',
+    ].join('\t')).join('\n');
+  }
   const rows = [
-    ['c1', iso(4), now, '10.216.160.207', '7016', 'api.deepseek.com', '112.84.131.227', '443', 'tcp', 'cn', 'builtin cn list', 9047812, 169357, 'open'],
-    ['c2', iso(18), now, '10.216.160.207', '63698', '', '74.125.21.94', '443', 'udp', 'vpn', 'default', 6148, 5868, 'open'],
-    ['c3', iso(120), now - 95, '10.216.160.207', '8484', 'activity.windows.com', '4.145.11.36', '443', 'tcp', 'vpn', 'default', 7629, 13365, 'closed'],
+    ['c1', iso(4), now, src, '7016', 'api.deepseek.com', '112.84.131.227', '443', 'tcp', 'cn', 'builtin cn list', 9047812, 169357, 'open'],
+    ['c2', iso(18), now, src, '63698', '', '74.125.21.94', '443', 'udp', 'vpn', 'default', 6148, 5868, 'open'],
+    ['c3', iso(120), now - 95, src, '8484', 'activity.windows.com', '4.145.11.36', '443', 'tcp', 'vpn', 'default', 7629, 13365, 'closed'],
   ];
   return rows.map((r) => r.join('\t')).join('\n');
 }
 
-/** 预览用：2 条规则（列与 rules.tsv 一致） */
+/** 2 条规则（列与 rules.tsv 一致；DEMO_RULE_n = action|suffix|port|proto|note） */
 function demoRules() {
-  return [
-    ['r1', '1', 'block', '', 'ads.example.com', '', '', 'demo: block one suffix'].join('\t'),
-    ['r2', '1', 'direct', '', 'deepseek.com', '443', 'tcp', 'demo: direct deepseek'].join('\t'),
-  ].join('\n');
+  const custom = demoRows('DEMO_RULE', 12);
+  const rows = custom.length
+    ? custom.map((r, i) => ['r' + (i + 1), '1', r[0] || 'block', '', r[1] || '', r[2] || '', r[3] || '', r[4] || ''])
+    : [
+      ['r1', '1', 'block', '', 'ads.example.com', '', '', 'demo: block one suffix'],
+      ['r2', '1', 'direct', '', 'deepseek.com', '443', 'tcp', 'demo: direct deepseek'],
+    ];
+  return rows.map((r) => r.join('\t')).join('\n');
 }
 
-/** 展示模式：AP 参数原文（只用于显示，格式对齐 api.sh 的 do_ap） */
+/** AP 参数原文（DEMO_AP_n = 整行原文，给了就整段替换） */
 function demoAp() {
+  const custom = demoLines('DEMO_AP', 40);
+  if (custom.length) return custom.join('\n');
   return [
     'SoftApConfiguration:',
-    '  ssid = "Sunrise-Home"',
-    '  bssid = 66:49:d5:eb:ee:d4',
-    '  band = 2',
-    '  channel = 6',
+    `  ssid = "${dv('DEMO_SSID', 'Sunrise-Home')}"`,
+    '  bssid = ' + dv('DEMO_AP_MAC', '66:49:d5:eb:ee:d4'),
+    '  band = ' + dv('DEMO_AP_BAND', '2'),
+    '  channel = ' + dv('DEMO_AP_CHANNEL', '6'),
     '  hiddenSsid = false',
-    '  securityType = 1',
-    '  passphrase = "sunrise2026"',
+    '  securityType = ' + dv('DEMO_AP_SEC', '1'),
+    `  passphrase = "${dv('DEMO_PASS', 'sunrise2026')}"`,
     '  maxNumberOfClients = 0',
     '  shutdownTimeoutMillis = 600000',
     '  clientControl = { allowed: [] }',
   ].join('\n');
 }
 
-/** 展示模式：在线客户端原始数据（对齐 do_clients 的 sta= 15 列） */
+/** 在线客户端原文（DEMO_CLIENT_n = mac|信号|空闲秒） */
 function demoClients() {
   const now = Math.floor(Date.now() / 1000);
-  return [
-    'ifc=wlan2',
-    `sta=aa:bb:cc:11:22:33|-48|120|${12345678}|${234567890}|0|0|0|0|1|${now - 3600}|${now - 120}|1700000000|true|`,
-    `sta=de:ad:be:ef:00:01|-61|8|${456789}|${2345678}|0|0|0|0|1|${now - 900}|${now - 8}|1700000100|true|`,
-  ].join('\n');
+  const cl = demoRows('DEMO_CLIENT', 8);
+  const stas = cl.length ? cl : [['aa:bb:cc:11:22:33', '-48', '120'], ['de:ad:be:ef:00:01', '-61', '8']];
+  const lines = ['ifc=' + dv('DEMO_AP_IFACE', 'ap0')];
+  stas.forEach((m, i) => {
+    lines.push([
+      'sta=' + (m[0] || 'aa:bb:cc:11:22:33'), m[1] || '?', m[2] || '0',
+      12345678 - i * 1000, 234567890 - i * 1000, 0, 0, 0, 0, 1,
+      now - 3600 - i * 100, now - 120 - i * 10, 1700000000 + i, 'true', '',
+    ].join('|'));
+  });
+  return lines.join('\n');
 }
 
+/** 日志样例（DEMO_LOG_n = 整行原文） */
 function demoLog() {
+  const custom = demoLines('DEMO_LOG', 40);
+  if (custom.length) return custom.join('\n');
   return [
     '[18:01:40] · conditions met, hotspot kept (opened by this script)',
     '[18:01:41] · hotspot state: off',
-    '[18:02:11] ✓ on charger (AC), battery 75% > 50% (12.3W)',
+    '[18:02:11] ✓ on charger (AC), battery ' + dv('DEMO_BATT_LEVEL', '75') + '% > 50% (12.3W)',
     // 带组件前缀的行：smoke 用它验证 trLog 会剥掉 [vipmap] 再匹配规则
     '[18:02:30] [vipmap] ✓ vip: 192.168.1.2→10.203.100.207(wlan2)',
     '[18:02:52] ✗ skin temp 56.4℃ > 55℃',
