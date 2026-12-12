@@ -35,7 +35,7 @@ PC:    10.203.100.207（DHCP）
 GW:    10.203.100.86
 DNS:   192.168.1.1, 223.5.5.5
 VIP_FORWARD=1
-VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_PC_MAC=aa:bb:cc:dd:ee:ff
 VIP_ADDR=192.168.1.2
 VIP target=10.203.100.207
 lastfix=7 小时前的 GPS
@@ -259,7 +259,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/vipmap.sh stop'
 ```ini
 VIP_FORWARD=1
 VIP_ADDR=192.168.1.2
-VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_PC_MAC=aa:bb:cc:dd:ee:ff
 ```
 
 MAC→VIP：
@@ -344,7 +344,7 @@ DHCP_DNS_ADDR=192.168.1.1
 
 VIP_FORWARD=1
 VIP_ADDR=192.168.1.2
-VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_PC_MAC=aa:bb:cc:dd:ee:ff
 VIP_MAP=
 ```
 

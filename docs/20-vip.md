@@ -44,7 +44,7 @@ VIP_MAP=
 ```ini
 VIP_FORWARD=1
 VIP_ADDR=192.168.1.2
-VIP_PC_MAC=80:13:16:8d:e3:b6
+VIP_PC_MAC=aa:bb:cc:dd:ee:ff
 ```
 
 - PC 不需要静态 IP；

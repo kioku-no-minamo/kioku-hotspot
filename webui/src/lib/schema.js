@@ -86,7 +86,7 @@ export const SCHEMA = [
     { k: 'VIP_ADDR', label: '电脑固定入口 VIP', type: 'text', def: '192.168.1.2',
       hint: '给 VIP_PC_MAC 对应的电脑使用；默认 192.168.1.2。不能是 192.168.1.1。' },
     { k: 'VIP_PC_MAC', label: '电脑 MAC', type: 'text',
-      hint: '电脑网卡 MAC，例如 80:13:16:8d:e3:b6。留空则不启用电脑 VIP；改 MAC 后电脑 DHCP 地址变化会自动重定向。' },
+      hint: '电脑网卡 MAC，例如 aa:bb:cc:dd:ee:ff。留空则不启用电脑 VIP；改 MAC 后电脑 DHCP 地址变化会自动重定向。' },
     { k: 'VIP_MAP', label: 'MAC → VIP 映射', type: 'text',
       hint: '多客户端固定入口，格式 MAC=VIP，逗号分隔。例：aa:bb:cc:dd:ee:ff=192.168.1.3；客户端自身仍是 DHCP 地址，VIP 只是固定访问入口。' },
   ]},
