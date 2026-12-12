@@ -57,6 +57,8 @@ ip rule show | grep 20450               # 应为空
 sh $M/webroot/api.sh demo off           # 约 25 秒后 daemon / tunshare / connlog 全部回来
 ```
 
+回归：cd webui && node smoke-demo.mjs（静态护栏 + 启动行为断言；把 bug 塞回去会立刻报错）。
+
 实测（1.75-dev）：`on` 后模块进程 0 个、`20450` 0 条、`table 2001` 空、`ap_up=1`；`off` 后 `alive=1 ap_up=1 clients=1 vpn_rules=4`、`20450` 恢复。
 
 ## 7. 自定义演示数据（彩蛋）

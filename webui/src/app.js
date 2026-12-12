@@ -149,7 +149,9 @@ async function loadDemoData() {
 
 /** 展示模式的开关：这是唯一必须真的下发到设备的动作 */
 async function toggleDemo(on) {
-  if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
+  // 注意：这里不能用 A.isDemo() 拦——展示模式开着时它一定为 true，
+  // 那样开关会把自己锁死（实测点了只弹「展示模式：操作已跳过」）。
+  if (!inManager) return snack('预览模式，不执行');
   await act(async () => {
     const r = await A.apiRaw('demo', on ? 'on' : 'off');
     const txt = String(r.out || '').trim();
