@@ -26,7 +26,7 @@
 | 状态 | 标志文件 `/data/local/tmp/ah_demo`（存在 = 开启） |
 | 停功能 | `tools/demo.sh on`：先写 `/data/local/tmp/auto_hotspot.service.stop` 挡住 `service.sh` 的父循环，再按 `uninstall.sh` 的验证过的顺序停监督树 → daemon → tunshare → sing-box → DNS 代理 → VIP，最后撤 `20450`/`2001`/`12550` |
 | 停不干净怎么办 | 只信 pid 文件会漏（多代进程互相拉起），所以额外按 `cmdline` 扫 `/proc` 反复清 8 轮，直到一个不剩 |
-| 恢复 | `tools/demo.sh off`：清标志 + 重新拉起 `service.sh` 与 `restart.sh`，daemon 再把中转/稳定性树/采集器带起来 |
+| 恢复 | `tools/demo.sh off`：清标志 + 把 `service.sh` 与 `restart.sh` 都放到后台拉起，然后**最多等 20 秒** daemon 出现就返回，不无条件等 `restart.sh` 退出（它曾因 netwatch 落成前台而挂死，把开关和 ssh 一起拖住 15 小时） |
 | 自动退出 | `service.sh` 与 `tools/restart.sh` 启动时 `rm -f /data/local/tmp/ah_demo` |
 | 界面假数据 | WebUI 的每个加载函数本来就有「预览模式」分支（无管理器时用），展示模式直接复用同一套 `demo*` 数据；**读**根本不发请求，**写**在 `api.js` 里统一返回成功（只有 `demo` 子命令真的下发） |
 
