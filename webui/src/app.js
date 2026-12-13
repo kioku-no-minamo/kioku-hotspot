@@ -1843,7 +1843,7 @@ function paint() {
   render(html`
     <div class="app-root ${barOpen ? 'has-savebar' : ''}">
       ${topBar()}
-      <div class="page-scroller">${VIEWS[S.tab]()}${eggCard()}</div>
+      <div class="page-scroller"><div class="page ${S.tab === 'cfg' ? 'cfg-page' : ''}">${VIEWS[S.tab]()}${eggCard()}</div></div>
       ${bottomNav()}
       ${saveBar()}
       ${busyOverlay()}

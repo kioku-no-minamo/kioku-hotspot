@@ -1179,7 +1179,7 @@ failopen=0`),U.events=`${Math.floor(Date.now()/1e3)-120}|stability_start|\n${Mat
     </div>`}var Qs={status:Bo,cfg:$o,dev:es,conn:Zs,about:gs};function Q(){let e=document.getElementById(`app`);$e(_`
     <div class="app-root ${U.tab===`cfg`&&Object.keys(U.edits).length>0?`has-savebar`:``}">
       ${Ds()}
-      <div class="page-scroller">${Qs[U.tab]()}${Es()}</div>
+      <div class="page-scroller"><div class="page ${U.tab===`cfg`?`cfg-page`:``}">${Qs[U.tab]()}${Es()}</div></div>
       ${ks()}
       ${Ms()}
       ${js()}

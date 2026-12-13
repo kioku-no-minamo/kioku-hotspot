@@ -393,3 +393,47 @@ md-list-item .badge { margin-right: 8px; }
 .card.hero .hero-cell .k { opacity: .75; }
 .card.hero .hero-cell .v { font-size: var(--fs-headline); line-height: var(--lh-headline); }
 .card.hero md-icon-button { color: inherit; }
+/* ===========================================================================
+   宽屏适配（平板 / 横屏）
+   底栏在 ≥600px 变成左侧导航栏（同一个 DOM，只换排布），内容右移并加宽；
+   配置页在「够宽且够高」的屏幕上走双列（横屏手机高度不足，保持单列）。
+   =========================================================================== */
+:root { --rail-width: 88px; }
+
+@media (min-width: 600px) {
+  .app-root { padding-left: calc(var(--rail-width) + var(--left-inset)); }
+
+  .bottom-nav {
+    top: 0; right: auto; bottom: 0;
+    width: calc(var(--rail-width) + var(--left-inset));
+    height: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: calc(var(--top-inset) + 16px) 8px calc(var(--bottom-inset) + 12px);
+    border-right: 1px solid var(--md-sys-color-outline-variant);
+  }
+  .nav-tab { flex: 0 0 auto; width: 100%; height: 56px; }
+  .nav-tab .icon-pill { width: 40px; }
+
+  /* 没有底栏了：底部只留安全区；保存栏/提示条要跟着让出左侧导航栏 */
+  .page-scroller { padding-bottom: calc(24px + var(--bottom-inset)); }
+  .has-savebar .page-scroller { padding-bottom: calc(24px + var(--bottom-inset) + 72px); }
+  .savebar {
+    left: calc(var(--rail-width) + var(--left-inset));
+    bottom: calc(var(--bottom-inset) + var(--kb-inset, 0px));
+  }
+  .snackbar-host { bottom: calc(var(--bottom-inset) + var(--kb-inset, 0px) + 90px); }
+}
+
+@media (min-width: 900px) {
+  .page-scroller { max-width: 1000px; }
+  .top-bar h1 { font-size: var(--fs-headline); }
+}
+
+/* 双列只给平板：横屏手机（高度 < 600px）保持单列，否则每列太窄 */
+@media (min-width: 900px) and (min-height: 600px) {
+  .cfg-page { column-count: 2; column-gap: var(--space-3); }
+  .cfg-page > * { break-inside: avoid; }
+}

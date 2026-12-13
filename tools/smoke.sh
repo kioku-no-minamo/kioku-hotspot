@@ -100,6 +100,14 @@ else
   bad "还有 $pipe_bad 处提前退出的 grep -q 管道，写端可能被互等"
 fi
 
+# 宽屏适配：底栏在 ≥600px 要变成左侧导航栏，样式表里必须有这条媒体查询
+wide_css=$(ls "$ROOT"/webroot/assets/style-*.css 2>/dev/null | head -1)
+if [ -n "$wide_css" ] && grep -q 'min-width:600px' "$wide_css" && grep -q -- '--rail-width' "$wide_css"; then
+  ok "宽屏媒体查询在（底部导航栏 → 侧边导航栏）"
+else
+  bad "样式里缺少宽屏媒体查询（平板/横屏会挤成手机布局）"
+fi
+
 for b in /system/bin/iptables /system/bin/ip; do
   [ -x "$b" ] && ok "$b" || bad "缺 $b（模块运行时依赖）"
 done
