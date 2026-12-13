@@ -502,9 +502,15 @@ path_gate() {
       hwhy=$(sed -n 's/^why=//p' "$HEALTH" 2>/dev/null | tail -1)
       # stabilityd 可能因 sing-box/TUN 异常写了 FAILOPEN，但健康文件仍是旧 up；
       # 只信 fail-open 标记，立即暂停，避免把客户端继续塞进死路径。
+      # 但标记必须配一个**新鲜的**健康文件才作数：stabilityd 自己卡死时没人会清它，
+      # 那会把客户端永久钉在直连上（实测：健康文件停在 21 分钟前，PC 打不开 YouTube）。
       if [ -f "$FAILOPEN" ] && [ -n "$hstate" ] && [ "$hstate" != "absent" ]; then
-        PAUSE_WHY="stabilityd fail-open 标记存在（$hstate）"
-        return 1
+        if [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le "${FAILOPEN_MAX_AGE:-90}" ]; then
+          PAUSE_WHY="stabilityd fail-open 标记存在（$hstate）"
+          return 1
+        fi
+        rm -f "$FAILOPEN"
+        log "⚠ fail-open marker was stale ($(( $(date +%s) - ${hts:-0} ))s, stabilityd not running?); ignored"
       fi
       if [ -n "$hstate" ] && [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le 10 ]; then
         case "$hstate" in

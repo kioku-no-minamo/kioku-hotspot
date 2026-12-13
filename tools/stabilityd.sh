@@ -171,12 +171,20 @@ singbox_api_alive() {
   [ "$SB_API_OK" = 1 ]
 }
 dns5353_alive() {
-  local p
+  local p cmd
   p=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null)
-  pid_alive "$p" dnsmasq && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
-    | grep -q -- "--port=5353" \
-    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--listen-address=$ALIAS" \
-    && { command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ':5353 ' || grep -qi ':14F1 ' /proc/net/udp 2>/dev/null; }
+  pid_alive "$p" dnsmasq || return 1
+  # 不要写成 `tr … | grep -q`：5353 的 dnsmasq 命令行有 4KB 多（几百个 --server=），
+  # 这种「写端 tr、读端 grep -q」的组合在实测里会互相等死——stabilityd 因此整个
+  # 主循环停摆过一次（健康文件 21 分钟不更新，fail-open 标记再也没人清）。
+  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  case "$cmd" in *"--port=5353"*) ;; *) return 1 ;; esac
+  case "$cmd" in *"--listen-address=$ALIAS"*) ;; *) return 1 ;; esac
+  if command -v ss >/dev/null 2>&1; then
+    ss -lun 2>/dev/null | grep -q ':5353 '
+  else
+    grep -qi ':14F1 ' /proc/net/udp 2>/dev/null
+  fi
 }
 # 5353 只允许一个实例：优先保留带 --server=/... 国内分流的 netmon 实例，
 # 杀掉 stabilityd 直补的旧实例（旧实例可能还指着已断开的 Astrill DNS）。
