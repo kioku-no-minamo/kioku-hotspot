@@ -82,13 +82,25 @@ demo_on() {
 demo_off() {
   rm -f "$FLAG" "$SVC_STOP"
   log "demo mode off: restoring module functions"
-  # 先把父监督拉回来，再用 restart.sh 立刻把 daemon / 中转 / netwatch 起起来
-  [ -f "$MODDIR/service.sh" ] && setsid sh "$MODDIR/service.sh" </dev/null >/dev/null 2>&1 &
+  # 先把父监督拉回来，再用 restart.sh 立刻把 daemon / 中转 / netwatch 起起来。
+  # 两个都放后台：restart.sh 万一自己卡住，也不能把开关和调用它的会话拖死
+  # （曾经因为 netwatch 落成前台，restart.sh 和 demo.sh off 一起挂了 15 小时）。
+  if [ -f "$MODDIR/service.sh" ]; then
+    setsid sh "$MODDIR/service.sh" </dev/null >/dev/null 2>&1 &
+  fi
   if [ -f "$MODDIR/tools/restart.sh" ]; then
-    sh "$MODDIR/tools/restart.sh" >/dev/null 2>&1
+    setsid sh "$MODDIR/tools/restart.sh" </dev/null >/dev/null 2>&1 &
   else
     setsid "$MODDIR/daemon.sh" </dev/null >/dev/null 2>&1 &
   fi
+  # 只等到 daemon 出现为止（最多 20 秒），不无条件等 restart.sh 退出
+  i=0
+  while [ "$i" -lt 40 ]; do
+    p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
+    if [ -n "$p" ] && [ -d "/proc/$p" ]; then break; fi
+    sleep 0.5
+    i=$((i + 1))
+  done
   echo OK
 }
 

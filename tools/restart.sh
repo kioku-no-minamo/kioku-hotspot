@@ -59,9 +59,15 @@ while [ "$i" -lt 40 ]; do
   i=$((i+1))
 done
 if is_daemon "$NEW"; then
-  [ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
+  # 别写成 `[ -x … ] && setsid … &`：&& 和 & 的优先级在 mksh 里容易读错，
+  # 一旦 netwatch（常驻循环）落成前台，restart.sh 会永远不返回，
+  # 进而把 demo.sh off 和调用它的 ssh 会话一起挂死（实测挂过 15 小时）。
+  if [ -x "$MODDIR/tools/netwatch.sh" ]; then
+    setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
+  fi
   echo "已启动，PID $NEW"
 else
   echo "启动失败，请查看 /data/local/tmp/auto_hotspot.log"
   exit 1
 fi
+exit 0
