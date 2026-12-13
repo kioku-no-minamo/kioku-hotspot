@@ -88,6 +88,18 @@ if [ -f "$ROOT/webroot/index.html" ]; then
   fi
 fi
 
+# 管道卫生：`… | grep -q` 的读端会提前退出，写端大（4KB+ cmdline、dumpsys、pm list）
+# 时可能在真机上互等——stabilityd 因此停摆过 21 分钟，客户端被永久钉在直连。
+# 统一用 case 匹配（或读文件），见 docs/24-pipe-sweep.md。
+# 允许 -x / -E：写端是 echo/printf 的单次小写入，塞得进管道缓冲，不会互等。
+pipe_bad=$(grep -hE '\|[[:space:]]*grep -[a-zA-Z]*q' "$ROOT"/*.sh "$ROOT"/tools/*.sh "$ROOT"/webroot/*.sh 2>/dev/null \
+  | grep -vE '\|[[:space:]]*grep -[a-zA-Z]*[xE]' | grep -vE '^[[:space:]]*#' | wc -l | tr -d ' ')
+if [ "$pipe_bad" = 0 ]; then
+  ok "没有提前退出的 grep -q 管道（统一用 case 匹配）"
+else
+  bad "还有 $pipe_bad 处提前退出的 grep -q 管道，写端可能被互等"
+fi
+
 for b in /system/bin/iptables /system/bin/ip; do
   [ -x "$b" ] && ok "$b" || bad "缺 $b（模块运行时依赖）"
 done
@@ -104,7 +116,7 @@ if [ "$LIVE" = "1" ]; then
     DPID=""
     if [ -f "$PIDF" ]; then DPID=$(cat "$PIDF" 2>/dev/null); fi
     if [ -n "$DPID" ] && kill -0 "$DPID" 2>/dev/null \
-       && tr '\0' ' ' < "/proc/$DPID/cmdline" 2>/dev/null | grep -q 'daemon.sh'; then
+       && case "$(tr '\0' ' ' < "/proc/$DPID/cmdline" 2>/dev/null)" in *'daemon.sh'*) true;; *) false;; esac; then
       ok "守护运行中 pid=$DPID"
     else
       bad "守护没在跑（pid 文件: ${DPID:-空}）"
@@ -125,11 +137,11 @@ if [ "$LIVE" = "1" ]; then
           p=""
           [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
           if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
-             && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'dnsmasq'; then
+             && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'dnsmasq'*) true;; *) false;; esac; then
             ok "dns.pid → dnsmasq (pid=$p)"
             port_hex=$(printf '%04X' 5353)
             if command -v ss >/dev/null 2>&1; then
-              ss -lun 2>/dev/null | grep -q ':5353 ' && ok "5353 正在监听" || bad "5353 没有监听（客户端 DNS 会被黑洞）"
+case "$(ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac && ok "5353 正在监听" || bad "5353 没有监听（客户端 DNS 会被黑洞）"
             elif grep -qi ":$port_hex " /proc/net/udp 2>/dev/null; then
               ok "5353 正在监听"
             else
@@ -156,14 +168,14 @@ if [ "$LIVE" = "1" ]; then
     # stabilityd：1 秒守护 + 蜂窝 DNS 备用实例
     sp=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
     if [ -n "$sp" ] && [ -d "/proc/$sp" ] \
-       && tr '\0' ' ' < "/proc/$sp/cmdline" 2>/dev/null | grep -q stabilityd; then
+       && case "$(tr '\0' ' ' < "/proc/$sp/cmdline" 2>/dev/null)" in *"stabilityd"*) true;; *) false;; esac; then
       ok "stabilityd 运行中 (pid=$sp)"
     else
       warn "stabilityd 未运行（1 秒级 fail-open 不可用）"
     fi
     cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
     if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
-       && tr '\0' ' ' < "/proc/$cp/cmdline" 2>/dev/null | grep -q 'port=5354'; then
+       && case "$(tr '\0' ' ' < "/proc/$cp/cmdline" 2>/dev/null)" in *'port=5354'*) true;; *) false;; esac; then
       ok "DNS 备用实例 5354 运行中"
       a=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
       sleep 1
@@ -186,15 +198,15 @@ if [ "$LIVE" = "1" ]; then
       warn "缺 vpn.health（stabilityd 可能未运行）"
     fi
 
-    if iptables -t nat -S PREROUTING 2>/dev/null | grep -qF -- '--comment autohs-vpn'; then
+    if case "$(iptables -t nat -S PREROUTING 2>/dev/null)" in *'--comment autohs-vpn'*) true;; *) false;; esac; then
       ok "VPN 共享规则存在"
-      ip rule 2>/dev/null | grep -q '^20400:' && ok "ip rule 20400（LAN 例外）" || warn "缺 ip rule 20400"
+case "$(ip rule 2>/dev/null)" in *"20400:"*) true;; *) false;; esac && ok "ip rule 20400（LAN 例外）" || warn "缺 ip rule 20400"
       if [ -f /data/local/tmp/tunshare.failopen ]; then
         warn "VPN 数据面假死：fail-open 生效（客户端直连 + DNS 兜底）"
       fi
-      ip rule 2>/dev/null | grep -q '^20450:' && ok "ip rule 20450（进 tunshare）" || warn "缺 ip rule 20450（fail-open 或未接管）"
+case "$(ip rule 2>/dev/null)" in *"20450:"*) true;; *) false;; esac && ok "ip rule 20450（进 tunshare）" || warn "缺 ip rule 20450（fail-open 或未接管）"
       if ip link 2>/dev/null | grep -qE ': (tun|wg|ppp|tap)[0-9a-zA-Z_]*:'; then
-        ip rule 2>/dev/null | grep -q '^20500:' && ok "ip rule 20500（兜底/进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
+case "$(ip rule 2>/dev/null)" in *"20500:"*) true;; *) false;; esac && ok "ip rule 20500（兜底/进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
       else
         # VPN 未连接时 20500 本来就不该在；客户端由 tunshare/直连兜底
         warn "VPN 未连接：20500 未下发（客户端走直连）"

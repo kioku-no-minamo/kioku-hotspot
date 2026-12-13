@@ -21,10 +21,10 @@ if [ -f "$MODDIR/tools/killdaemon.sh" ]; then
   sh "$MODDIR/tools/killdaemon.sh" >/dev/null 2>&1
 else
   p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
-  [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh' && kill "$p" 2>/dev/null
+  [ -n "$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && kill "$p" 2>/dev/null
 fi
 p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
-if [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare; then
+if [ -n "$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
   kill "$p" 2>/dev/null
 fi
 

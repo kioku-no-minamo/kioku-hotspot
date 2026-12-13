@@ -4,7 +4,7 @@ PIDF=/data/local/tmp/auto_hotspot.pid
 echo "== 实例 =="
 PID=$(cat "$PIDF" 2>/dev/null)
 if [ -n "$PID" ] && [ -d "/proc/$PID" ] \
-   && tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; then
+   && case "$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac; then
   echo "运行中，PID $PID"
 else
   echo "未运行"

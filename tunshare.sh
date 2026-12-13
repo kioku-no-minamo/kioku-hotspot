@@ -64,14 +64,14 @@ tunshare_proc_running() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}
     [ "$p" = "$$" ] && continue
-    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'auto_hotspot/tunshare.sh' && return 0
+    case "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" in *'auto_hotspot/tunshare.sh'*) true;; *) false;; esac && return 0
   done
   return 1
 }
 if ! mkdir "$LOCKDIR" 2>/dev/null; then
   sleep 1
   old=$(cat "$PIDF" 2>/dev/null)
-  if tunshare_proc_running || { [ -n "$old" ] && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q tunshare; }; then
+  if tunshare_proc_running || { [ -n "$old" ] && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; }; then
     exit 0
   fi
   rm -rf "$LOCKDIR"
@@ -241,7 +241,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 share_ifaces() {
@@ -281,8 +281,8 @@ cell_iface() {
   local i
   for i in $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 \
              | grep -E '^(rmnet|ccmni|wwan|pdp|seth)[0-9_]*$'); do
-    ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' || continue
-    ip route show table "$i" 2>/dev/null | grep -q '^default' && { echo "$i"; return 0; }
+case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac || continue
+case "$(ip route show table "$i" 2>/dev/null)" in *"default"*) true;; *) false;; esac && { echo "$i"; return 0; }
   done
   ip route show table all 2>/dev/null \
     | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(rmnet|ccmni|wwan|pdp)/) { print $(i+1); exit } }'
@@ -385,7 +385,7 @@ apply_rules() {
   ip route replace table $TABLE 128.0.0.0/1 dev sb0 2>/dev/null
   local i
   for i in $IFACES; do
-    ip rule 2>/dev/null | grep -q "iif $i lookup $TABLE" \
+case "$(ip rule 2>/dev/null)" in *"iif $i lookup $TABLE"*) true;; *) false;; esac \
       || { ip rule add pref $PREF from all iif "$i" lookup $TABLE; log "ip rule $PREF installed (iif $i)"; }
     iptables -w 5 -C FORWARD -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT 2>/dev/null \
       || iptables -w 5 -I FORWARD 1 -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT
@@ -403,7 +403,7 @@ apply_rules() {
 
 clear_rules() {
   local had=0 line i
-  ip rule 2>/dev/null | grep -q "^$PREF:" && had=1
+case "$(ip rule 2>/dev/null)" in *"$PREF:"*) true;; *) false;; esac && had=1
   while ip rule del pref $PREF 2>/dev/null; do :; done
   [ "$had" = 1 ] && log "ip rule $PREF removed"
   ip route flush table $TABLE 2>/dev/null
@@ -424,7 +424,7 @@ set_failopen() {
   local cell
   [ -f "$FAILOPEN" ] && return 0
   cell=$(cell_iface)
-  if [ -n "$cell" ] && ip route show table "$cell" 2>/dev/null | grep -q '^default'; then
+  if [ -n "$cell" ] && case "$(ip route show table "$cell" 2>/dev/null)" in *"default"*) true;; *) false;; esac; then
     ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
     if ip rule add pref $PREF_DNS_FALLBACK to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
       printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN"

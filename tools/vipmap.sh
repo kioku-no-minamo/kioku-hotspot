@@ -56,7 +56,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 vip_iface() {

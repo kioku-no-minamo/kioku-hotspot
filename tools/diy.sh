@@ -64,7 +64,7 @@ frame_ap() {
 ap_channels() {
   local n
   for n in $(iw dev 2>/dev/null | awk '/Interface/{print $2}'); do
-    iw dev "$n" info 2>/dev/null | grep -q '^	*type AP' || continue
+    case "$(iw dev "$n" info 2>/dev/null)" in *"type AP"*) ;; *) continue ;; esac
     iw dev "$n" info 2>/dev/null | sed -n 's/.*channel \([0-9][0-9]*\).*/\1/p' | head -1
   done
 }
@@ -230,7 +230,7 @@ do_on() {
   rm -f "$HAP_PID"
   "$HAPD" -B -g "$W/global" -P "$HAP_PID" "$HAP_CONF" >/dev/null 2>&1
   sleep 3
-  if ! iw dev "$IFC" info 2>/dev/null | grep -q 'ssid'; then
+  if ! case "$(iw dev "$IFC" info 2>/dev/null)" in *'ssid'*) true;; *) false;; esac; then
     say "✗ hostapd did not bring the AP up (channel $ch may be taken)"
     log "✗ hostapd failed on channel $ch"
     p=$(cat "$HAP_PID" 2>/dev/null); [ -n "$p" ] && kill "$p" 2>/dev/null

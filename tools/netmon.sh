@@ -65,7 +65,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 # DNS 代理优先挂 AP；AP 不在时挂第一个有 IPv4 的 USB 共享接口。
@@ -289,16 +289,16 @@ dns_flush_rules() {
 # 把客户端 DNS DNAT 到这个没人监听的端口 —— 表现就是「热点能连，但没有网」。
 # 用 /proc/<pid>/cmdline 核对它确实是我们的 dnsmasq（root 能读别人的 cmdline）。
 dns_alive() {
-  local p
+  local p cmd
   [ -f "$DNSPID" ] || return 1
   p=$(cat "$DNSPID" 2>/dev/null)
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
-  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null \
-    | grep -q -- "dnsmasq.*--port=$NETMON_DNS_PORT" || return 1
+  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
   # 进程活着不等于在监听：dnsmasq 可能卡在 bind/初始化。
   if command -v ss >/dev/null 2>&1; then
-    ss -lun 2>/dev/null | grep -q ":$NETMON_DNS_PORT "
+case "$(ss -lun 2>/dev/null)" in *":$NETMON_DNS_PORT "*) true;; *) false;; esac
   else
     port_hex=$(printf '%04X' "$NETMON_DNS_PORT")
     grep -qi ":$port_hex " /proc/net/udp 2>/dev/null

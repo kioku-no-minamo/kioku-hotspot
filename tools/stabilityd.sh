@@ -111,7 +111,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 share_ifaces() {
@@ -128,20 +128,20 @@ cell_iface() {
   local i
   for i in $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 \
              | grep -E '^(rmnet|ccmni|wwan|pdp|seth)[0-9_]*$'); do
-    ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' || continue
-    ip route show table "$i" 2>/dev/null | grep -q '^default' && { echo "$i"; return 0; }
+case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac || continue
+case "$(ip route show table "$i" 2>/dev/null)" in *"default"*) true;; *) false;; esac && { echo "$i"; return 0; }
   done
   ip route show table all 2>/dev/null \
     | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(rmnet|ccmni|wwan|pdp)/) { print $(i+1); exit } }'
 }
-alias_up() { ip -4 addr show 2>/dev/null | grep -q "inet $ALIAS/"; }
+alias_up() { case "$(ip -4 addr show 2>/dev/null)" in *"inet $ALIAS/"*) true;; *) false;; esac; }
 
 # ---------------- 进程 ----------------
 pid_alive() {
   local p="$1" sig="${2:-}"
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
   [ -z "$sig" ] && return 0
-  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "$sig"
+case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"$sig"*) true;; *) false;; esac
 }
 tunshare_alive() {
   pid_alive "$(cat /data/local/tmp/tunshare.pid 2>/dev/null)" tunshare
@@ -181,7 +181,7 @@ dns5353_alive() {
   case "$cmd" in *"--port=5353"*) ;; *) return 1 ;; esac
   case "$cmd" in *"--listen-address=$ALIAS"*) ;; *) return 1 ;; esac
   if command -v ss >/dev/null 2>&1; then
-    ss -lun 2>/dev/null | grep -q ':5353 '
+case "$(    ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac
   else
     grep -qi ':14F1 ' /proc/net/udp 2>/dev/null
   fi
@@ -191,12 +191,12 @@ dns5353_alive() {
 dns5353_dedupe() {
   local p keep="" list=""
   for p in $(pidof dnsmasq 2>/dev/null); do
-    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--port=5353" && list="$list $p"
+    case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"--port=5353"*) true;; *) false;; esac && list="$list $p"
   done
   set -- $list
   [ $# -le 1 ] && return 0
   for p in "$@"; do
-    if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--server=/"; then
+    if case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"--server=/"*) true;; *) false;; esac; then
       keep=$p; break
     fi
   done
@@ -210,7 +210,7 @@ dns5353_dedupe() {
 }
 dns_cell_alive() {
   pid_alive "$(cat "$CELLPID" 2>/dev/null)" dnsmasq \
-    && tr '\0' ' ' < "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null | grep -q -- "--port=$CELLPORT"
+    && case "$(tr '\0' ' ' < "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null)" in *"--port=$CELLPORT"*) true;; *) false;; esac
 }
 
 # ---------------- DNS 备用实例 ----------------
@@ -275,12 +275,12 @@ cell_cpu_guard() {
 ensure_fallback_rule() {
   local cell
   cell=$(cell_iface)
-  if [ -z "$cell" ] || ! ip route show table "$cell" 2>/dev/null | grep -q '^default'; then
+  if [ -z "$cell" ] || ! case "$(ip route show table "$cell" 2>/dev/null)" in *"default"*) true;; *) false;; esac; then
     [ "$FB_RULE_WARNED" = 1 ] || { log "! no cellular default-route table; DNS fallback rule not installed"; FB_RULE_WARNED=1; }
     return 1
   fi
   FB_RULE_WARNED=0
-  ip rule 2>/dev/null | grep -q "to $DNS_FALLBACK lookup $cell" && return 0
+case "$(ip rule 2>/dev/null)" in *"to $DNS_FALLBACK lookup $cell"*) true;; *) false;; esac && return 0
   ip rule del pref $PREF_FB 2>/dev/null
   if ip rule add pref $PREF_FB to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
     log "DNS fallback policy: $DNS_FALLBACK via $cell (pref $PREF_FB)"

@@ -122,7 +122,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 
@@ -175,10 +175,10 @@ tunshare_guard() {
   local p
   p=$(cat "$TUNSHARE_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare; then
+     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
     return 0
   fi
-  if ip rule 2>/dev/null | grep -q '^20450:'; then
+  if case "$(ip rule 2>/dev/null)" in *"20450:"*) true;; *) false;; esac; then
     while ip rule del pref 20450 2>/dev/null; do :; done
     ip route flush table 2001 2>/dev/null
     # tunshare 不在时 20500 可能还指向 tun0；Astrill 会丢弃无 uid 的转发包，
@@ -201,7 +201,7 @@ proxyka_guard() {
   [ -x "$PROXY_KA_SH" ] || return 0
   p=$(cat "$PROXY_KA_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q proxy_keepalive; then
+     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$PROXY_KA_SH" </dev/null >/dev/null 2>&1 &
@@ -213,7 +213,7 @@ stabilityd_guard() {
   local p
   p=$(cat "$STABILITY_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd-guard; then
+     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"stabilityd-guard"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$STABILITY_SH" </dev/null >/dev/null 2>&1 &
@@ -229,7 +229,7 @@ connlog_guard() {
   local p
   p=$(cat /data/local/tmp/ah_conn/connlog.pid 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q connlog; then
+     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"connlog"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$CONNLOG_SH" start </dev/null >/dev/null 2>&1 &
@@ -327,7 +327,7 @@ apply_alias() {
   fi
   rm -f "$ALIAS_SKIP"
 
-  if ip addr show dev "$ifc" 2>/dev/null | grep -q "inet ${PHONE_ALIAS_IP}/"; then
+  if case "$(ip addr show dev "$ifc" 2>/dev/null)" in *"inet ${PHONE_ALIAS_IP}/"*) true;; *) false;; esac; then
     echo "$PHONE_ALIAS_IP" > "$ALIAS_STATE"
     ip route replace "$(net24 "$PHONE_ALIAS_IP")" dev "$ifc" table local_network 2>/dev/null
     return 0
@@ -1043,7 +1043,7 @@ daemon_proc_running() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}
     [ "$p" = "$$" ] && continue
-    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh' && return 0
+    case "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && return 0
   done
   return 1
 }
@@ -1052,7 +1052,7 @@ if ! mkdir "$LOCKDIR" 2>/dev/null; then
   sleep 1
   OLD=$(cat "$LOCK" 2>/dev/null)
   case "$OLD" in ''|*[!0-9]*) OLD="" ;; esac
-  if daemon_proc_running || { [ -n "$OLD" ] && tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; }; then
+  if daemon_proc_running || { [ -n "$OLD" ] && case "$(tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac; }; then
     log "daemon already running (PID ${OLD:-?}), this instance exits"
     exit 0
   fi

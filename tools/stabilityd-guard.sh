@@ -25,7 +25,7 @@ spawn() {
 alive() {
   local p="$1"
   [ -n "$p" ] && [ -d "/proc/$p" ] \
-    && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q stabilityd-super
+    && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"stabilityd-super"*) true;; *) false;; esac
 }
 
 if [ "${1:-}" = "stop" ]; then
@@ -40,7 +40,7 @@ if [ "${1:-}" = "stop" ]; then
   for d in /proc/[0-9]*; do
     q=${d#/proc/}
     [ "$q" = "$$" ] && continue
-    tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'stabilityd-guard\.sh' && kill "$q" 2>/dev/null
+    case "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" in *'stabilityd-guard.sh'*) true;; *) false;; esac && kill "$q" 2>/dev/null
   done
   rm -rf "$PIDF" "$LOCKD"
   log "stopped"
@@ -52,7 +52,7 @@ if ! mkdir "$LOCKD" 2>/dev/null; then
   sleep 1
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q stabilityd-guard; then
+     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"stabilityd-guard"*) true;; *) false;; esac; then
     exit 0
   fi
   rm -rf "$LOCKD"

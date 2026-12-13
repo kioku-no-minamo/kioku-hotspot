@@ -65,7 +65,7 @@ do_status() {
   # ---- 守护 ----
   pid=$(num "$(cat "$T/auto_hotspot.pid" 2>/dev/null)" "")
   if [ -n "$pid" ] && [ -d "/proc/$pid" ] \
-     && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'; then
+     && case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac; then
     kv alive 1
   else
     kv alive 0; pid=""
@@ -406,7 +406,7 @@ do_avail() {
   p=$(cat "$T/tunshare.pid" 2>/dev/null)
   alive=0
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare; then
+     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
     alive=1
   fi
   ifcs=$(/system/bin/ip rule 2>/dev/null \

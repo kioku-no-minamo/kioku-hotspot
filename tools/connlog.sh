@@ -118,7 +118,7 @@ tick() {
 alive() {
   local p
   p=$(cat "$PIDF" 2>/dev/null)
-  [ -n "$p" ] && [ -d "/proc/$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'connlog\.sh'
+  [ -n "$p" ] && [ -d "/proc/$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'connlog.sh'*) true;; *) false;; esac
 }
 
 case "${1:-list}" in

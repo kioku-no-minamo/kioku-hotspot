@@ -29,7 +29,7 @@ case "$LNG" in zh|ja|en) ;; *) LNG=en ;; esac
 sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
 [ "$NOTIFY" = "1" ] || exit 0
-pm list packages "$PKG" 2>/dev/null | grep -q "$PKG" || exit 0
+case "$(pm list packages "$PKG" 2>/dev/null)" in *"$PKG"*) true;; *) false;; esac || exit 0
 
 # ---- 读状态 ----
 st=$(sh "$MODDIR/webroot/api.sh" status 2>/dev/null)

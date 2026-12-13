@@ -88,7 +88,7 @@ vs_usb_ifaces() {
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
         [ -n "$i" ] || continue
-        $IP -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+case "$($IP -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 
@@ -171,7 +171,7 @@ vs_ts_alive() {
   local p
   p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
-  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q tunshare
+case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac
 }
 
 # 探针源：热点网段里一个"非本机"地址（本机地址做源会让内核直接报 EINVAL）
@@ -379,7 +379,7 @@ vs_apply() {
   # 「直连兜底」：tunshare 一停/一暂停，客户端直接回落蜂窝，而不是进
   # 没有 uid 的 tun0 被 Astrill 丢弃。
   dtbl=""
-  if vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:"; then
+  if vs_ts_alive || case "$($IP rule 2>/dev/null)" in *"$PREF_TUNSHARE:"*) true;; *) false;; esac; then
     dtbl=$(vs_direct_tbl)
     if [ -n "$dtbl" ]; then
       dtblid=$(vs_tblid "$dtbl") || dtblid="$dtbl"
@@ -414,7 +414,7 @@ vs_apply() {
   ts_fb=0
   for ifc in $ifcs; do
     rtbl="$tblid"
-    if [ -n "$dtblid" ] && { vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:.*iif $ifc"; }; then
+    if [ -n "$dtblid" ] && { vs_ts_alive || case "$($IP rule 2>/dev/null)" in *"$PREF_TUNSHARE:"*"iif $ifc"*) true;; *) false;; esac; }; then
       rtbl="$dtblid"; ts_fb=1
     fi
     err=$($IP rule add pref $PREF_VPN iif "$ifc" lookup "$rtbl" 2>&1) || {
@@ -593,7 +593,7 @@ vs_ensure() {
       # 只有 tunshare 没接管时才把"路径不对"当成必须重下发的理由：那种情况下
       # 20500 真的指向隧道表，重写它有可能修好。tunshare 接管时 20500 只是直连
       # 兜底，路径不对等于"中转/上游 VPN 自己不在"，重下发只会把客户端断一次。
-      if [ -z "$why" ] && { vs_ts_alive || $IP rule 2>/dev/null | grep -q "^$PREF_TUNSHARE:"; }; then
+      if [ -z "$why" ] && { vs_ts_alive || case "$($IP rule 2>/dev/null)" in *"$PREF_TUNSHARE:"*) true;; *) false;; esac; }; then
         vs_path_wait "$tun"
         return 0
       fi
@@ -660,7 +660,7 @@ vs_status() {
       [ "$ndoh" -gt 0 ] && echo "            有 DoH 流量（Windows 的周期性探测也算）—— 若个别站点解析异常，把客户端 DNS 改成 192.168.1.1 或关掉安全 DNS"
     fi
   fi
-  if $IPT6 -S FORWARD 2>/dev/null | grep -qF -- "--comment $TAG"; then
+  if case "$($IPT6 -S FORWARD 2>/dev/null)" in *"--comment $TAG"*) true;; *) false;; esac; then
     echo "IPv6 阻断   已生效（客户端 v6 → REJECT，秒回落 IPv4）"
   elif [ "$VPN_SHARE_BLOCK_V6" = "1" ]; then
     echo "IPv6 阻断   ⚠ 未下发"
@@ -668,7 +668,7 @@ vs_status() {
   echo "规则明细"
   $IP rule 2>/dev/null | grep -E "^($PREF_LAN|$PREF_VPN):" | sed 's/^/  /'
   echo "  转发放行 $(vs_tags filter tetherctrl_FORWARD) 条 / 源NAT $(vs_tags nat tetherctrl_nat_POSTROUTING) 条 / DNS劫持 $(vs_tags nat PREROUTING) 条"
-  if $IPT6 -S tetherctrl_FORWARD 2>/dev/null | grep -qF -- "--comment $TAG"; then
+  if case "$($IPT6 -S tetherctrl_FORWARD 2>/dev/null)" in *"--comment $TAG"*) true;; *) false;; esac; then
     echo "  IPv6 转发已阻断"
   fi
   [ "$st" = PARTIAL ] && echo "提示: 部分规则丢了（系统重建过 tetherctrl 链），下个轮询周期会自动补，也可手动 vpn on"

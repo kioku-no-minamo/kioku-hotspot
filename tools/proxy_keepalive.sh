@@ -55,7 +55,7 @@ appops_get() {
 }
 
 whitelisted() {
-  dumpsys deviceidle whitelist 2>/dev/null | grep -q ",$1,"
+  case "$(dumpsys deviceidle whitelist 2>/dev/null)" in *",$1,"*) true;; *) false;; esac
 }
 
 pids_of() {
@@ -168,7 +168,7 @@ fi
 if [ "${1:-}" = "stop" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q proxy_keepalive; then
+     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
     kill "$old" 2>/dev/null
     i=0
     while [ -d "/proc/$old" ] && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
@@ -184,7 +184,7 @@ fi
 if [ -f "$PIDF" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q proxy_keepalive; then
+     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
     exit 0
   fi
 fi

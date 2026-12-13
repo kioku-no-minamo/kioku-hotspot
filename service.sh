@@ -78,7 +78,7 @@ rm -f /data/local/tmp/auto_hotspot.service.stop
 daemon_alive() {
   local p
   p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
-  [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'auto_hotspot/daemon.sh'
+  [ -n "$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac
 }
 while [ ! -f /data/local/tmp/auto_hotspot.service.stop ]; do
   if daemon_alive; then

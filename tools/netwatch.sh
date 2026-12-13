@@ -26,7 +26,7 @@ usb_ifaces() {
     | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
     | cut -d: -f2 | tr -d ' ' \
     | while read -r i; do
-        [ -n "$i" ] && ip -4 addr show dev "$i" 2>/dev/null | grep -q 'inet ' && echo "$i"
+        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
       done
 }
 share_ifaces() {
@@ -38,10 +38,16 @@ share_ifaces() {
   echo $list
 }
 iface_up() {
-  ip link show "$1" 2>/dev/null | head -1 | grep -q '<[^>]*UP'
+  local o f
+  o=$(ip link show "$1" 2>/dev/null | head -1)
+  f=${o#*<}; f=${f%%>*}
+  case ",$f," in
+    *",UP,"*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 clear_all() {
-  ip rule 2>/dev/null | grep -q "^$PREF:" || return 0
+case "$(ip rule 2>/dev/null)" in *"$PREF:"*) true;; *) false;; esac || return 0
   while ip rule del pref "$PREF" 2>/dev/null; do :; done
   ip route flush table "$TABLE" 2>/dev/null
   [ -f /data/local/tmp/tunshare.failopen ] \
@@ -65,7 +71,7 @@ fi
 if [ -f "$PIDF" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q netwatch; then
+     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"netwatch"*) true;; *) false;; esac; then
     exit 0
   fi
 fi

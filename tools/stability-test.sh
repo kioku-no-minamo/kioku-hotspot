@@ -16,7 +16,7 @@ warn(){ printf '  ! %s\n' "$*"; }
 wait_gone() { # pattern timeout
   local pat="$1" t="${2:-5}" i=0
   while [ "$i" -lt "$t" ]; do
-    ip rule 2>/dev/null | grep -q "$pat" || { echo "$i"; return 0; }
+case "$(ip rule 2>/dev/null)" in *"$pat"*) true;; *) false;; esac || { echo "$i"; return 0; }
     i=$((i+1)); sleep 1
   done
   echo "$i"; return 1
@@ -24,7 +24,7 @@ wait_gone() { # pattern timeout
 wait_present() {
   local pat="$1" t="${2:-10}" i=0
   while [ "$i" -lt "$t" ]; do
-    ip rule 2>/dev/null | grep -q "$pat" && { echo "$i"; return 0; }
+case "$(ip rule 2>/dev/null)" in *"$pat"*) true;; *) false;; esac && { echo "$i"; return 0; }
     i=$((i+1)); sleep 1
   done
   echo "$i"; return 1
@@ -56,13 +56,13 @@ p=$(cat /data/local/tmp/ah_net/dns.pid 2>/dev/null)
 [ -n "$p" ] && kill -9 "$p" 2>/dev/null
 i=0; top=0
 while [ "$i" -lt 4 ]; do
-  iptables -t nat -S PREROUTING 2>/dev/null | grep -q -- '--comment ahs-dns-fb' && { top=1; break; }
+case "$(iptables -t nat -S PREROUTING 2>/dev/null)" in *'--comment ahs-dns-fb'*) true;; *) false;; esac && { top=1; break; }
   i=$((i+1)); sleep 1
 done
 [ "$top" = 1 ] && ok "DNS 备用 DNAT 生效 ${i}s（目标 ≤3s）" || bad "DNS 备用 DNAT 未生效"
 if t=$(wait_pid /data/local/tmp/ah_net/dns.pid 20); then ok "5353 恢复 ${t}s（目标 ≤20s）"; else bad "5353 未在 20s 内恢复"; fi
 i=0; while [ "$i" -lt 5 ]; do
-  iptables -t nat -S PREROUTING 2>/dev/null | grep -q -- '--comment ahs-dns-fb' || { ok "备用 DNAT 撤销 ${i}s"; break; }
+case "$(iptables -t nat -S PREROUTING 2>/dev/null)" in *'--comment ahs-dns-fb'*) true;; *) false;; esac || { ok "备用 DNAT 撤销 ${i}s"; break; }
   i=$((i+1)); sleep 1
 done
 [ "$i" -ge 5 ] && warn "备用 DNAT 仍未撤销（检查 health/5353）"
