@@ -1679,25 +1679,20 @@ function connStat(rows) {
 function connRow(c) {
   const direct = c.chain === 'cn';
   const open = c.state === 'open';
+  const age = Math.max(0, Math.floor(Date.now() / 1000) - (c.last || 0));
+  const ago = age < 60 ? `${age}s` : age < 3600 ? `${Math.floor(age / 60)}m` : `${Math.floor(age / 3600)}h`;
+  const bytes = (c.up || 0) + (c.down || 0);
   return html`
-    <md-list-item type="button" class="conn-item" @click=${() => pickConn(c)}>
-      <div slot="start" class="conn-dot ${direct ? 'cn' : 'vpn'} ${open ? 'live' : ''}">
+    <md-list-item type="button" @click=${() => pickConn(c)}>
+      <div slot="start" class="status-dot lg ${direct ? 'cn' : 'vpn'} ${open ? '' : 'idle'}">
         ${ic(direct ? 'bolt' : 'shield', 16)}
       </div>
-      <div slot="headline" class="conn-host">${c.host || c.dst}</div>
-      <div slot="supporting-text" class="conn-meta">
-        <span class="mono num">${stamp(c.start)}</span>
-        <span class="sep">·</span>
-        <span class="mono">${c.proto}${c.dport ? ':' + c.dport : ''}</span>
-        <span class="sep">·</span>
-        <span class="mono num">${fmtSize(c.up + c.down)}</span>
-        <span class="sep">·</span>
-        <span>${direct ? t('直连') : 'VPN'}</span>
+      <div slot="headline" class="mono">${c.host || c.dst}</div>
+      <div slot="supporting-text">
+        ${ago} · ${c.proto}${c.dport ? ':' + c.dport : ''}${bytes > 0 ? ' · ' + fmtSize(bytes) : ''} · ${direct ? t('直连') : 'VPN'}
       </div>
-      <div slot="end" class="conn-end">
-        ${badge(open ? 'ok' : '', t(open ? '进行中' : '已结束'))}
-        ${ic('chevron', 18)}
-      </div>
+      <div slot="trailing-supporting-text">${badge(open ? 'ok' : '', t(open ? '进行中' : '已结束'))}</div>
+      <md-icon slot="end">${ic('chevron', 18)}</md-icon>
     </md-list-item>`;
 }
 
@@ -1708,24 +1703,24 @@ function rulesCard(rules) {
     vpn: ['shield', 'vpn', 'VPN'],
   };
   return html`
-    <md-outlined-card>
+    <div class="card">
       <div class="card-head">
         <h2>${ic('shield', 20)}${t('分流规则')}</h2>
-        <span class="badge info num">${rules.length}</span>
+        <span class="sub">${t(`${rules.length} 条`)}</span>
       </div>
-      <p class="note">${t('规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。')}</p>
+      <p class="small muted" style="margin:0">${t('规则由 sing-box 执行：拦截=拒绝连接，直连=绕过 VPN 走蜂窝，VPN=强制走隧道。顺序按创建先后。')}</p>
       ${rules.length
-        ? html`<md-list class="list-flat">
+        ? html`<md-list class="list-flat rule-list">
             ${rules.map((r) => {
               const [icon, cls, label] = style[r.action] || ['info', '', r.action];
               return html`
-                <md-list-item class="rule-item">
-                  <div slot="start" class="rule-ico ${cls}">${ic(icon, 16)}</div>
-                  <div slot="headline" class="conn-host mono">${matchText(r) || t('无条件')}</div>
-                  <div slot="supporting-text" class="conn-meta">
+                <md-list-item>
+                  <div slot="start" class="status-dot lg ${cls}">${ic(icon, 16)}</div>
+                  <div slot="headline" class="mono">${matchText(r) || t('无条件')}</div>
+                  <div slot="supporting-text">
                     ${badge(r.action === 'block' ? 'bad' : 'ok', t(label))}
-                    ${r.note ? html`<span class="sep">·</span><span class="muted">${r.note}</span>` : nothing}
-                    ${r.on ? nothing : html`<span class="sep">·</span><span class="muted">${t('已停用')}</span>`}
+                    ${r.note ? html`<span class="muted"> ${r.note}</span>` : nothing}
+                    ${r.on ? nothing : html`<span class="muted"> · ${t('已停用')}</span>`}
                   </div>
                   <div slot="end" class="row" style="gap:2px">
                     <md-switch ?selected=${r.on} @change=${() => toggleRule(r.id)}></md-switch>
@@ -1735,7 +1730,7 @@ function rulesCard(rules) {
             })}
           </md-list>`
         : html`<div class="empty">${ic('shield', 28)}<span>${t('还没有规则')}</span></div>`}
-    </md-outlined-card>`;
+    </div>`;
 }
 
 function ruleFormCard() {
@@ -1747,7 +1742,7 @@ function ruleFormCard() {
   const preview = matchText({ domain: f.domain, suffix: f.suffix, port: f.port, proto: f.proto });
   const actLabel = (ACTIONS.find((a) => a[0] === f.action) || ['', f.action])[1];
   return html`
-    <md-outlined-card class="rule-form">
+    <div class="card">
       <div class="card-head">
         <h2>${ic('shield', 20)}${t('新建分流规则')}</h2>
         <md-icon-button aria-label=${t('取消')}
@@ -1785,8 +1780,8 @@ function ruleFormCard() {
         <md-text-button @click=${() => { S.ruleForm = null; S.connSel = null; paint(); }}>${t('取消')}</md-text-button>
         <md-filled-button @click=${saveRule}>${t('保存规则')}</md-filled-button>
       </div>
-      <p class="note">${t('保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。')}</p>
-    </md-outlined-card>`;
+      <p class="small muted" style="margin:0">${t('保存后中转会在几秒内重新加载配置；直连规则需要蜂窝网卡，没有时暂不生效。')}</p>
+    </div>`;
 }
 
 function connView() {
@@ -1801,35 +1796,23 @@ function connView() {
     <div class="page">
       ${S.ruleForm ? ruleFormCard() : nothing}
 
-      <md-outlined-card class="conn-summary">
-        <div class="hero-grid">
-          <div class="hero-cell">
-            <div class="k">${ic('terminal', 14)}${t('连接')}</div>
-            <div class="v num">${st.total}</div>
-          </div>
-          <div class="hero-cell">
-            <div class="k">${ic('power', 14)}${t('进行中')}</div>
-            <div class="v num">${st.open}</div>
-          </div>
-          <div class="hero-cell">
-            <div class="k">${ic('memory', 14)}${t('流量')}</div>
-            <div class="v num">${fmtSize(st.bytes)}</div>
-          </div>
-        </div>
-        <div class="chips">${filter('all', '全部')}${filter('vpn', '仅 VPN')}${filter('cn', '仅直连')}</div>
-      </md-outlined-card>
-
-      <md-outlined-card>
+      <div class="card">
         <div class="card-head">
           <h2>${ic('terminal', 20)}${t('最近的连接')}</h2>
           <md-icon-button @click=${refreshConn} aria-label=${t('刷新')}>${ic('refresh', 20)}</md-icon-button>
           <md-icon-button @click=${clearConns} aria-label=${t('清空')}>${ic('delete', 20)}</md-icon-button>
         </div>
-        <p class="note">${t('按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
+        <div class="hero-grid">
+          <div class="hero-cell"><div class="k">${ic('terminal', 14)}${t('连接')}</div><div class="v">${st.total}</div></div>
+          <div class="hero-cell"><div class="k">${ic('power', 14)}${t('进行中')}</div><div class="v">${st.open}</div></div>
+          <div class="hero-cell"><div class="k">${ic('memory', 14)}${t('流量')}</div><div class="v">${fmtSize(st.bytes)}</div></div>
+        </div>
+        <div class="chips">${filter('all', '全部')}${filter('vpn', '仅 VPN')}${filter('cn', '仅直连')}</div>
+        <p class="small muted" style="margin:0">${t('按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
         ${rows.length
-          ? html`<md-list class="list-flat">${rows.map(connRow)}</md-list>`
+          ? html`<md-list class="list-flat conn-list">${rows.map(connRow)}</md-list>`
           : html`<div class="empty">${ic('terminal', 28)}<span>${t('还没有连接记录')}</span></div>`}
-      </md-outlined-card>
+      </div>
 
       ${rulesCard(rules)}
     </div>`;
