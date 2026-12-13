@@ -441,6 +441,7 @@ const DICT = {
 
   /* 连接 / 分流规则 */
   '连接': ['Connections', '接続'],
+  '连接概况': ['Overview', '接続の概要'],
   '最近的连接': ['Recent connections', '最近の接続'],
   '按时间倒序，最近若干条；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。': [
     'Newest first. Source: sing-box Clash API; collected only while the relay runs. Tap a row to build a routing rule from it.',

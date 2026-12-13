@@ -1789,26 +1789,41 @@ function connView() {
   const rules = ruleRows(S.rules);
   const st = connStat(all);
   const rows = all.filter((r) => (S.connFilter === 'all' ? true : S.connFilter === 'vpn' ? r.chain !== 'cn' : r.chain === 'cn'));
-  const filter = (v, label) => html`
-    <md-filter-chip label=${tf(label)} ?selected=${S.connFilter === v}
-      @click=${() => { S.connFilter = v; paint(); }}></md-filter-chip>`;
+  const seg = (v, label) => html`
+    <md-outlined-segmented-button label=${tf(label)} ?selected=${S.connFilter === v}
+      @click=${() => { S.connFilter = v; paint(); }}></md-outlined-segmented-button>`;
   return html`
     <div class="page">
       ${S.ruleForm ? ruleFormCard() : nothing}
 
-      <div class="card">
-        <div class="card-head">
-          <h2>${ic('terminal', 20)}${t('最近的连接')}</h2>
-          <md-icon-button @click=${refreshConn} aria-label=${t('刷新')}>${ic('refresh', 20)}</md-icon-button>
-          <md-icon-button @click=${clearConns} aria-label=${t('清空')}>${ic('delete', 20)}</md-icon-button>
+      <div class="card hero">
+        <div class="row" style="align-items:flex-start">
+          <div style="flex:1;min-width:0">
+            <div class="cap">${t('连接概况')}</div>
+            <div class="big">${st.total}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+            <span class="row" style="gap:2px">
+              <md-icon-button @click=${refreshConn} aria-label=${t('刷新')}>${ic('refresh', 20)}</md-icon-button>
+              <md-icon-button @click=${clearConns} aria-label=${t('清空')}>${ic('delete', 20)}</md-icon-button>
+            </span>
+          </div>
         </div>
         <div class="hero-grid">
-          <div class="hero-cell"><div class="k">${ic('terminal', 14)}${t('连接')}</div><div class="v">${st.total}</div></div>
           <div class="hero-cell"><div class="k">${ic('power', 14)}${t('进行中')}</div><div class="v">${st.open}</div></div>
           <div class="hero-cell"><div class="k">${ic('memory', 14)}${t('流量')}</div><div class="v">${fmtSize(st.bytes)}</div></div>
+          <div class="hero-cell"><div class="k">${ic('shield', 14)}VPN</div><div class="v">${st.viaVpn}</div></div>
         </div>
-        <div class="chips">${filter('all', '全部')}${filter('vpn', '仅 VPN')}${filter('cn', '仅直连')}</div>
-        <p class="small muted" style="margin:0">${t('按时间倒序；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。')}</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>${ic('list', 20)}${t('最近的连接')}</h2>
+          <span class="sub">${t(`${rows.length} 条`)}</span>
+        </div>
+        <md-outlined-segmented-button-set>
+          ${seg('all', '全部')}${seg('vpn', '仅 VPN')}${seg('cn', '仅直连')}
+        </md-outlined-segmented-button-set>
         ${rows.length
           ? html`<md-list class="list-flat conn-list">${rows.map(connRow)}</md-list>`
           : html`<div class="empty">${ic('terminal', 28)}<span>${t('还没有连接记录')}</span></div>`}

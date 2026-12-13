@@ -385,3 +385,11 @@ md-list-item .badge { margin-right: 8px; }
          padding: var(--space-5) 0; color: var(--md-sys-color-on-surface-variant);
          font-size: var(--fs-body); opacity: .8; }
 .empty svg { width: 28px; height: 28px; fill: currentColor; opacity: .6; }
+
+/* 主色 hero 概览：数字放大，图标/副标题跟随前景色（基础样式里图标是主色，压在
+   primary-container 上几乎看不见） */
+.card.hero .card-head h2 md-icon { color: inherit; }
+.card.hero .card-head .sub { color: inherit; opacity: .75; }
+.card.hero .hero-cell .k { opacity: .75; }
+.card.hero .hero-cell .v { font-size: var(--fs-headline); line-height: var(--lh-headline); }
+.card.hero md-icon-button { color: inherit; }
