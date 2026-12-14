@@ -442,6 +442,23 @@ const DICT = {
   /* 连接 / 分流规则 */
   '连接': ['Connections', '接続'],
   '连接概况': ['Overview', '接続の概要'],
+  /* 瞬时提示 / 进度文案（busy overlay + snack；这些不是常驻页面文字，页面级 smoke 抓不到） */
+  '保存中…': ['Saving…', '保存中…'],
+  '定位中…': ['Locating…', '位置情報取得中…'],
+  '读取客户端…': ['Reading clients…', 'クライアントを読み込み中…'],
+  '恢复中…': ['Restoring…', '復元中…'],
+  '开启强制…': ['Enabling force mode…', '強制モードを有効化中…'],
+  '添加中…': ['Adding…', '追加中…'],
+  '退出强制…': ['Leaving force mode…', '強制モードを終了中…'],
+  '移除中…': ['Removing…', '削除中…'],
+  '正在执行…': ['Running…', '実行中…'],
+  '重启守护…': ['Restarting daemon…', 'デーモンを再起動中…'],
+  '还没有坐标': ['No fix yet', '位置情報がまだありません'],
+  '先加载配置页': ['Load the config page first', '先に設定ページを読み込んでください'],
+  '已复制地图链接': ['Map link copied', '地図リンクをコピーしました'],
+  '（空）': ['(empty)', '（空）'],
+  '（备份 ': ['(backup ', '（バックアップ '],
+  '）': [')', '）'],
   '最近的连接': ['Recent connections', '最近の接続'],
   '按时间倒序，最近若干条；数据来自 sing-box 的 Clash API，只在中转运行时采集。点一条可据此创建分流规则。': [
     'Newest first. Source: sing-box Clash API; collected only while the relay runs. Tap a row to build a routing rule from it.',

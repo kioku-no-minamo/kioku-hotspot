@@ -248,3 +248,17 @@ for (let i = 0; i < 6; i++) {
 const laLeaks = laOk ? cjkNodes() : ['<没切到拉丁语>'];
 console.log('拉丁语:', laOk && laLeaks.length === 0 ? '✓ 页签为拉丁语且无中文残留' : `✗ ${JSON.stringify(laLeaks).slice(0, 80)}`);
 if (!laOk || laLeaks.length) process.exitCode = 1;
+
+/* ---- 静态：UI 里的中文单引号字面量必须都在 DICT 里 ----
+   页面级 smoke 只看得到「渲染出来」的文字；busy overlay / snack / 确认框这类瞬时文案
+   只在点击后出现，漏词条时会被 RULES 半翻成 "On强制…" 这种。这里直接扫源码。 */
+{
+  const appSrc = readFileSync('./src/app.js', 'utf8');
+  const i18nSrc = readFileSync('./src/lib/i18n.js', 'utf8');
+  const allow = new Set(['# Auto Hotspot 配置', 'portal_line=状态: 未运行']);   // 演示数据内容，不是界面文案
+  const lits = new Set();
+  for (const m of appSrc.matchAll(/'([^'\n]*[\u4e00-\u9fff][^'\n]*)'/g)) lits.add(m[1]);
+  const gaps = [...lits].filter((k) => !allow.has(k) && !/[`$<>]/.test(k) && !i18nSrc.includes(`'${k}':`));
+  console.log('DICT 覆盖:', gaps.length ? `✗ 缺 ${gaps.length} 条: ${gaps.slice(0, 4).join(' | ')}` : '✓ 中文 UI 字面量全部有词条');
+  if (gaps.length) process.exitCode = 1;
+}

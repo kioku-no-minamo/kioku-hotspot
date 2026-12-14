@@ -85,7 +85,13 @@ export const LATIN = {
   '体量': 'Magnitudo',
 
   /* 连接 / 分流规则 */
-  '连接': 'Nexus', '连接概况': 'Summarium nexus', '最近的连接': 'Nexus recentes', '分流规则': 'Regulae divisionis',
+  '连接': 'Nexus', '连接概况': 'Summarium nexus',
+  '保存中…': 'Servatur…', '定位中…': 'Locus quaeritur…', '读取客户端…': 'Machinae leguntur…',
+  '恢复中…': 'Restituitur…', '开启强制…': 'Modus coactus excitatur…', '添加中…': 'Additur…',
+  '退出强制…': 'Modus coactus clauditur…', '移除中…': 'Tollitur…', '正在执行…': 'Exsequitur…',
+  '重启守护…': 'Daemon restituitur…', '还没有坐标': 'Nondum locus', '先加载配置页': 'Prius configurationem aperi',
+  '已复制地图链接': 'Nexus tabulae descriptus', '（空）': '(vacuum)', '（备份 ': '(copia ',
+ '最近的连接': 'Nexus recentes', '分流规则': 'Regulae divisionis',
   '全部': 'Omnes', '仅 VPN': 'Tantum VPN', '仅直连': 'Tantum directa',
   '清空': 'Purga', '刷新': 'Renova', '进行中': 'Apertus', '已结束': 'Clausus',
   '已停用': 'Inactivus', '无条件': 'Sine condicione', '将匹配': 'Conveniet',
