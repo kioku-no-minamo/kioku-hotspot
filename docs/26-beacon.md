@@ -116,11 +116,17 @@ python -m pip install winrt-runtime winrt-Windows.Devices.Bluetooth.Advertisemen
 
 ```powershell
 python tools\win\ble_beacon.py
-# ✅ BLE 信标已启动。按 Ctrl+C 停止。
 ```
 
 它用 Windows 的 `BluetoothLEAdvertisementPublisher` 广播**厂商数据**：
 company id `0xFFFE`，数据 `Hello`（hex `48656c6c6f`）。
+
+这版是无人值守用的：
+
+- 日志写脚本同目录的 `ble_beacon.log`（512 KB × 3 轮转；`pythonw` 下没有 stdout，自动跳过）；
+- 单实例互斥量（`Local\BleBeacon`），计划任务和手动启动不会撞车；
+- `SetThreadExecutionState` 防「空闲睡眠」（不防合盖 / 现代待机）；
+- publisher 被系统停掉（`ABORTED` / `STOPPED`）时自动重建并重试，异常后 10 秒重试。
 
 ### 6.3 手机端配置（别用 MAC！）
 
@@ -151,3 +157,38 @@ BEACON_MFR=fffe:48656c6c6f  # 公司ID:数据hex前缀（Hello）
   ```
 
 - 电脑睡眠/关机时，围栏仍是兜底；如果围栏也不满足，热点会按原有规则关闭。
+
+
+### 6.5 计划任务自启（`tools/win/register_ble_beacon.ps1`）
+
+以当前用户跑一次即可（不需要管理员；`Register-ScheduledTask -Force` 会覆盖同名任务）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\win\register_ble_beacon.ps1
+```
+
+注册的计划任务名为 **`BLE Beacon`**：
+
+- 触发器：当前用户登录时（`AtLogOn`），延迟 20 秒；
+- 动作：`pythonw.exe "…\ble_beacon.py"`（无控制台窗口），工作目录为脚本所在目录；
+- 账户：当前用户，`Interactive` / `Limited`（不提权）；
+- 设置：电池上也跑、无执行时限、`IgnoreNew`（已有实例就不起第二个）、失败后每 1 分钟重试（最多 999 次）、空闲结束不停止。
+
+> ⚠️ `register_ble_beacon.ps1` 里的 `$pythonw`（pythonw.exe 路径）和 `$script` 是写死的，
+> 换机器或换 Python 安装位置时要先改这两行。
+
+常用命令：
+
+```powershell
+Get-ScheduledTask -TaskName 'BLE Beacon' | Format-List TaskName, State     # 看状态
+Stop-ScheduledTask  -TaskName 'BLE Beacon'                                 # 立即停
+Start-ScheduledTask -TaskName 'BLE Beacon'                                 # 立即起
+Get-Content C:\Scripts\ble_beacon.log -Tail 20                            # 看日志
+Unregister-ScheduledTask -TaskName 'BLE Beacon' -Confirm:$false           # 取消自启
+```
+
+改完 `ble_beacon.py` 后要 `Stop-ScheduledTask` 再 `Start-ScheduledTask` 才会用上新代码
+（`pythonw` 进程不会热加载）。
+
+常见日志行：`publisher.start() 已调用 (company_id=0xFFFE, payload='Hello')`、
+`状态变更: STARTED`；`已有实例在运行，退出` 是正常现象（单实例保护）。
