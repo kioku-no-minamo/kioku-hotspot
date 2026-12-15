@@ -99,3 +99,55 @@ new android.os.BluetoothServiceManager()
 - `check_beacon` 行为测试：命中→rc 0 并写状态文件；宽限期第二次调用 4 秒内返回（不扫描）；
   RSSI 门限不过→rc 1；不存在的 MAC→rc 1；非法 MAC→rc 1；`BEACON_ENABLE=0`→rc 1；
 - 默认配置（没有 `BEACON_*`）下重启 daemon 后模块正常运行：`alive=1 ap_up=1 vpn_rules=4 20450=1`。
+
+## 6. Windows 电脑当 BLE 信标
+
+仓库里带了现成脚本：**`tools/win/ble_beacon.py`**（Windows 10/11 + 带 BLE 的蓝牙适配器）。
+
+### 6.1 依赖
+
+```powershell
+python -m pip install winrt-runtime winrt-Windows.Devices.Bluetooth.Advertisement winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams
+```
+
+实测环境：Python 3.14，`winrt-runtime 4.2.1`，其余 winrt 包 `4!10.0.28000.3231`。
+
+### 6.2 运行
+
+```powershell
+python tools\win\ble_beacon.py
+# ✅ BLE 信标已启动。按 Ctrl+C 停止。
+```
+
+它用 Windows 的 `BluetoothLEAdvertisementPublisher` 广播**厂商数据**：
+company id `0xFFFE`，数据 `Hello`（hex `48656c6c6f`）。
+
+### 6.3 手机端配置（别用 MAC！）
+
+Windows 的 BLE 广播地址是**轮换的随机地址**——实测 PC 广播时手机看到的是
+`0D:55:B3:6C:6F:F7`，不是蓝牙 PAN 网卡上的 `80:13:16:8D:E3:BA`；而且过一段时间还会变。
+所以要用**厂商数据匹配**（WebUI：配置 → 高级 → BLE 信标 → 「厂商数据」）：
+
+```
+BEACON_ENABLE=1
+BEACON_MAC=                 # 留空
+BEACON_MFR=fffe:48656c6c6f  # 公司ID:数据hex前缀（Hello）
+```
+
+- `fffe` 是公司 ID，`48656c6c6f` 是 "Hello" 的 hex；
+- 只写 `fffe` 也能匹配，但 `0xFFFE` 是很常见的测试 ID，**建议带数据前缀**；
+- 多个信标用逗号分隔；`BEACON_MAC` 与 `BEACON_MFR` 任一命中即可。
+
+### 6.4 注意
+
+- 脚本要一直跑着：关终端 / Ctrl+C / 电脑睡眠 → 广播停止 → 位置条件回落到围栏判定；
+- 改了广播数据（比如把 `Hello` 换成别的字符串），`BEACON_MFR` 的数据前缀也要跟着改
+  （小写 hex，不用空格）；
+- 手机端可以用扫描器确认有没有收到：
+
+  ```sh
+  su 1000 -c "/data/local/tmp/getbeacon.sh 4 - fffe"
+  # HIT 0D:55:B3:6C:6F:F7 -45 - mfr=0xfffe data=48656c6c6f
+  ```
+
+- 电脑睡眠/关机时，围栏仍是兜底；如果围栏也不满足，热点会按原有规则关闭。
