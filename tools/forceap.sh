@@ -157,15 +157,11 @@ case "$1" in
   off)
     rm -f "$FORCE"
     echo "=== 退出强制模式 ==="
-    stop_ap
-    if is_hotspot_on; then
-      echo "✗ 热点未能关闭"
-      log "left force mode but hotspot is still on"
-      exit 1
-    fi
-    rm -f /data/local/tmp/auto_hotspot.owned
-    echo "热点已关闭，守护恢复正常条件判定。"
-    log "force mode disabled"
+    # 2026-12-15：不再 stop_ap。退出强制模式只删 FORCE 标记，热点保持原样交回守护的
+    # 自动判定：条件满足就无缝保持；不满足才由守护按它自己的确认/关闭逻辑去关。
+    # （原来每次 off 都停热点 → 重启 + 重新 apply_alias，断流几秒到几分钟。）
+    echo "热点保持开启，交回守护按正常条件判定（条件不满足时它会自动关闭）。"
+    log "force mode disabled (hotspot kept; daemon resumes normal conditions)"
     ;;
   status|"")
     if [ -f "$FORCE" ]; then echo "强制模式: 开启"; else echo "强制模式: 关闭"; fi

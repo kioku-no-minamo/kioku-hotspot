@@ -230,7 +230,7 @@ Stop-Service -Name "<服务名>" -Force                                 # 只停
 
 ```bash
 cat /sys/class/net/wlan2/address      # 记下来
-sh /data/adb/modules/auto_hotspot/tools/forceap.sh off && sleep 3
+su 1000 -c /data/local/tmp/tether.sh stop && sleep 3
 sh /data/adb/modules/auto_hotspot/tools/forceap.sh on
 cat /sys/class/net/wlan2/address      # 变了 → 就是它
 ```

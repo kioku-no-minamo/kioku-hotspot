@@ -398,7 +398,7 @@ Lit 版把文案直接写在模板里，只有少数几处包了 `t()` / `tf()`�
 
 ```bash
 cat /sys/class/net/wlan2/address      # 5e:ae:5f:d3:0c:9a
-sh tools/forceap.sh off && sleep 3 && sh tools/forceap.sh on
+su 1000 -c /data/local/tmp/tether.sh stop && sleep 3 && sh tools/forceap.sh on
 cat /sys/class/net/wlan2/address      # 7e:fe:61:c7:b8:bf   ← 连 ifindex 都从 34 变 35
 ```
 

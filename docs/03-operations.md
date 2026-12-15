@@ -41,7 +41,7 @@ ah help
 ```bash
 forceap on        # 开启：立刻开热点，之后守护无条件保持它
 forceap status    # 查看：强制模式开关 + 热点/地址/所有权标记
-forceap off       # 关闭：停热点，守护恢复正常条件判定
+forceap off       # 退出：热点保持，守护恢复正常条件判定（条件不满足时由守护关闭）
 ```
 
 行为说明：
@@ -56,6 +56,7 @@ forceap off       # 关闭：停热点，守护恢复正常条件判定
 | 退出方式 | 仅 `forceap off`（或删除 `/data/local/tmp/auto_hotspot.force`） |
 
 `forceap on` 也会顺带设置"本脚本开启"的所有权标记，这样退出强制模式后，条件不满足时热点能被正常关闭。
+退出强制模式（`forceap off`）**不再停热点**（2026-12-15）：只删 FORCE 标记，热点继续开着交回守护判定——条件满足就无缝保持，不满足才由守护按正常逻辑关闭。
 
 > 实现：强制模式只是一个标记文件 `/data/local/tmp/auto_hotspot.force`。守护每轮循环开头检查它，命中就用 `continue` 跳过全部条件判定，只做"确保 Wi-Fi 开 → 确保热点开 → 补别名/路由/防火墙"。另在 `disable_hotspot()` 里加了竞态保护：如果关闭动作执行前标记已出现，就取消这次关闭。
 

@@ -76,6 +76,8 @@ vip_ifaces() {
   if [ -n "$VIP_IFACE" ] && ip link show "$VIP_IFACE" >/dev/null 2>&1; then
     echo "$VIP_IFACE"; return 0
   fi
+  # 注意：不看 VPN_SHARE_USB —— VIP 是本地入口，和 VPN 共享开关无关；即使 VPN 共享
+  # 只开了 AP，USB 上的目标也要能找到并加 VIP 规则（2026-12-15 确认的语义）。
   for i in $(ap_iface) $(usb_ifaces); do
     [ -n "$i" ] || continue
     case "$seen" in *" $i "*) continue ;; esac
