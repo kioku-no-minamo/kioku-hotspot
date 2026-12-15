@@ -390,3 +390,18 @@ dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当�
 
 **教训**：状态快照的字符串比较必须用**规范形式**（排序+去重+固定分隔）；
 看到日志里 `re-applying` 一直出现（同一种 reason），就是比较逻辑回归的信号。
+
+## 11.21 热点重启后「无 Internet」：VIP 的 /32 被 alias_conflict 当成网段冲突
+
+**现象**：2026-12-15 23:02–23:08，Wi-Fi / USB 连上热点但「无 Internet」。日志里
+`dns proxy started (... ap wlan2/10.216.160.146)`（不是 192.168.1.1），
+`✓ added fixed address 192.168.1.1 to wlan2` 直到 23:08:29 才出现；
+`alias 192.168.1.1 skipped` 只在 22:32:56 打过一次。
+
+**原因**：vipmap 现在会在解析到的共享接口（当时是 rndis0）上加 VIP `192.168.1.2/32`；
+`alias_conflict()` 把「其它接口有 192.168.1.x 地址」当冲突 → 之后只要热点重启
+（强制模式 off 会 stop_ap→守护再开），`apply_alias` 就一直被误判跳过，
+192.168.1.1 不回来 → 客户端 DNS（指向 192.168.1.1）全挂；VIP 撤掉后立即恢复。
+
+**修复**：`alias_conflict()` 忽略 /32 主机地址（daemon.sh 与 tools/forceap.sh 两处）。
+**验证**：给 rndis0 临时加 192.168.1.2/32 再调 alias_conflict wlan2 → rc=1（无冲突）。

@@ -400,7 +400,11 @@ alias_conflict() {
   ip -4 addr show 2>/dev/null | awk -v me="$ifc" -v n="$net" '
     /^[0-9]+:/ { cur=$2; sub(/:$/,"",cur); next }
     /^[[:space:]]*inet / {
-      split($2, a, "/"); split(a[1], q, "."); split(n, p, ".")
+      split($2, a, "/")
+      # /32 是主机地址（vipmap 的 VIP，如 192.168.1.2/32 挂在别的共享接口上）——
+      # 那不是“另一个接口占用了同一网段”，别让 alias 被误判成冲突而跳过。
+      if (a[2] == "32") next
+      split(a[1], q, "."); split(n, p, ".")
       if (cur != me && p[1]==q[1] && p[2]==q[2] && p[3]==q[3]) { found=1; exit }
     }
     END { exit !found }'
