@@ -310,10 +310,21 @@ details.more[open] { padding-bottom: var(--space-3); }
 details.card.adv > summary.card-head { min-height: 48px; }
 details.card.adv > summary.card-head h2 { font-size: var(--fs-title); }
 details.card.adv[open] > summary.card-head { margin-bottom: var(--space-2); }
-/* 忙状态遮罩：避免保存/重启/恢复期间重复点击 */
-.busy-overlay{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:color-mix(in srgb,var(--md-sys-color-surface) 82%,transparent);backdrop-filter:blur(3px);font-size:var(--fs-body);}
-.busy-overlay .spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--md-sys-color-outline-variant);border-top-color:var(--md-sys-color-primary);animation:busy-spin .8s linear infinite;}
-@keyframes busy-spin{to{transform:rotate(360deg)}}
+/* 动作按钮原地状态（2026-12-15）：不再全屏遮罩；处理中 → ✓ 完成盖在原按钮上。
+   data-act-label 由 app.js 临时加到被点的按钮上；::after 用 attr() 显示文案。 */
+[data-act-label]{position:relative}
+[data-act-label]::after{content:attr(data-act-label);position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;white-space:nowrap;border-radius:var(--radius-md);background:var(--act-bg,var(--md-sys-color-surface-container));color:var(--act-fg,var(--md-sys-color-primary));font-size:var(--fs-body);font-weight:600;pointer-events:none}
+md-filled-button[data-act-label]::after{--act-bg:var(--md-sys-color-primary);--act-fg:var(--md-sys-color-on-primary)}
+md-filled-tonal-button[data-act-label]::after{--act-bg:var(--md-sys-color-secondary-container);--act-fg:var(--md-sys-color-on-secondary-container)}
+md-outlined-button[data-act-label]::after{--act-bg:var(--md-sys-color-surface-container);--act-fg:var(--md-sys-color-primary)}
+md-text-button[data-act-label]::after,md-icon-button[data-act-label]::after{--act-bg:var(--md-sys-color-surface-container);--act-fg:var(--md-sys-color-primary)}
+/* 其它动作按钮只变灰不可点（不再有全屏层） */
+body.ah-busy md-filled-button:not([data-act-label]),
+body.ah-busy md-outlined-button:not([data-act-label]),
+body.ah-busy md-text-button:not([data-act-label]),
+body.ah-busy md-filled-tonal-button:not([data-act-label]),
+body.ah-busy md-icon-button:not([data-act-label]),
+body.ah-busy md-switch:not([data-act-label]){pointer-events:none;opacity:.55}
 
 /* ---- Online client detail / VIP mapping (Material 3) ---- */
 .client-list-card {

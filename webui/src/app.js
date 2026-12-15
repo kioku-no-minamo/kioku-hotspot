@@ -82,8 +82,46 @@ function editedVal(k, d = '') {
   return (k in S.edits) ? S.edits[k] : cfgVal(k, d);
 }
 
-const busyOn = (text) => { S.busy++; S.busyText = text || ''; paint(); };
-const busyOff = () => { S.busy = Math.max(0, S.busy - 1); if (!S.busy) S.busyText = ''; paint(); };
+/* 按钮原地状态（2026-12-15）：不再用全屏遮罩；把「处理中 → ✓ 完成」挂在被点的
+   那个按钮上。click 捕获阶段记下触发元素，act() 直接拿它。 */
+let actEl = null, actElAt = 0;
+document.addEventListener('click', (e) => {
+  const el = e.target && e.target.closest && e.target.closest(
+    'md-filled-button,md-outlined-button,md-text-button,md-filled-tonal-button,md-icon-button,md-switch,button');
+  if (el) { actEl = el; actElAt = Date.now(); }
+}, true);
+
+function actAnchor() {
+  const el = actEl;
+  if (!el || !el.isConnected || Date.now() - actElAt > 1500) return null;
+  if (el.tagName.toLowerCase() === 'md-switch') return null;   // 开关太小，不做原地文字（全局 busy 会灰掉）
+  return el;
+}
+function actBegin(el, text) {
+  if (!el) return;
+  el._actTok = (el._actTok || 0) + 1;
+  el.classList.remove('act-done');
+  el.classList.add('act-busy');
+  el.setAttribute('data-act-label', t(text || '处理中…'));
+  el.setAttribute('aria-busy', 'true');
+}
+function actEnd(el, ok) {
+  if (!el) return;
+  el.classList.remove('act-busy');
+  el.removeAttribute('aria-busy');
+  if (ok === false) { el.removeAttribute('data-act-label'); return; }
+  el.classList.add('act-done');
+  el.setAttribute('data-act-label', '✓ ' + t('已完成'));
+  const tok = (el._actTok = (el._actTok || 0) + 1);
+  setTimeout(() => {
+    if (el._actTok !== tok) return;
+    el.classList.remove('act-done');
+    el.removeAttribute('data-act-label');
+  }, 1200);
+}
+
+const busyOn = () => { S.busy++; if (S.busy === 1) document.body.classList.add('ah-busy'); };
+const busyOff = () => { S.busy = Math.max(0, S.busy - 1); if (!S.busy) document.body.classList.remove('ah-busy'); };
 
 let logTimer = null;
 function setLogFollow(on) {
@@ -284,9 +322,13 @@ async function switchTab(id) {
 /* ------------------------------------------------------------------ 动作 -- */
 async function act(fn, text) {
   if (!inManager || A.isDemo()) return snack(A.isDemo() ? '展示模式，不执行' : '预览模式，不执行');
+  const el = actAnchor();
   busyOn(text);
-  try { await fn(); } catch (e) { snack(String(e && e.message || e)); }
-  finally { busyOff(); }
+  actBegin(el, text);
+  let ok = true;
+  try { await fn(); } catch (e) { ok = false; snack(String(e && e.message || e)); }
+  finally { busyOff(); actEnd(el, ok); }
+  return ok;
 }
 
 async function doForce(on) {
@@ -388,14 +430,18 @@ async function saveCfg(restart) {
     }
   }
   const text = buildConfig();
+  const bEl = actAnchor();
   busyOn('写入配置…');
+  actBegin(bEl, '写入配置…');
   let r;
   try {
     r = await A.saveConfigText(text);
-  } finally {
-    busyOff();
+  } catch (e) {
+    busyOff(); actEnd(bEl, false); throw e;
   }
-  if (!r.ok) return snack('保存失败：' + r.msg);
+  busyOff();
+  if (!r.ok) { actEnd(bEl, false); return snack('保存失败：' + r.msg); }
+  actEnd(bEl, true);
   S.edits = {};
   await loadCfg();
   const bk = r.backup ? '（备份 ' + r.backup.replace(/^.*\//, '') + '）' : '';
@@ -1527,10 +1573,6 @@ function discardEdits() {
   if (sc2) sc2.scrollTop = top;
 }
 
-function busyOverlay() {
-  if (!S.busy) return nothing;
-  return html`<div class="busy-overlay" role="status"><div class="spinner"></div><div>${t(S.busyText || '处理中…')}</div></div>`;
-}
 
 function saveBar() {
   if (S.tab !== 'cfg') return nothing;
@@ -1853,8 +1895,7 @@ function paint() {
       <div class="page-scroller"><div class="page ${S.tab === 'cfg' ? 'cfg-page' : ''}">${VIEWS[S.tab]()}${eggCard()}</div></div>
       ${bottomNav()}
       ${saveBar()}
-      ${busyOverlay()}
-      ${snackBar()}
+            ${snackBar()}
     </div>`, root);
   // 模板里写死的中文在这儿统一翻（旧版的做法），见 lib/i18n.js
   localizeDom(root);
