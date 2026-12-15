@@ -49,6 +49,13 @@ DNSUP="$DIR/dns.up"
 DNSADDR="$DIR/dns.addr"
 DNSSPLIT="$DIR/dns.split"
 DNSSTART="$DIR/dns.start"
+
+# 原子写小文件（先写 .$$ 再 mv）：读方 cat 不会看到被截断的空文件。
+# 2026-12-15 审计：这些 DNS 状态文件原先直接 echo > file，读写撞上可能读成空值。
+_aw() {
+  local _f="$1"; shift
+  printf '%s\n' "$*" > "$_f.$$" 2>/dev/null && mv -f "$_f.$$" "$_f" 2>/dev/null
+}
 VPNSTATE=/data/local/tmp/auto_hotspot.vpn
 LOG=/data/local/tmp/auto_hotspot.log
 
@@ -349,7 +356,7 @@ dns_split_sig() {
 
 dns_spawn() { # $1=listen addr  $2=upstream
   : > "$DNSLOG"
-  echo 0 > "$DNSOFF"
+  _aw "$DNSOFF" 0
   [ -p "$DNSFIFO" ] || { rm -f "$DNSFIFO"; mkfifo "$DNSFIFO" 2>/dev/null; }
   chmod 600 "$DNSFIFO" 2>/dev/null
   # 国内域名单独走国内 DNS：Astrill 的 DNS 会把 deepseek 等解析到
@@ -362,8 +369,8 @@ dns_spawn() { # $1=listen addr  $2=upstream
       --listen-address="$1" --bind-interfaces --no-resolv \
       --server="$2#53" $split_args --cache-size=1000 --log-queries --user=root \
       0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
-  echo "$!" > "$DNSPID"
-  date +%s > "$DNSSTART"
+  _aw "$DNSPID" "$!"
+  _aw "$DNSSTART" "$(date +%s)"
 }
 
 # 1 秒内 CPU 涨超过 ~50 tick 视为空转（100Hz 时钟，50 tick ≈ 半核）
@@ -466,9 +473,9 @@ dns_start() {
       return 0
     fi
   fi
-  echo "$up" > "$DNSUP"
-  echo "$addr" > "$DNSADDR"
-  echo "$split_sig" > "$DNSSPLIT"
+  _aw "$DNSUP" "$up"
+  _aw "$DNSADDR" "$addr"
+  _aw "$DNSSPLIT" "$split_sig"
   # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
   dns_flush_rules
   iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \
@@ -504,7 +511,7 @@ tick_dns() {
     $1 == "dnsmasq:" && ($2 == "reply" || $2 == "cached") && $4 == "is" && $5 ~ /^[0-9a-fA-F.:]+$/ {
       print $5 "\t" $3
     }' >> "$DIR/dns.tsv"
-  echo "$total" > "$DNSOFF"
+  _aw "$DNSOFF" "$total"
 }
 
 # ---------------------------------------------------------------- 域名补全（sing-box）

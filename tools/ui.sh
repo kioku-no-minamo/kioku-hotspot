@@ -12,7 +12,13 @@ ID=auto_hotspot
 NAME=$(grep -m1 '^name=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)
 [ -n "$NAME" ] || NAME="Auto Hotspot"
 
-has_pkg() { pm list packages 2>/dev/null | grep -qx "package:$1"; }
+# 管道卫生：pm list packages 输出可能很大，不能 `| grep -q`（写端会被早退的读端卡住）。
+has_pkg() {
+  local pml
+  pml="|$(pm list packages 2>/dev/null | tr '\n' '|')"
+  case "$pml" in *"|package:$1|"*) return 0 ;; esac
+  return 1
+}
 
 try_open() {
   am start -n "$2" --es id "$ID" --es name "$NAME" >/dev/null 2>&1

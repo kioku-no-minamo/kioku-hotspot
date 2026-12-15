@@ -104,7 +104,7 @@ ensure() {
   fi
   saved=$(upstream_dns)
   if dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA; then
-    printf 'addr=%s\ndns=%s\n' "$DHCP_DNS_ADDR" "$saved" > "$MARK"
+    printf 'addr=%s\ndns=%s\n' "$DHCP_DNS_ADDR" "$saved" > "$MARK.$$" && mv -f "$MARK.$$" "$MARK"
     log "DHCP DNS advertised: option6=$DHCP_DNS_ADDR${DHCP_DNS_EXTRA:+ + $DHCP_DNS_EXTRA} (iface $(share_iface), upstream=$saved)"
     return 0
   fi

@@ -9,6 +9,7 @@ MODDIR=${0%/*}
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
 # 防御：配置缺失/旧版没有这些键时不能让 sleep "" 变成忙循环。
 : "${POLL_INTERVAL:=30}"
+case "${POLL_INTERVAL:-30}" in ''|*[!0-9]*|0) POLL_INTERVAL=30 ;; esac
 : "${CLOSE_CONFIRM:=2}"
 # 热点开着但连续 N 分钟没有客户端就自动关闭；0 / 留空 = 不启用
 : "${IDLE_OFF_MIN:=0}"
@@ -64,6 +65,16 @@ log_group() {
 limit_on() {
   [ -n "${1:-}" ] || return 1
   awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) }'
+}
+
+# 主循环节拍：把本轮耗时算进 POLL_INTERVAL 里，不再 "睡满 30s + 本轮耗时"。
+# 最差也睡 1s，避免耗时超过周期时变成忙循环。_t0 在每轮 while 开头设置。
+poll_sleep() {
+  local el w
+  el=$(( $(date +%s) - ${_t0:-0} ))
+  w=$(( ${POLL_INTERVAL:-30} - el ))
+  [ "$w" -lt 1 ] && w=1
+  sleep "$w"
 }
 
 log_rotate() {
@@ -771,7 +782,7 @@ check_geo() {
       case "$fage" in ""|*[!0-9-]*) fage=0 ;; esac
       [ "$fage" -lt 0 ] && fage=0
       lat="$lat2"; lon="$lon2"
-      printf "%s %s %s\n" "$(( $(date +%s) - fage ))" "$lat" "$lon" > "$LASTFIX"
+      printf "%s %s %s\n" "$(( $(date +%s) - fage ))" "$lat" "$lon" > "$LASTFIX.$$" && mv -f "$LASTFIX.$$" "$LASTFIX"
       if [ "$fage" -gt "${LOC_FRESH_MAX:-600}" ]; then
         src="cached(${fage}s ago)"
       else
@@ -1291,13 +1302,14 @@ vip_guard
 i=0
 fail_count=0
 while true; do
+  _t0=$(date +%s)
   # 日志轮转每轮都查一次：只在启动时查的话，长跑期间永远不会触发
   # （旧版按 1200 行也是启动时一次，所以那份日志里一直躺着几个月前的行）。
   log_rotate
   # ---------- 飞行模式守护：优先级最高，连强制模式也让位 ----------
   if airplane_guard; then
     fail_count=0
-    sleep "$POLL_INTERVAL"
+    poll_sleep
     continue
   fi
 
@@ -1336,7 +1348,7 @@ stabilityd_guard
   stats_tick
   netmon_tick
     i=$((i+1))
-    sleep "$POLL_INTERVAL"
+    poll_sleep
     continue
   fi
 
@@ -1355,7 +1367,7 @@ stabilityd_guard
         if is_hotspot_on && [ -f "$OWNED" ]; then disable_hotspot; fi
         log_group act "suspend" "· idle-off suspended, waiting for the charger to be removed"
         stats_tick; netmon_tick
-        sleep "$POLL_INTERVAL"
+        poll_sleep
         continue
         ;;
     esac
@@ -1449,5 +1461,5 @@ stabilityd_guard
     log "· heartbeat #${i}: conditions=${ok} hotspot=${hs} battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)%"
   fi
 
-  sleep "$POLL_INTERVAL"
+  poll_sleep
 done

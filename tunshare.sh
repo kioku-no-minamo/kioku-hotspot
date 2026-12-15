@@ -77,7 +77,7 @@ if ! mkdir "$LOCKDIR" 2>/dev/null; then
   rm -rf "$LOCKDIR"
   mkdir "$LOCKDIR" 2>/dev/null || exit 0
 fi
-echo $$ > "$PIDF"
+printf '%s\n' "$$" > "$PIDF.$$" 2>/dev/null && mv -f "$PIDF.$$" "$PIDF" 2>/dev/null
 trap '[ "$(cat "$PIDF" 2>/dev/null)" = "$$" ] && { rm -f "$PIDF"; rmdir "$LOCKDIR" 2>/dev/null; }' EXIT
 trap 'exit 0' INT TERM
 
@@ -427,7 +427,7 @@ set_failopen() {
   if [ -n "$cell" ] && case "$(ip route show table "$cell" 2>/dev/null)" in *"default"*) true;; *) false;; esac; then
     ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
     if ip rule add pref $PREF_DNS_FALLBACK to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
-      printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN"
+      printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN.$$" 2>/dev/null && mv -f "$FAILOPEN.$$" "$FAILOPEN" 2>/dev/null
       log "⚠ VPN data plane unhealthy: DNS fallback $DNS_FALLBACK via $cell (pref $PREF_DNS_FALLBACK)"
       FAILOPEN_WARNED=0
       return 0

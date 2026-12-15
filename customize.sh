@@ -115,7 +115,10 @@ if cp -f "$APK" "$TMPAPK" 2>/dev/null && chmod 644 "$TMPAPK" 2>/dev/null \
   INSTALLED=1
 else
   # 签名换过时 pm install -r 必然失败，先卸再装（桌面快捷方式会没，需要重新拖）
-  if [ -f "$TMPAPK" ] && pm list packages 2>/dev/null | grep -qx "package:$PKG"; then
+  # 管道卫生：pm list packages 输出可能很大，不能 `| grep -q`（写端会被早退的读端卡住）。
+  # 先整体读进变量再做 case 匹配（tr 会读完整个输入，不会早退）。
+  pml="|$(pm list packages 2>/dev/null | tr '\n' '|')"
+  if [ -f "$TMPAPK" ] && case "$pml" in *"|package:$PKG|"*) true ;; *) false ;; esac; then
     ui_print "! 组件签名不一致，先卸载旧组件再安装"
     pm uninstall "$PKG" >/dev/null 2>&1
     pm install "$TMPAPK" >/dev/null 2>&1 && INSTALLED=1
