@@ -103,3 +103,38 @@ framework 的两条开热点路径（`TetheringManager`、`cmd wifi start-softap
 | `ah ui`（WebUI / 桌面图标） | KernelSU Next / 官方 KernelSU / APatch 的 `WebUIActivity` | 三者都没有时给出提示；核心功能不受影响 |
 | 模块卡片多语言描述 | KernelSU 的 `override.description` | 无此特性时描述保持英文 |
 | `ah vpn *` | `ip rule` / `iptables` + tun 接口探测 | AOSP 通用；不同 VPN 的表名可用 `VPN_SHARE_IFACE` 指定 |
+
+## 兼容性探测（compat_init，2026-12-15）
+
+daemon 每次启动都会读一遍环境并打印一行（`grep compat /data/local/tmp/auto_hotspot.log`）：
+
+```
+compat: Android 16 (API 36) · OnePlus PLZ110 · su-uid=ok cmd-wifi=ok iw=ok · thermal=skin,die,batt
+```
+
+同一份数据写到 `/data/local/tmp/auto_hotspot.compat`（`sdk= rel= brand= model= su_uid= cmd_wifi= iw= thermal=`）。
+**本机（OnePlus 15T / Android 16）所有探测项都通过 → 判定路径与以前完全一样**，只多这一行日志。
+
+缺哪项就打一行 `⚠ ...` 并走对应的降级分支（不静默失败）：
+
+| 缺失 / 场景 | ⚠ 日志（daemon） | 降级行为 |
+| :--- | :--- | :--- |
+| `su <uid> -c` 不可用（Magisk 等） | `this root solution lacks su <uid> -c …` | 定位 / TetheringManager 启停不可用；热点走 `cmd wifi start-softap` 兜底 |
+| `cmd wifi` 没有 `start-softap`（API < 33） | `cmd wifi (start-softap) unavailable on this ROM …` / `Android API n < 33 …` | 只有 TetheringManager 一条路 |
+| `cmd wifi force-softap-channel` 缺失 | `cmd wifi … lacks force-softap-channel` | 放弃强制信道，走 ACS |
+| 没有 `iw` | `iw unavailable: client list and signal info will be empty` | 客户端列表/信号为空 |
+| 温度阈值开着但温度源读不到 | `⚠ battery/skin temperature source missing — MAX_…_TEMP_C cannot be enforced` / `SoC thermal zone not found …` | 该项不判定（明确写出，不是静默通过） |
+| Android 16 找不到 `WifiConfigStoreSoftAp.xml` | `⚠ SoftAP auto-shutdown: WifiConfigStoreSoftAp.xml not found …` | 无法关 autoShutdownEnabled，10 分钟超时可能还在 |
+| `setsoftap` helper 缺失 / 失败 | `⚠ SoftAP auto-shutdown: setsoftap helper missing …` / `setsoftap failed — …` | 同上（打日志，不再无声无息） |
+| 蓝牙适配器 / BLE 扫描器拿不到 | daemon: `✗ beacon scanner unavailable: ERR:NoAdapter (…)` 等 | 信标这一轮不算，回落到围栏 |
+| 老 Android 没有 `BluetoothFrameworkInitializer` | GetBeacon 自动回退 `BluetoothAdapter.getDefaultAdapter()` | 同上（能用就扫） |
+
+兼容性相关的实现点：
+
+- `ap_iface()` / `usb_ifaces()` 按名字模式找接口（`wlanN` / `apN` / `softapN` / `swlanN` / `ap_br_*` …），不硬编码接口名；
+- SoftAP auto-shutdown：优先旧的 `settings … soft_ap_timeout_enabled 0`；Android 16 再查
+  `softap_xml_path()`（`/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml`、
+  `/data/misc/wifi/WifiConfigStoreSoftAp.xml` 两个候选），`AutoShutdownEnabled="true"` 时调
+  `setsoftap.sh off`（重试失败会 ⚠ 一次）；
+- 温度：`read_skin` 有 name → `mType=3` 兜底，`soc_max_temp` 有白名单 → 全热区兜底，缺源时 ⚠；
+- 所有温控/超时开关「留空或 0 = 不限制」的老约定不变。

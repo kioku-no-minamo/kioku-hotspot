@@ -65,14 +65,31 @@ public class GetBeacon {
             Context ctx = (Context) atClass.getMethod("getSystemContext").invoke(at);
             System.out.println("TARGETS " + TARGETS.size());
 
-            ensureBluetoothServiceManager();
-
-            // 必须新建 BluetoothManager：getSystemService 的缓存实例在我们补初始化之前
-            // 就构造好了，它里面的 mAdapter 已经是 null。
-            BluetoothManager bm = (BluetoothManager) Class.forName("android.bluetooth.BluetoothManager")
-                    .getConstructor(Context.class).newInstance(ctx);
-            final BluetoothAdapter ad = bm.getAdapter();
-            if (ad == null) { out("ERR:NoAdapter"); return; }
+            BluetoothAdapter ad0 = null;
+            String why = "";
+            try {
+                ensureBluetoothServiceManager();
+                // 必须新建 BluetoothManager：getSystemService 的缓存实例在我们补初始化之前
+                // 就构造好了，它里面的 mAdapter 已经是 null。
+                BluetoothManager bm = (BluetoothManager) Class.forName("android.bluetooth.BluetoothManager")
+                        .getConstructor(Context.class).newInstance(ctx);
+                ad0 = bm.getAdapter();
+                if (ad0 == null) why = "BluetoothManager.getAdapter()=null";
+            } catch (Throwable e) {
+                why = "init: " + e;
+            }
+            if (ad0 == null) {
+                // 老 Android（没有 BluetoothFrameworkInitializer / 没有 mainline 蓝牙模块）：
+                // 旧 API BluetoothAdapter.getDefaultAdapter() 才是可用的那条路。
+                try {
+                    ad0 = (BluetoothAdapter) Class.forName("android.bluetooth.BluetoothAdapter")
+                            .getMethod("getDefaultAdapter").invoke(null);
+                } catch (Throwable e) {
+                    why += "; getDefaultAdapter: " + e;
+                }
+            }
+            if (ad0 == null) { out("ERR:NoAdapter (" + why + ")"); return; }
+            final BluetoothAdapter ad = ad0;
             System.out.println("ADAPTER enabled=" + ad.isEnabled());
             final BluetoothLeScanner sc = ad.getBluetoothLeScanner();
             if (sc == null) { out("ERR:NoScanner"); return; }

@@ -106,6 +106,55 @@ cmd_wifi_has() {
   grep -q -- "$1" "$CAPS_FILE" 2>/dev/null
 }
 
+# ---------------- 兼容性探测（把「设备差异」显式化） ----------------
+# 目标：能力齐全时判定路径一行不变；缺能力时打 ⚠ 说明并走已有的降级分支，
+# 不允许静默失败。结果同时写 /data/local/tmp/auto_hotspot.compat（WebUI/api 可读）。
+COMPAT_FILE=/data/local/tmp/auto_hotspot.compat
+SDK=""
+
+compat_init() {
+  local sdk rel brand model csv th
+  sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+  case "$sdk" in ''|*[!0-9]*) sdk=0 ;; esac
+  SDK="$sdk"
+  rel=$(getprop ro.build.version.release 2>/dev/null)
+  brand=$(getprop ro.product.brand 2>/dev/null)
+  model=$(getprop ro.product.model 2>/dev/null)
+
+  uid_su_ok && csv="su-uid=ok" || csv="su-uid=NO"
+  if cmd_wifi_has start-softap; then
+    csv="$csv cmd-wifi=ok"
+  else
+    csv="$csv cmd-wifi=NO"
+    log "⚠ cmd wifi (start-softap) unavailable on this ROM: hotspot fallback / channel forcing / radio toggle limited"
+  fi
+  if command -v iw >/dev/null 2>&1; then
+    csv="$csv iw=ok"
+  else
+    csv="$csv iw=NO"
+    log "⚠ iw unavailable: client list and signal info will be empty"
+  fi
+
+  th=""
+  [ -n "$(read_skin 2>/dev/null)" ] && th="${th}skin,"
+  [ "$(soc_max_temp 2>/dev/null)" != "0" ] && th="${th}die,"
+  [ -n "$(cat /sys/class/power_supply/battery/temp 2>/dev/null)" ] && th="${th}batt,"
+  th="${th%,}"
+
+  log "compat: Android ${rel:-?} (API $sdk) · ${brand:-?} ${model:-?} · $csv · thermal=${th:-none}"
+  {
+    printf 'sdk=%s\nrel=%s\nbrand=%s\nmodel=%s\n' "$sdk" "$rel" "$brand" "$model"
+    case "$csv" in *su-uid=ok*) echo 'su_uid=1' ;; *) echo 'su_uid=0' ;; esac
+    case "$csv" in *cmd-wifi=ok*) echo 'cmd_wifi=1' ;; *) echo 'cmd_wifi=0' ;; esac
+    case "$csv" in *iw=ok*) echo 'iw=1' ;; *) echo 'iw=0' ;; esac
+    echo "thermal=$th"
+  } > "$COMPAT_FILE" 2>/dev/null
+
+  if [ "$sdk" -gt 0 ] && [ "$sdk" -lt 33 ]; then
+    log "⚠ Android API $sdk < 33: cmd wifi start-softap not available; only the TetheringManager path can start the hotspot"
+  fi
+}
+
 # ---------------- AP 接口 ----------------
 # Android 的 sed 是 toybox 版，不支持 \{1,\} 之类 BRE 扩展，用 grep+cut
 ap_iface() {
@@ -159,11 +208,20 @@ is_hotspot_on() {
 #     /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml），
 #     global setting 已废弃 → 1.51 的修法失效（2026-12-15 定位）。
 #     用 app_process（su 1000）调 WifiManager.setSoftApConfiguration 改成 false。
-SOFTAP_XML=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
+# Android 16 的 SoftAP auto-shutdown 配置持久化在 WifiConfigStoreSoftAp.xml；
+# 不同 ROM 路径可能不同 → 候选路径先找；找不到且 API 够新就 ⚠（不能假装已经关了）。
+softap_xml_path() {
+  local f
+  for f in /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml \
+           /data/misc/wifi/WifiConfigStoreSoftAp.xml; do
+    [ -f "$f" ] && { echo "$f"; return 0; }
+  done
+  return 1
+}
 
 softap_no_idle_off() {
   [ "${HOTSPOT_NO_IDLE_OFF:-1}" = "1" ] || return 0
-  local cur out
+  local cur out xml
   cur=$(settings get global soft_ap_timeout_enabled 2>/dev/null | tr -d ' \r\n')
   if [ "$cur" != "0" ]; then
     # 首次修改前保存原值，卸载时恢复，避免模块永久改掉系统 SoftAP 超时。
@@ -175,14 +233,26 @@ softap_no_idle_off() {
     fi
   fi
   # Android 16 的新开关（global setting 不再被读取）。XML 里已是 false 就什么都不做。
-  case "$(cat "$SOFTAP_XML" 2>/dev/null)" in
+  xml=$(softap_xml_path)
+  if [ -z "$xml" ]; then
+    if [ "${SDK:-0}" -ge 36 ]; then
+      log_group warn-softapcfg "notfound" "⚠ SoftAP auto-shutdown: WifiConfigStoreSoftAp.xml not found — cannot verify autoShutdownEnabled (10-min timeout may stay on)"
+    fi
+    return 0
+  fi
+  case "$(cat "$xml" 2>/dev/null)" in
     *'AutoShutdownEnabled" value="true"'*)
-      [ -x /data/local/tmp/setsoftap.sh ] || return 0
-      out=$(timeout 30 su 1000 -c /data/local/tmp/setsoftap.sh off 2>/dev/null)
+      if [ ! -x /data/local/tmp/setsoftap.sh ]; then
+        log_group warn-softapcfg "nohelper" "⚠ SoftAP auto-shutdown: setsoftap helper missing (/data/local/tmp/setsoftap.sh) — 10-min timeout stays on"
+        return 0
+      fi
+      out=$(timeout 30 su 1000 -c /data/local/tmp/setsoftap.sh off 2>&1)
       case "$out" in
         *"OK autoShutdownEnabled=false"*)
           touch /data/local/tmp/auto_hotspot.softapcfg.changed
           log "· SoftAP auto-shutdown disabled (SoftApConfiguration.autoShutdownEnabled=false)" ;;
+        *)
+          log_group warn-softapcfg "fail" "⚠ SoftAP auto-shutdown: setsoftap failed — $(printf '%s' "$out" | tail -1 | cut -c1-140)" ;;
       esac
       ;;
   esac
@@ -596,6 +666,17 @@ check_temp() {
   skin=$(read_skin)
   die=$(soc_max_temp)
 
+  # 阈值开着却读不到这个温度源 = 这项判定形同虚设：必须 ⚠ 写一次，不能静默通过
+  if limit_on "$MAX_BATTERY_TEMP_C"; then
+    case "$braw" in ''|0) log_group warn-tempbatt "missing" "⚠ battery temperature source missing — MAX_BATTERY_TEMP_C cannot be enforced" ;; esac
+  fi
+  if limit_on "$MAX_SKIN_TEMP_C" && [ -z "$skin" ]; then
+    log_group warn-tempskin "missing" "⚠ skin temperature source missing — MAX_SKIN_TEMP_C cannot be enforced"
+  fi
+  if { limit_on "$MAX_DIE_TEMP_C" || limit_on "$DIE_HARD_C"; } && [ "$die" = "0" ]; then
+    log_group warn-tempdie "missing" "⚠ SoC thermal zone not found — MAX_DIE_TEMP_C / DIE_HARD_C cannot be enforced"
+  fi
+
   if limit_on "$MAX_BATTERY_TEMP_C" && awk -v t="$btemp" -v m="$MAX_BATTERY_TEMP_C" 'BEGIN{exit !(t>m)}'; then
     log_group temp "bat" "✗ battery temp ${btemp}℃ > ${MAX_BATTERY_TEMP_C}℃"
     return 1
@@ -743,7 +824,7 @@ beacon_mac_valid() {
 }
 
 check_beacon() {
-  local now ts mac rssi age out best bmac brssi secs macarg
+  local now ts mac rssi age out best bmac brssi secs macarg reason
   [ "${BEACON_ENABLE:-0}" = "1" ] || return 1
   if [ -n "${BEACON_MAC:-}" ]; then
     if ! beacon_mac_valid "$BEACON_MAC"; then
@@ -774,6 +855,13 @@ check_beacon() {
   secs="${BEACON_SCAN:-4}"
   macarg="${BEACON_MAC:--}"
   out=$(timeout $(( secs + 5 )) su 1000 -c "/data/local/tmp/getbeacon.sh $secs $macarg ${BEACON_MFR:-}" 2>/dev/null)
+  # 扫描器报错（蓝牙关着 / 没有 BLE / 适配器拿不到）要显式 ⚠，不能当成“没扫到”
+  case "$out" in
+    *ERR:*)
+      reason=$(printf '%s\n' "$out" | awk '/ERR:/{print; exit}' | cut -c1-120)
+      log_group beacon "err" "✗ beacon scanner unavailable: $reason"
+      return 1 ;;
+  esac
   # 本轮取 RSSI 最强的一条（HIT <mac> <rssi> <name>）
   best=$(printf '%s\n' "$out" | awk '/^HIT /{ if (best=="" || $3+0 > best+0) { best=$3; mac=$2 } } END { if (best!="") print mac " " best }')
   if [ -z "$best" ]; then
@@ -1161,6 +1249,7 @@ _bat_desc="off"
 limit_on "$MIN_BATTERY_LEVEL" && _bat_desc=">${MIN_BATTERY_LEVEL}%"
 _t_desc() { limit_on "$1" && echo "$1" || echo off; }
 log "geofence ${_geo_desc} | battery ${_bat_desc} | batt$(_t_desc "$MAX_BATTERY_TEMP_C")℃ skin$(_t_desc "$MAX_SKIN_TEMP_C")℃ die$(_t_desc "$MAX_DIE_TEMP_C")℃ | interval ${POLL_INTERVAL}s"
+compat_init
 
 softap_no_idle_off
 [ -n "$(share_ifaces)" ] && apply_alias
