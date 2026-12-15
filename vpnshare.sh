@@ -61,7 +61,7 @@ vs_lock() {
   local i=0
   while ! mkdir "$LOCKDIR" 2>/dev/null; do
     i=$((i + 1))
-    if [ "$i" -gt 25 ]; then          # 5s 还没拿到：可能是上次异常退出留下的
+    if [ "$i" -gt 75 ]; then          # 15s 还没拿到：才可能是上次异常退出留下的锁
       rmdir "$LOCKDIR" 2>/dev/null
       mkdir "$LOCKDIR" 2>/dev/null || return 1
       break
@@ -317,7 +317,7 @@ vs_state() {
   fi
 }
 
-vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_dns_mode)/$VPN_SHARE_USB/$VPN_SHARE_LAN_SELF"; }
+vs_cfgfp() { echo "$VPN_SHARE_DNS/$VPN_SHARE_BLOCK_V6/$VPN_SHARE_BLOCK_DOH/$(vs_dns_mode)/$VPN_SHARE_USB/$VPN_SHARE_LAN_SELF/$VPN_SHARE_MSS/$(printf '%s' "$VPN_SHARE_DOH_IPS" | tr ' \t\n' ',,,' | sed 's/,,*/,/g')"; }
 
 # ---------------- 下发 / 撤销 ----------------
 
@@ -496,6 +496,10 @@ $PREF_LAN_SELF|from all to $net lookup local_network"
 $PREF_VPN|from all iif $ifc lookup $rtbl"
   done
 
+  # 与全量 vs_apply 一样必须先拿锁：daemon 的 vpn_ensure 和 CLI（ah vpn on）可能并发，
+  # 两边同时改 ip rule / iptables 会重复下发或互相删掉对方的规则（2026-12-15 审计）。
+  vs_lock || { vs_log "· lock busy, skipping this apply"; return 0; }
+
   # ---- ip rule 差分：只加缺的、删多余的 ----
   cfile=/data/local/tmp/ah_vpn_cur.$$; dfile=/data/local/tmp/ah_vpn_des.$$
   vs_rules_cur > "$cfile"
@@ -506,7 +510,7 @@ $PREF_VPN|from all iif $ifc lookup $rtbl"
   ndel=$(printf '%s\n' "$del" | awk 'NF{n++} END{print n+0}')
   while IFS='|' read -r pref spec; do
     [ -n "$pref" ] || continue
-    $IP rule add pref "$pref" $spec 2>/dev/null || { rm -f "$cfile" "$dfile"; vs_log "✗ incremental ip rule add failed: $pref $spec"; return 1; }
+    $IP rule add pref "$pref" $spec 2>/dev/null || { rm -f "$cfile" "$dfile"; vs_log "✗ incremental ip rule add failed: $pref $spec"; rmdir "$LOCKDIR" 2>/dev/null; return 1; }
   done <<EOF
 $add
 EOF

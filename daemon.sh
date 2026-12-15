@@ -89,7 +89,7 @@ CAPS_FILE=/data/local/tmp/auto_hotspot.caps
 # 部分 root 方案（如 Magisk）不支持 `su <uid> -c`；本模块定位/热点启停依赖它
 uid_su_ok() {
   if [ -z "$AH_UID_SU" ]; then
-    if su 1000 -c true >/dev/null 2>&1; then
+    if timeout 10 su 1000 -c true >/dev/null 2>&1; then
       AH_UID_SU=1
     else
       AH_UID_SU=0
@@ -980,7 +980,7 @@ enable_hotspot() {
   local msg
   msg=""
   if uid_su_ok; then
-    msg=$(su 1000 -c "$TETHER_SH start" 2>&1)
+    msg=$(timeout 45 su 1000 -c "$TETHER_SH start" 2>&1)
   else
     log "  · skipping TetheringManager (root solution lacks su <uid>)"
   fi
@@ -1037,7 +1037,7 @@ disable_hotspot() {
     return 0
   fi
   log "→ disabling hotspot"
-  uid_su_ok && su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
+  uid_su_ok && timeout 45 su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
   sleep 3
   if is_hotspot_on; then
     cmd wifi stop-softap >/dev/null 2>&1
