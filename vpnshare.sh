@@ -525,6 +525,7 @@ vs_apply() {
 
 vs_ensure() {
   local ifcs tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans now why
+  local rpf now_s recent lastwarn
 
   if [ "$VPN_SHARE" = "off" ]; then
     if [ "$(vs_state)" != OFF ]; then
@@ -605,6 +606,20 @@ vs_ensure() {
       why="$why path check: not in tunnel"
     fi
     vs_log "· re-applying ($tun table $tbl #$tblid, reason:${why:- state not ON})"
+    # 重下发会把规则全删了重建（客户端连接会断一下）。同一状态每 10 分钟反复重下发
+    # ≥5 次，多半是状态比较写错了（2026-12-15 的 lans 顺序 bug 就是这样每 30 秒
+    # 一次、连续 50 次）。记一笔并 ⚠ 一次，别让它静默循环。
+    rpf=/data/local/tmp/ah_vpn.reapply
+    now_s=$(date +%s)
+    printf '%s\n' "$now_s" >> "$rpf" 2>/dev/null
+    tail -n 200 "$rpf" > "$rpf.$$" 2>/dev/null && mv -f "$rpf.$$" "$rpf" 2>/dev/null
+    recent=$(awk -v n="$now_s" '$1 >= n-600' "$rpf" 2>/dev/null | wc -l)
+    lastwarn=$(cat /data/local/tmp/ah_vpn.reapply.warn 2>/dev/null)
+    case "$lastwarn" in ''|*[!0-9]*) lastwarn=0 ;; esac
+    if [ "$recent" -ge 5 ] && [ $((now_s - lastwarn)) -ge 600 ]; then
+      printf '%s' "$now_s" > /data/local/tmp/ah_vpn.reapply.warn 2>/dev/null
+      vs_log "⚠ vpn rules re-applied $recent times in 10min (reason:${why:- state not ON}) — stability risk"
+    fi
   fi
 
   vs_apply
