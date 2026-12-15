@@ -49,6 +49,18 @@ exec app_process /system/bin GetBeacon "$@"
 BEACONINNER
 chmod 755 /data/local/tmp/getbeacon.sh
 
+# Android 16 的 SoftAP 自动关闭开关（SoftApConfiguration.autoShutdownEnabled）
+cp -f "$MODDIR/setsoftap/classes.dex" /data/local/tmp/setsoftap.dex 2>/dev/null
+chmod 644 /data/local/tmp/setsoftap.dex 2>/dev/null
+cat > /data/local/tmp/setsoftap.sh <<'SOFTAPINNER'
+#!/system/bin/sh
+. /data/local/tmp/getloc_env.sh
+CLASSPATH=/data/local/tmp/setsoftap.dex
+export CLASSPATH
+exec app_process /system/bin SetSoftAp "$@"
+SOFTAPINNER
+chmod 755 /data/local/tmp/setsoftap.sh
+
 # 准备 TetheringManager 启停器（热点走设置同一条路径）
 cp -f "$MODDIR/tether/classes.dex" /data/local/tmp/tether.dex 2>/dev/null
 chmod 644 /data/local/tmp/tether.dex 2>/dev/null

@@ -48,6 +48,7 @@ DNSOFF="$DIR/dns.off"
 DNSUP="$DIR/dns.up"
 DNSADDR="$DIR/dns.addr"
 DNSSPLIT="$DIR/dns.split"
+DNSSTART="$DIR/dns.start"
 VPNSTATE=/data/local/tmp/auto_hotspot.vpn
 LOG=/data/local/tmp/auto_hotspot.log
 
@@ -362,6 +363,7 @@ dns_spawn() { # $1=listen addr  $2=upstream
       --server="$2#53" $split_args --cache-size=1000 --log-queries --user=root \
       0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
   echo "$!" > "$DNSPID"
+  date +%s > "$DNSSTART"
 }
 
 # 1 秒内 CPU 涨超过 ~50 tick 视为空转（100Hz 时钟，50 tick ≈ 半核）
@@ -374,18 +376,31 @@ dns_spinning() {
   [ $((b - a)) -gt 50 ]
 }
 
+# 启动宽限期：dnsmasq 一启动要解析 200+ 条 --server 规则，正好撞上客户端重连的
+# 查询风暴，第一秒 CPU 能冲到 100+ ticks（2026-12-15 实测开热点 5/5 次被误判，
+# 白重启一次丢 3~5 秒 DNS）。刚起不满 15 秒一律不算空转。
+dns_in_grace() {
+  local st now
+  st=$(cat "$DNSSTART" 2>/dev/null)
+  case "$st" in ''|*[!0-9]*) return 1 ;; esac
+  now=$(date +%s)
+  [ $((now - st)) -lt "${DNS_GRACE:-15}" ]
+}
+
 # 运行中空转自愈：dns_spawn 起完只查一次，个别情况下跑了很久才开始空转
-# （历史坑）。每轮 tick 花 1 秒采样，超过 ~50 tick 就重启代理。
+# （历史坑）。每轮 tick 采样 2 秒，>120 tick（≈ 60 tick/s）就重启代理。
+# 宽限期内的尖峰不算（见 dns_in_grace）。
 dns_watchdog() {
   local p a b
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
   dns_alive || return 0
+  dns_in_grace && return 0
   p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] || return 0
   a=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$a" ] || return 0
-  sleep 1
+  sleep 2
   b=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$b" ] || return 0
-  [ $((b - a)) -gt 50 ] || return 0
-  log "dns proxy spinning ($((b - a)) ticks/1s), restarting"
+  [ $((b - a)) -gt 120 ] || return 0
+  log "dns proxy spinning ($((b - a)) ticks/2s), restarting"
   dns_stop
   dns_start
 }
@@ -438,7 +453,8 @@ dns_start() {
     return 0
   fi
   # 自愈：个别情况下 stdin 仍会空转（历史坑）。重建 FIFO 再起一次，别让它一直烧 CPU。
-  if dns_spinning; then
+  # 刚起 15 秒内不做这项检查（启动瞬间的 CPU 冲高是正常的，见 dns_in_grace）。
+  if ! dns_in_grace && dns_spinning; then
     log "dns proxy spinning on stdin, restarting"
     kill "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null
     rm -f "$DNSFIFO" "$DNSPID"

@@ -153,18 +153,39 @@ is_hotspot_on() {
 
 # Android/ColorOS 的 SoftAP 空闲超时：默认 10 分钟没有 Wi-Fi 客户端就关热点。
 # 模块持有热点时这会把「USB 还在用」的场景误伤，所以默认关掉这个超时。
+#   - Android <=15：global soft_ap_timeout_enabled=0 有效（1.51 的修法）；
+#   - Android 16：SoftApManager.mTimeoutEnabled 改读
+#     SoftApConfiguration.isAutoShutdownEnabled()（默认 true，持久化在
+#     /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml），
+#     global setting 已废弃 → 1.51 的修法失效（2026-12-15 定位）。
+#     用 app_process（su 1000）调 WifiManager.setSoftApConfiguration 改成 false。
+SOFTAP_XML=/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml
+
 softap_no_idle_off() {
   [ "${HOTSPOT_NO_IDLE_OFF:-1}" = "1" ] || return 0
-  local cur
+  local cur out
   cur=$(settings get global soft_ap_timeout_enabled 2>/dev/null | tr -d ' \r\n')
-  [ "$cur" = "0" ] && return 0
-  # 首次修改前保存原值，卸载时恢复，避免模块永久改掉系统 SoftAP 超时。
-  if [ ! -f /data/local/tmp/auto_hotspot.softap_timeout ]; then
-    printf '%s\n' "${cur:-null}" > /data/local/tmp/auto_hotspot.softap_timeout 2>/dev/null
+  if [ "$cur" != "0" ]; then
+    # 首次修改前保存原值，卸载时恢复，避免模块永久改掉系统 SoftAP 超时。
+    if [ ! -f /data/local/tmp/auto_hotspot.softap_timeout ]; then
+      printf '%s\n' "${cur:-null}" > /data/local/tmp/auto_hotspot.softap_timeout 2>/dev/null
+    fi
+    if settings put global soft_ap_timeout_enabled 0 >/dev/null 2>&1; then
+      log "· SoftAP idle timeout disabled (soft_ap_timeout_enabled=0)"
+    fi
   fi
-  if settings put global soft_ap_timeout_enabled 0 >/dev/null 2>&1; then
-    log "· SoftAP idle timeout disabled (soft_ap_timeout_enabled=0)"
-  fi
+  # Android 16 的新开关（global setting 不再被读取）。XML 里已是 false 就什么都不做。
+  case "$(cat "$SOFTAP_XML" 2>/dev/null)" in
+    *'AutoShutdownEnabled" value="true"'*)
+      [ -x /data/local/tmp/setsoftap.sh ] || return 0
+      out=$(timeout 30 su 1000 -c /data/local/tmp/setsoftap.sh off 2>/dev/null)
+      case "$out" in
+        *"OK autoShutdownEnabled=false"*)
+          touch /data/local/tmp/auto_hotspot.softapcfg.changed
+          log "· SoftAP auto-shutdown disabled (SoftApConfiguration.autoShutdownEnabled=false)" ;;
+      esac
+      ;;
+  esac
 }
 
 # tunshare 自己也是一个守护进程，被杀/崩溃后没人拉起；规则会残留，

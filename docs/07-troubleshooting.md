@@ -299,3 +299,63 @@ sh /data/adb/modules/auto_hotspot/tools/apmac.sh status # 看当前状态
 
 **怎么判**：`dumpsys location | grep -E "SV count|mStarted"`，或 logcat 里的
 `GnssLocationProvider: SV count`。`SV count: 0` 就是没有卫星。
+
+## 11.18 开热点后 DNS 代理被误判「空转」重启（启动宽限期）
+
+**现象**：每次热点开启后几秒，日志出现
+
+```
+[net] dns proxy spinning (101 ticks/1s), restarting
+[net] dns proxy stopped
+[net] dns proxy started …
+```
+
+dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当天 5/5 次）。
+
+**原因**：`tools/netmon.sh` 的 `dns_watchdog` 每轮采样 `/proc/<pid>/stat` 的 utime+stime，
+1 秒 >50 tick 就判空转重启。但 dnsmasq 一启动要解析 200+ 条 `--server=/域名/223.5.5.5` 规则，
+正好撞上客户端重连的查询风暴，第一秒 CPU 能到 100+ tick → 5/5 次误判。
+`dns_start` 里紧跟 `dns_spawn` 的 `dns_spinning` 检查同样危险。
+
+**修复**（`tools/netmon.sh`）：
+
+- `dns_spawn` 写 `$DIR/dns.start`（`date +%s`）；
+- 新增 `dns_in_grace()`：距启动 <15 秒的宽限期；
+- `dns_watchdog` 宽限期内直接跳过；`dns_start` 里的 `dns_spinning` 也只在宽限期外跑；
+- 采样窗口 1s → 2s，阈值 50 → 120 tick（≈60 tick/s），正常尖峰更不容易误判。
+
+**怎么判**：`dns.start` 文件存在；启动后日志里不再有 `dns proxy spinning`。
+
+## 11.19 热点每 ~10 分钟被系统关掉（Android 16：SoftApConfiguration.autoShutdownEnabled）
+
+**现象**：`[netwatch] interface wlan2 gone; withdrew 20450 alone` 每 ~9m53s 一次；
+`settings get global soft_ap_timeout_enabled` 已是 0（1.51 的修法）也没用。
+`dumpsys wifi` 里 SoftApManager 显示 `mTimeoutEnabled: true`、
+`mCurrentSoftApInfoMap {wlan2=SoftApInfo{... mIdleShutdownTimeoutMillis= 600000}}`。
+
+**原因**：Android 16 起 `SoftApManager.mTimeoutEnabled` 来自
+`SoftApConfiguration.isAutoShutdownEnabled()`（默认 true），不是 global setting
+`soft_ap_timeout_enabled`（已废弃）。持久化在
+`/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml`：
+`<boolean name="AutoShutdownEnabled" value="true" />`。
+系统在「没有客户端连接 10 分钟」后关热点（SoftApManager 的
+`CMD_NO_ASSOCIATED_STATIONS_TIMEOUT`；alarm 名 "Soft AP Send Message Timeout"，之前抓到的
+那条 alarm 就是它）。
+
+**修复**：
+
+- 新增 `src/setsoftap/SetSoftAp.java` → `setsoftap/classes.dex`（app_process，su 1000）：
+  反射 `WifiManager.getSoftApConfiguration()` →
+  `new SoftApConfiguration.Builder(cfg).setAutoShutdownEnabled(false).build()` →
+  `setSoftApConfiguration(...)`（都是 `@SystemApi`，SDK stub 里没有，全反射）。
+  用法 `SetSoftAp get|off|on`，输出 `OK autoShutdownEnabled=false`；
+- `service.sh` 部署 `/data/local/tmp/setsoftap.dex` + `setsoftap.sh`；
+- `daemon.sh softap_no_idle_off()`：旧的 global setting 照旧设 0，然后看
+  `WifiConfigStoreSoftAp.xml`——仍是 `AutoShutdownEnabled" value="true"` 就
+  `su 1000 -c /data/local/tmp/setsoftap.sh off`，成功打日志
+  `· SoftAP auto-shutdown disabled (SoftApConfiguration.autoShutdownEnabled=false)`；
+- `uninstall.sh`：如果模块改过（marker `/data/local/tmp/auto_hotspot.softapcfg.changed`）
+  就 `setsoftap.sh on` 恢复。
+
+**实测**：`SetSoftAp off` → `SET result=true`、`dumpsys wifi` 的 `mTimeoutEnabled: false`、
+`mIdleShutdownTimeoutMillis= 0`；XML 几秒后写盘为 `false`；daemon 重启后自己再改一次并打日志。

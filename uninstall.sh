@@ -78,6 +78,11 @@ if [ -f /data/local/tmp/auto_hotspot.softap_timeout ]; then
   esac
   rm -f /data/local/tmp/auto_hotspot.softap_timeout
 fi
+# 恢复 Android 16 的 SoftAP autoShutdownEnabled（模块改动前是 true）
+if [ -f /data/local/tmp/auto_hotspot.softapcfg.changed ] && [ -x /data/local/tmp/setsoftap.sh ]; then
+  timeout 30 su 1000 -c /data/local/tmp/setsoftap.sh on >/dev/null 2>&1
+  rm -f /data/local/tmp/auto_hotspot.softapcfg.changed
+fi
 rm -f /data/local/tmp/auto_hotspot.owned /data/local/tmp/auto_hotspot.force \
       /data/local/tmp/auto_hotspot.alias /data/local/tmp/auto_hotspot.alias.skip \
       /data/local/tmp/auto_hotspot.suspend /data/local/tmp/auto_hotspot.idle 2>/dev/null
