@@ -32,6 +32,8 @@ export const SCHEMA = [
       hint: '与地理围栏是 OR：围栏内或信标在范围内，位置条件就算满足。' },
     { k: 'BEACON_MAC', label: '信标 MAC', type: 'text',
       hint: '多个用逗号分隔。设备地址要固定（随机地址的信标匹配不到）。' },
+    { k: 'BEACON_MFR', label: '厂商数据', type: 'text',
+      hint: '电脑/手机等随机地址的广播会轮换，用这个匹配：公司ID[:数据hex前缀]，如 FFFE 或 FFFE:48656c6c6f，逗号分隔。' },
     { k: 'BEACON_RSSI', label: 'RSSI 门限', unit: 'dBm', type: 'int', def: '-75',
       hint: '低于这个信号强度的命中不算。越接近 0 越严格。' },
     { k: 'BEACON_TIMEOUT', label: '信标宽限', unit: '秒', type: 'int', def: '90',

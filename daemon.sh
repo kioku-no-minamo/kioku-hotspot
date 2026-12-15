@@ -722,13 +722,21 @@ beacon_mac_valid() {
 }
 
 check_beacon() {
-  local now ts mac rssi age out best bmac brssi secs
+  local now ts mac rssi age out best bmac brssi secs macarg
   [ "${BEACON_ENABLE:-0}" = "1" ] || return 1
-  [ -n "${BEACON_MAC:-}" ] || return 1
-  if ! beacon_mac_valid "$BEACON_MAC"; then
-    log_group beacon "bad" "✗ beacon: BEACON_MAC must be AA:BB:CC:DD:EE:FF[,..]"
-    return 1
+  if [ -n "${BEACON_MAC:-}" ]; then
+    if ! beacon_mac_valid "$BEACON_MAC"; then
+      log_group beacon "bad" "✗ beacon: BEACON_MAC must be AA:BB:CC:DD:EE:FF[,..]"
+      return 1
+    fi
   fi
+  if [ -n "${BEACON_MFR:-}" ]; then
+    if ! printf '%s' "$BEACON_MFR" | grep -Eq '^[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{2,})?(,[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{2,})?)*$'; then
+      log_group beacon "bad" "✗ beacon: BEACON_MFR must be FFFE or FFFE:48656c6c6f[,..]"
+      return 1
+    fi
+  fi
+  [ -n "${BEACON_MAC:-}" ] || [ -n "${BEACON_MFR:-}" ] || return 1
   now=$(date +%s)
   # 宽限期：刚刚扫到过就直接算“在”，不重复扫
   if [ -f "$BEACON_STATE" ]; then
@@ -743,7 +751,8 @@ check_beacon() {
   [ -x /data/local/tmp/getbeacon.sh ] || { log_group beacon "noh" "✗ beacon helper missing (/data/local/tmp/getbeacon.sh)"; return 1; }
   uid_su_ok || { log_group beacon "nosu" "✗ beacon: su 1000 unavailable"; return 1; }
   secs="${BEACON_SCAN:-4}"
-  out=$(timeout $(( secs + 5 )) su 1000 -c "/data/local/tmp/getbeacon.sh $secs $BEACON_MAC" 2>/dev/null)
+  macarg="${BEACON_MAC:--}"
+  out=$(timeout $(( secs + 5 )) su 1000 -c "/data/local/tmp/getbeacon.sh $secs $macarg ${BEACON_MFR:-}" 2>/dev/null)
   # 本轮取 RSSI 最强的一条（HIT <mac> <rssi> <name>）
   best=$(printf '%s\n' "$out" | awk '/^HIT /{ if (best=="" || $3+0 > best+0) { best=$3; mac=$2 } } END { if (best!="") print mac " " best }')
   if [ -z "$best" ]; then

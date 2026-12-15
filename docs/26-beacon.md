@@ -20,6 +20,7 @@
 | :--- | :--- | :--- |
 | `BEACON_ENABLE` | `0` | 1 = 开启信标分支 |
 | `BEACON_MAC` | 空 | 信标 MAC，多个用逗号分隔；大小写不敏感。必须是**固定地址**（随机地址的信标匹配不到） |
+| `BEACON_MFR` | 空 | 按**厂商数据**匹配（随机地址的广播用它）：`公司ID` 或 `公司ID:数据hex前缀`，如 `FFFE` 或 `FFFE:48656c6c6f`（= "Hello"）；逗号分隔。`BEACON_MAC` 与 `BEACON_MFR` 任一命中即可 |
 | `BEACON_RSSI` | `-75` | RSSI 门限（dBm）；低于它不算（越接近 0 越严格） |
 | `BEACON_TIMEOUT` | `90` | 扫到一次后多少秒内都算「在」（宽限期，避免每轮都扫） |
 | `BEACON_SCAN` | `4` | 需要扫的时候扫多少秒 |
@@ -82,6 +83,10 @@ new android.os.BluetoothServiceManager()
 ## 4. 边界
 
 - **只按 MAC 匹配**：随机地址的 BLE 设备（很多手机/耳机/手表）匹配不到，要用固定地址的信标。
+  例：Windows 的 `BluetoothLEAdvertisementPublisher` 广播地址就不是 PAN 网卡的 MAC，而是
+  轮换的随机地址（实测 PC 是 `0D:55:B3:6C:6F:F7`，PAN 是 `80:13:16:8D:E3:BA`）。
+- **随机地址 → 用 `BEACON_MFR`**：电脑当信标时用厂商数据匹配（例如 `BEACON_MFR=FFFE`
+  或 `FFFE:48656c6c6f`）；`company id` 不唯一时要带数据前缀。
 - **蓝牙关着不会自动打开**：`getAdapter()`/扫描器为 null 时返回 `ERR:NoAdapter` → 这一轮信标不算，回落到围栏。
 - **不扫「不满足其他条件」的时候**：充电/温度不过时 `check_location` 根本不会被走到。
 - **宽限期**：`BEACON_TIMEOUT` 内不会重新扫描；超时后才扫一次。

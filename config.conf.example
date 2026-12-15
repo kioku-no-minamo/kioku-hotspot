@@ -35,6 +35,9 @@ BEACON_ENABLE=0
 # 信标 MAC，多个用逗号分隔：AA:BB:CC:DD:EE:FF,11:22:33:44:55:66
 # 必须是固定地址（部分信标/手机会随机化 MAC，那种匹配不到）。
 BEACON_MAC=
+# 按厂商数据匹配（电脑/手机等随机地址的广播会轮换时用这个）：
+#   公司ID 或 公司ID:数据hex前缀，逗号分隔。例 FFFE 或 FFFE:48656c6c6f（=Hello）
+BEACON_MFR=
 # 低于这个 RSSI（dBm）不算；越接近 0 越严格
 BEACON_RSSI=-75
 # 扫到一次后多少秒内都算“在”（宽限期，避免每轮都扫）

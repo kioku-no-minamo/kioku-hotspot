@@ -463,6 +463,8 @@ const DICT = {
   '启用信标': ['Enable beacon', 'ビーコンを有効化'],
   '与地理围栏是 OR：围栏内或信标在范围内，位置条件就算满足。': ['OR with the geofence: location passes when inside the fence OR within range of the beacon.', 'ジオフェンスとは OR 条件：フェンス内またはビーコンの範囲内なら位置条件を満たします。'],
   '信标 MAC': ['Beacon MAC', 'ビーコン MAC'],
+  '厂商数据': ['Manufacturer data', 'メーカーデータ'],
+  '电脑/手机等随机地址的广播会轮换，用这个匹配：公司ID[:数据hex前缀]，如 FFFE 或 FFFE:48656c6c6f，逗号分隔。': ['Phones/PCs use rotating random addresses — match by this instead: company ID[:hex data prefix], e.g. FFFE or FFFE:48656c6c6f, comma-separated.', 'PC やスマホのランダムアドレスは回転するため、こちらで照合：会社 ID[:データ hex 接頭辞]、例 FFFE または FFFE:48656c6c6f、カンマ区切り。'],
   '多个用逗号分隔。设备地址要固定（随机地址的信标匹配不到）。': ['Comma-separated. The address must be static (randomised MACs cannot be matched).', 'カンマ区切り。固定アドレスのみ（ランダム MAC は一致しません）。'],
   'RSSI 门限': ['RSSI threshold', 'RSSI しきい値'],
   '低于这个信号强度的命中不算。越接近 0 越严格。': ['Hits weaker than this do not count. Closer to 0 is stricter.', 'これより弱い信号は無効。0 に近いほど厳しくなります。'],

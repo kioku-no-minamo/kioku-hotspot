@@ -24,6 +24,7 @@
 | `LOC_LAST_RESORT_TTL` | `0` | 比 fallback 更宽的“最后已知坐标”兜底；0 = 关闭 |
 | `BEACON_ENABLE` | `0` | BLE 信标分支开关：1 = 与地理围栏 OR（互不依赖） |
 | `BEACON_MAC` | 空 | 信标 MAC，逗号分隔；大小写不敏感；必须是固定地址 |
+| `BEACON_MFR` | 空 | 按厂商数据匹配：`公司ID` 或 `公司ID:数据hex前缀`（如 `FFFE` / `FFFE:48656c6c6f`），逗号分隔；与 `BEACON_MAC` 任一命中即可 |
 | `BEACON_RSSI` | `-75` | RSSI 门限（dBm）：低于它不算命中 |
 | `BEACON_TIMEOUT` | `90` | 扫到后多少秒内算「在」（宽限期） |
 | `BEACON_SCAN` | `4` | 需要扫时扫多少秒 |

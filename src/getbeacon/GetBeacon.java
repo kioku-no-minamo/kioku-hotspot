@@ -32,6 +32,7 @@ import java.util.List;
  */
 public class GetBeacon {
     static final List<String> TARGETS = new ArrayList<>();
+    static final List<String[]> MFR = new ArrayList<>();   // {companyId hex, payloadHex 前缀}
     static volatile int hits = 0;
 
     public static void main(String[] args) {
@@ -45,6 +46,14 @@ public class GetBeacon {
             for (String a : args[1].split(",")) {
                 String m = a.trim().toUpperCase();
                 if (!m.isEmpty()) TARGETS.add(m);
+            }
+        }
+        if (args.length > 2) {
+            for (String a : args[2].split(",")) {
+                String spec = a.trim().toLowerCase();
+                if (spec.isEmpty()) continue;
+                String[] parts = spec.split(":", 2);
+                MFR.add(new String[]{parts[0], parts.length > 1 ? parts[1] : ""});
             }
         }
         final int secsFinal = secs;
@@ -117,15 +126,52 @@ public class GetBeacon {
             String addr = d.getAddress();
             if (addr == null) return;
             String up = addr.toUpperCase();
-            if (!TARGETS.isEmpty() && !TARGETS.contains(up)) return;
             String name = null;
             try { name = d.getName(); } catch (Throwable ignored) {}
+            int mfr = -1;
+            String payload = "";
+            android.util.SparseArray<byte[]> sa = null;
+            try {
+                ScanRecord rec = r.getScanRecord();
+                if (rec != null) {
+                    sa = rec.getManufacturerSpecificData();
+                    if (sa != null && sa.size() > 0) {
+                        mfr = sa.keyAt(0);
+                        payload = hex(sa.valueAt(0));
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            // 匹配规则：一次给定了 MAC 列表或厂商数据规格，任一命中就算；
+            // 两个都没给（探针模式）就把所有广播都报出来。
+            boolean anyCfg = !TARGETS.isEmpty() || !MFR.isEmpty();
+            boolean keep = !anyCfg;
+            if (!keep && TARGETS.contains(up)) keep = true;
+            if (!keep && sa != null) {
+                for (int i = 0; i < sa.size() && !keep; i++) {
+                    String idHex = Integer.toHexString(sa.keyAt(i));
+                    String h = hex(sa.valueAt(i));
+                    for (String[] spec : MFR) {
+                        if (!idHex.equals(spec[0])) continue;
+                        if (spec[1].isEmpty() || h.startsWith(spec[1])) { keep = true; break; }
+                    }
+                }
+            }
+            if (!keep) return;
             hits++;
-            System.out.println("HIT " + addr + " " + r.getRssi() + " " + (name == null ? "-" : name));
+            System.out.println("HIT " + addr + " " + r.getRssi() + " " + (name == null ? "-" : name)
+                    + " mfr=0x" + Integer.toHexString(mfr) + " data=" + payload);
             System.out.flush();
         } catch (Throwable e) {
             System.out.println("REPORT_ERR " + e);
         }
+    }
+
+    static String hex(byte[] b) {
+        if (b == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < b.length; i++) sb.append(String.format("%02x", b[i] & 0xff));
+        return sb.toString();
     }
 
     static void out(String s) {
