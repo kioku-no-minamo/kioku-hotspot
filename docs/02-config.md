@@ -22,6 +22,11 @@
 | `LOC_FRESH_MAX` | `600` | 新鲜定位的最大年龄（秒）；超过仍可用但标为 cached |
 | `LOC_FALLBACK_TTL` | `1800` | 定位完全取不到时，允许沿用最后已知坐标的秒数（防止热点永久起不来） |
 | `LOC_LAST_RESORT_TTL` | `0` | 比 fallback 更宽的“最后已知坐标”兜底；0 = 关闭 |
+| `BEACON_ENABLE` | `0` | BLE 信标分支开关：1 = 与地理围栏 OR（互不依赖） |
+| `BEACON_MAC` | 空 | 信标 MAC，逗号分隔；大小写不敏感；必须是固定地址 |
+| `BEACON_RSSI` | `-75` | RSSI 门限（dBm）：低于它不算命中 |
+| `BEACON_TIMEOUT` | `90` | 扫到后多少秒内算「在」（宽限期） |
+| `BEACON_SCAN` | `4` | 需要扫时扫多少秒 |
 | `HOTSPOT_SSID` | — | 热点名称（**仅回退路径使用**，正常走系统保存的配置） |
 | `HOTSPOT_SECURITY` | `wpa2` | `open` / `wpa2` / `wpa3` / `wpa3_transition` / `owe` / `owe_transition` |
 | `HOTSPOT_PASSWORD` | — | 热点密码（**仅回退路径使用**）；留空 = 无密码，此时 `HOTSPOT_SECURITY` 应为 `open` |

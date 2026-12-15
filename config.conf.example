@@ -28,6 +28,20 @@ LOC_FALLBACK_TTL=1800
 # 比 LOC_FALLBACK_TTL 更宽的“最后已知坐标”兜底；0 = 关闭。
 LOC_LAST_RESORT_TTL=0
 
+# ============ BLE 信标（位置条件的 OR 分支） ============
+# 位置条件 = 围栏内 OR 信标在范围内（充电/温度/电量条件仍是 AND）。
+# 围栏半径填 0 时不限制位置，信标也不参与判定。
+BEACON_ENABLE=0
+# 信标 MAC，多个用逗号分隔：AA:BB:CC:DD:EE:FF,11:22:33:44:55:66
+# 必须是固定地址（部分信标/手机会随机化 MAC，那种匹配不到）。
+BEACON_MAC=
+# 低于这个 RSSI（dBm）不算；越接近 0 越严格
+BEACON_RSSI=-75
+# 扫到一次后多少秒内都算“在”（宽限期，避免每轮都扫）
+BEACON_TIMEOUT=90
+# 需要扫描时扫多久（秒）
+BEACON_SCAN=4
+
 HOTSPOT_SSID="CHANGE_ME"
 HOTSPOT_SECURITY="wpa2"
 # 密码留空 = 无密码；此时 HOTSPOT_SECURITY 需要是 open。

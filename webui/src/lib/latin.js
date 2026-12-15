@@ -86,6 +86,7 @@ export const LATIN = {
 
   /* 连接 / 分流规则 */
   '连接': 'Nexus', '连接概况': 'Summarium nexus',
+  'BLE 信标': 'Signum BLE', '启用信标': 'Signum accende', '信标 MAC': 'Signi MAC', 'RSSI 门限': 'Limen RSSI', '信标宽限': 'Mora signi', '每轮扫描时长': 'Tempus explorationis',
   '保存中…': 'Servatur…', '定位中…': 'Locus quaeritur…', '读取客户端…': 'Machinae leguntur…',
   '恢复中…': 'Restituitur…', '开启强制…': 'Modus coactus excitatur…', '添加中…': 'Additur…',
   '退出强制…': 'Modus coactus clauditur…', '移除中…': 'Tollitur…', '正在执行…': 'Exsequitur…',

@@ -27,6 +27,18 @@ export const SCHEMA = [
     { k: 'LOC_LAST_RESORT_TTL', label: '最后兜底时长', unit: '秒', type: 'int',
       hint: '0 = 严格模式：拿不到定位就不开热点。' }
   ]},
+  { id: 'beacon', title: 'BLE 信标', items: [
+    { k: 'BEACON_ENABLE', label: '启用信标', type: 'bool', def: '0', on: '启用', off: '关闭',
+      hint: '与地理围栏是 OR：围栏内或信标在范围内，位置条件就算满足。' },
+    { k: 'BEACON_MAC', label: '信标 MAC', type: 'text',
+      hint: '多个用逗号分隔。设备地址要固定（随机地址的信标匹配不到）。' },
+    { k: 'BEACON_RSSI', label: 'RSSI 门限', unit: 'dBm', type: 'int', def: '-75',
+      hint: '低于这个信号强度的命中不算。越接近 0 越严格。' },
+    { k: 'BEACON_TIMEOUT', label: '信标宽限', unit: '秒', type: 'int', def: '90',
+      hint: '扫到一次后多少秒内都算“在”，避免每轮都扫。' },
+    { k: 'BEACON_SCAN', label: '每轮扫描时长', unit: '秒', type: 'int', def: '4',
+      hint: '需要扫的时候扫多久。' }
+  ]},
   { id: 'ap', title: '热点参数', items: [
     { k: 'HOTSPOT_SSID', label: 'SSID', type: 'text',
       hint: '仅在 TetheringManager 开启失败、回退 cmd wifi 时使用。' },

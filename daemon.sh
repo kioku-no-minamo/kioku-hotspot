@@ -712,6 +712,64 @@ check_geo() {
   return 1
 }
 
+# ---------------- BLE 信标（位置条件的 OR 分支） ----------------
+# 位置条件 = 围栏 OR 信标。围栏没启用（GEO_RADIUS_M 为空/0）时仍按原样“不做位置限制”。
+# 信标设置：BEACON_ENABLE=1、BEACON_MAC（逗号分隔）、BEACON_RSSI 门限、BEACON_TIMEOUT 宽限秒数。
+BEACON_STATE=/data/local/tmp/auto_hotspot.beacon
+
+beacon_mac_valid() {
+  printf '%s' "$1" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(,([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})*$'
+}
+
+check_beacon() {
+  local now ts mac rssi age out best bmac brssi secs
+  [ "${BEACON_ENABLE:-0}" = "1" ] || return 1
+  [ -n "${BEACON_MAC:-}" ] || return 1
+  if ! beacon_mac_valid "$BEACON_MAC"; then
+    log_group beacon "bad" "✗ beacon: BEACON_MAC must be AA:BB:CC:DD:EE:FF[,..]"
+    return 1
+  fi
+  now=$(date +%s)
+  # 宽限期：刚刚扫到过就直接算“在”，不重复扫
+  if [ -f "$BEACON_STATE" ]; then
+    read -r ts mac rssi < "$BEACON_STATE" 2>/dev/null
+    case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+    age=$(( now - ts ))
+    if [ "$age" -ge 0 ] && [ "$age" -le "${BEACON_TIMEOUT:-90}" ]; then
+      log_group beacon "in" "✓ beacon $mac rssi=$rssi (seen ${age}s ago)"
+      return 0
+    fi
+  fi
+  [ -x /data/local/tmp/getbeacon.sh ] || { log_group beacon "noh" "✗ beacon helper missing (/data/local/tmp/getbeacon.sh)"; return 1; }
+  uid_su_ok || { log_group beacon "nosu" "✗ beacon: su 1000 unavailable"; return 1; }
+  secs="${BEACON_SCAN:-4}"
+  out=$(timeout $(( secs + 5 )) su 1000 -c "/data/local/tmp/getbeacon.sh $secs $BEACON_MAC" 2>/dev/null)
+  # 本轮取 RSSI 最强的一条（HIT <mac> <rssi> <name>）
+  best=$(printf '%s\n' "$out" | awk '/^HIT /{ if (best=="" || $3+0 > best+0) { best=$3; mac=$2 } } END { if (best!="") print mac " " best }')
+  if [ -z "$best" ]; then
+    log_group beacon "out" "✗ beacon not seen in ${secs}s scan"
+    return 1
+  fi
+  bmac=${best%% *}; brssi=${best#* }
+  if [ "$brssi" -lt "${BEACON_RSSI:--75}" ]; then
+    log_group beacon "weak" "✗ beacon $bmac too far (rssi=$brssi < ${BEACON_RSSI:--75})"
+    return 1
+  fi
+  printf '%s %s %s\n' "$now" "$bmac" "$brssi" > "$BEACON_STATE.$$" 2>/dev/null && mv -f "$BEACON_STATE.$$" "$BEACON_STATE"
+  log_group beacon "in" "✓ beacon $bmac rssi=$brssi (${secs}s scan)"
+  return 0
+}
+
+check_location() {
+  # 围栏没启用就是不限制位置（和 check_geo 的 off 分支一致）——别再去扫信标
+  if ! limit_on "$GEO_RADIUS_M"; then
+    check_geo
+    return 0
+  fi
+  check_beacon && return 0
+  check_geo
+}
+
 # ---------------- 强制热点信道/带宽 ----------------
 # 固件 ACS 会自动选信道（实测易压到被占用的信道，重传率升高）。
 # HOTSPOT_CHANNEL_FREQ 填频率(MHz)，如 5745 = ch149；留空 = 交回 ACS。
@@ -1167,7 +1225,7 @@ stabilityd_guard
   # 充电/温度都过了才需要热点；此时若 Wi-Fi 射频被关（飞行模式）先打开，
   # 否则定位（依赖 Wi-Fi 扫描）失败会导致热点永远起不来。
   [ "$ok" = "1" ] && ensure_wifi_on
-  [ "$ok" = "1" ] && { check_geo || { ok=0; reason="geo"; }; }
+  [ "$ok" = "1" ] && { check_location || { ok=0; reason="geo"; }; }
 
   if [ "$ok" = "1" ]; then
     fail_count=0

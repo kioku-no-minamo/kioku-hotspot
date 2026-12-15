@@ -37,6 +37,18 @@ exec app_process /system/bin GetLoc
 INNER
 chmod 755 /data/local/tmp/getloc.sh
 
+# BLE 信标扫描器（与 getloc 共用 getloc_env.sh 的 BOOTCLASSPATH）
+cp -f "$MODDIR/getbeacon/classes.dex" /data/local/tmp/getbeacon.dex 2>/dev/null
+chmod 644 /data/local/tmp/getbeacon.dex 2>/dev/null
+cat > /data/local/tmp/getbeacon.sh <<'BEACONINNER'
+#!/system/bin/sh
+. /data/local/tmp/getloc_env.sh
+CLASSPATH=/data/local/tmp/getbeacon.dex
+export CLASSPATH
+exec app_process /system/bin GetBeacon "$@"
+BEACONINNER
+chmod 755 /data/local/tmp/getbeacon.sh
+
 # 准备 TetheringManager 启停器（热点走设置同一条路径）
 cp -f "$MODDIR/tether/classes.dex" /data/local/tmp/tether.dex 2>/dev/null
 chmod 644 /data/local/tmp/tether.dex 2>/dev/null
