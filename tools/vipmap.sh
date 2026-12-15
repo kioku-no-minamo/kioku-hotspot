@@ -69,6 +69,41 @@ vip_iface() {
   return 1
 }
 
+# 全部共享接口（AP + USB）。VIP 的目标可能接在任意一个上：PC 从 Wi-Fi 切到
+# USB 共享后，只在 wlan2 的 neigh 里找就会 "target not resolvable"（2026-12-15）。
+vip_ifaces() {
+  local i seen=" "
+  if [ -n "$VIP_IFACE" ] && ip link show "$VIP_IFACE" >/dev/null 2>&1; then
+    echo "$VIP_IFACE"; return 0
+  fi
+  for i in $(ap_iface) $(usb_ifaces); do
+    [ -n "$i" ] || continue
+    case "$seen" in *" $i "*) continue ;; esac
+    seen="$seen$i "
+    echo "$i"
+  done
+}
+
+# find_target <mac> → "ifc|ip"（在全部共享接口里找该 MAC 的当前地址）
+find_target() {
+  local mac="$1" i ip line dev
+  mac=$(lower "$mac")
+  for i in $(vip_ifaces); do
+    ip=$(ip neigh show dev "$i" 2>/dev/null \
+      | awk -v m="$mac" 'tolower($0) ~ m && $1 ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/ {print $1; exit}')
+    if [ -n "$ip" ]; then printf '%s|%s\n' "$i" "$ip"; return 0; fi
+  done
+  # ARP 过期时退回 dumpsys tethering 的 DHCP lease；它不标接口，用路由反查属于哪个共享接口
+  line=$(dumpsys tethering 2>/dev/null | grep -i "$mac" | head -1)
+  [ -n "$line" ] || return 1
+  ip=$(echo "$line" | grep -oE '/[0-9.]+=downstream' | head -1 | sed 's#^/##; s/=downstream$//')
+  [ -n "$ip" ] || return 1
+  dev=$(ip route get "$ip" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+  [ -n "$dev" ] || return 1
+  case " $(vip_ifaces) " in *" $dev "*) ;; *) return 1 ;; esac
+  printf '%s|%s\n' "$dev" "$ip"
+}
+
 is_ipv4() { echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
 is_mac() { echo "$1" | grep -Eiq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; }
 lower() { echo "$1" | tr 'A-F' 'a-f'; }
@@ -176,17 +211,25 @@ status() {
 }
 
 ensure() {
-  local ifc mac vip target sig desired="" lines=0 miss=0 msg=""
+  local ifc mac vip target sig desired="" lines=0 miss=0 msg="" hit
   [ "$VIP_FORWARD" = "1" ] || { teardown_logged disabled "· vip: forwarding withdrawn (disabled)"; return 0; }
-  ifc=$(vip_iface) || { teardown_logged noiface "· vip: forwarding withdrawn (no shared interface)"; return 0; }
+  [ -n "$(vip_ifaces)" ] || { teardown_logged noiface "· vip: forwarding withdrawn (no shared interface)"; return 0; }
 
-  # PC 固定入口
-  if [ -n "$VIP_PC_MAC" ] && is_mac "$VIP_PC_MAC" && is_ipv4 "$VIP_ADDR"; then
+  # PC 固定入口（VIP_PC_MAC 可写多个 MAC，逗号/空格分隔：Wi-Fi 与 USB RNDIS 的 MAC 不同）
+  if [ -n "$VIP_PC_MAC" ] && is_ipv4 "$VIP_ADDR"; then
     vip="$VIP_ADDR"
     if [ "$vip" != "192.168.1.1" ]; then
-      target=$(find_ip "$ifc" "$VIP_PC_MAC" 2>/dev/null)
-      [ -n "$target" ] && [ "$target" != "$vip" ] && desired="$desired${ifc}|${vip}|${target}
+      for mac in $(echo "$VIP_PC_MAC" | tr ',;' '  '); do
+        is_mac "$mac" || continue
+        hit=$(find_target "$mac" 2>/dev/null)
+        [ -n "$hit" ] || continue
+        # 注意：mksh 会把 ${hit%%|*} 的 | 当模式「或」→ 解析出空 / 整串。用 cut。
+        ifc=$(printf '%s' "$hit" | cut -d'|' -f1)
+        target=$(printf '%s' "$hit" | cut -d'|' -f2)
+        [ "$target" != "$vip" ] && desired="$desired${ifc}|${vip}|${target}
 "
+        break
+      done
     fi
   fi
   # MAC=VIP 多客户端（未来固定入口）
@@ -196,8 +239,11 @@ ensure() {
     is_mac "$mac" || continue
     is_ipv4 "$vip" || continue
     [ "$vip" = "192.168.1.1" ] && continue
-    target=$(find_ip "$ifc" "$mac" 2>/dev/null)
-    [ -n "$target" ] && [ "$target" != "$vip" ] && printf '%s|%s|%s\n' "$ifc" "$vip" "$target"
+    hit=$(find_target "$mac" 2>/dev/null)
+    [ -n "$hit" ] || continue
+    ifc=$(printf '%s' "$hit" | cut -d'|' -f1)
+    target=$(printf '%s' "$hit" | cut -d'|' -f2)
+    [ "$target" != "$vip" ] && printf '%s|%s|%s\n' "$ifc" "$vip" "$target"
   done > /data/local/tmp/ah_vip_map 2>/dev/null
   if [ -s /data/local/tmp/ah_vip_map ]; then
     desired="$desired$(cat /data/local/tmp/ah_vip_map)

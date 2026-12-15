@@ -51,6 +51,10 @@ VIP_PC_MAC=aa:bb:cc:dd:ee:ff
 - 局域网和手机访问 `192.168.1.2` 会转给 PC 当前地址；
 - PC 自己访问 `.2` 被排除，避免 hairpin 回环；PC 本机应用请用 `127.0.0.1`。
 
+目标在**所有共享接口**（AP 的 wlan2 + USB 的 rndis0/usb0…）里按 MAC 找。
+Wi-Fi 与 USB 网络共享的网卡 MAC 不同 → `VIP_PC_MAC` 可写多个，逗号分隔：
+`VIP_PC_MAC=80:13:16:8d:e3:b6,4a:45:1f:f3:01:a0`（前一个 Wi-Fi，后一个 USB RNDIS）。
+
 ## MAC → VIP（未来固定入口）
 
 ```ini

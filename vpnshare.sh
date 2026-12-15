@@ -361,6 +361,194 @@ vs_ins() {
   $IPT -t "$t" -C "$c" "$@" 2>/dev/null || $IPT -t "$t" -I "$c" 1 "$@"
 }
 
+# ---------------- 增量更新（2026-12-15） ----------------
+# 以前：任何状态变化 → vs_remove（删光我们所有规则）→ vs_apply（重建）。
+# 重建窗口里客户端转发/NAT 规则消失，连接被断一下（2026-12-15 21:50 的 lans
+# 顺序 bug 把它放大成每 30 秒一次）。现在常见的变化只做增量：
+#   - ip rule：按 "pref|规范化 spec" 集合作差，只加缺的 / 删多余的；
+#   - iptables：共享接口增减只动那个接口的规则；DNS 目标变了只重建 PREROUTING 的 53 规则；
+#   - 隧道 / 路由表 / 配置变了、路径自检不过 → 仍走原来的全量 vs_apply。
+# vs_apply_inc 只在所有前置检查通过后才动手；否则 return 1，调用方回退全量。
+
+# 当前内核里归我们管的 ip rule → "pref|spec"（空白折叠成单个空格）
+vs_rules_cur() {
+  $IP -4 rule show 2>/dev/null | while IFS= read -r line; do
+    pref=${line%%:*}; spec=${line#*:}
+    spec=$(printf '%s' "$spec" | awk '{$1=$1; print}')
+    case "$pref" in
+      "$PREF_LAN"|"$PREF_VPN") printf '%s|%s\n' "$pref" "$spec" ;;
+      "$PREF_LAN_SELF")
+        case "$spec" in
+          'from all to '*' lookup local_network') printf '%s|%s\n' "$pref" "$spec" ;;
+        esac ;;
+    esac
+  done | sort -u
+}
+
+# 删除某个共享接口相关的 tagged iptables/ip6tables 规则（接口被移除时用）
+vs_del_iface_rules() {
+  local ifc="$1" spec t c line
+  for spec in "filter tetherctrl_FORWARD" "filter FORWARD" "nat tetherctrl_nat_POSTROUTING" \
+              "nat PREROUTING" "mangle FORWARD"; do
+    t=${spec%% *}; c=${spec##* }
+    $IPT -t "$t" -S "$c" 2>/dev/null | grep -F -- "--comment $TAG" \
+      | grep -E -- "(^| )-[io] $ifc( |$)" | sed 's/^-A /-D /' \
+      | while IFS= read -r line; do $IPT -t "$t" $line 2>/dev/null; done
+  done
+  $IPT6 -S FORWARD 2>/dev/null | grep -F -- "--comment $TAG" \
+    | grep -E -- "(^| )-i $ifc( |$)" | sed 's/^-A /-D /' \
+    | while IFS= read -r line; do $IPT6 $line 2>/dev/null; done
+}
+
+# 给一个共享接口补齐所有 per-iface 规则（幂等：vs_ins 用 -C 先查）。
+# 需要调用方设好 tun / dns / dnstgt（shell 的 local 是动态作用域）。
+vs_iface_rules_add() {
+  local i="$1" dohip
+  vs_ins filter tetherctrl_FORWARD -i "$i" -o "$tun" -m comment --comment $TAG -j ACCEPT
+  vs_ins filter tetherctrl_FORWARD -i "$tun" -o "$i" -m state --state RELATED,ESTABLISHED \
+    -m comment --comment $TAG -j ACCEPT
+  vs_ins nat tetherctrl_nat_POSTROUTING -i "$i" -o "$tun" -m comment --comment $TAG -j MASQUERADE
+  if [ "${VPN_SHARE_MSS:-0}" != "0" ]; then
+    vs_ins mangle FORWARD -i "$i" -o "$tun" -p tcp --tcp-flags SYN,RST SYN \
+      -m comment --comment $TAG -j TCPMSS --set-mss "$VPN_SHARE_MSS"
+  fi
+  if [ -n "$dns" ]; then
+    vs_ins nat PREROUTING -i "$i" -p udp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+    vs_ins nat PREROUTING -i "$i" -p tcp --dport 53 \
+      -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+  fi
+  for dohip in $VPN_SHARE_DOH_IPS; do
+    if [ "$VPN_SHARE_BLOCK_DOH" = "1" ]; then
+      vs_ins filter FORWARD -i "$i" -d "$dohip" -p tcp --dport 443 \
+        -m comment --comment $TAG -j REJECT --reject-with tcp-reset
+    else
+      vs_ins filter FORWARD -i "$i" -d "$dohip" -p tcp --dport 443 -m comment --comment $TAG
+    fi
+  done
+  if [ "$VPN_SHARE_BLOCK_V6" = "1" ] && $IPT6 -S FORWARD >/dev/null 2>&1; then
+    $IPT6 -C FORWARD -i "$i" -m comment --comment $TAG -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null \
+      || $IPT6 -I FORWARD 1 -i "$i" -m comment --comment $TAG -j REJECT --reject-with icmp6-adm-prohibited 2>/dev/null \
+      || $IPT6 -I FORWARD 1 -i "$i" -m comment --comment $TAG -j DROP 2>/dev/null
+  fi
+}
+
+vs_apply_inc() {
+  local ifcs ifc tun tbl tblid dns net prox dnstgt dtbl dtblid ts_fb rtbl
+  local old_ts old_tun old_tbl old_tblid old_dns old_ifcs old_cfg old_lans
+  local cur des add del pref spec lans_all newifs oldifs x nadd ndel
+  local cfile dfile
+
+  [ "$VPN_SHARE" = "off" ] && return 1
+  [ -f "$OFF_FLAG" ] && return 0
+  [ -f "$STATE" ] || return 1
+  IFS='|' read -r old_ts old_tun old_tbl old_tblid old_dns old_ifcs old_cfg old_lans < "$STATE"
+
+  ifcs=$(vs_share_ifaces)
+  [ -n "$ifcs" ] || return 1
+  tun=$(vs_tun)
+  [ -n "$tun" ] || return 1
+  tbl=$(vs_table "$tun")
+  [ -n "$tbl" ] || return 1
+  tblid=$(vs_tblid "$tbl") || tblid="$tbl"
+  # 隧道、路由表、配置变了 → 回退全量（这些变化涉及的东西太多）
+  [ "$tun" = "$old_tun" ] && [ "$tblid" = "$old_tblid" ] && [ "$old_cfg" = "$(vs_cfgfp)" ] || return 1
+
+  dtbl=""
+  if vs_ts_alive || case "$($IP rule 2>/dev/null)" in *"$PREF_TUNSHARE:"*) true;; *) false;; esac; then
+    dtbl=$(vs_direct_tbl)
+    if [ -n "$dtbl" ]; then
+      dtblid=$(vs_tblid "$dtbl") || dtblid="$dtbl"
+    fi
+  fi
+  dns=$(vs_dns "$tun")
+  prox=""; dnstgt=""
+  if [ -n "$dns" ]; then
+    if prox=$(vs_dns_proxy); then dnstgt="$prox:$NETMON_DNS_PORT"; else dnstgt="$dns:53"; fi
+  fi
+
+  # ---- 期望的 ip rule 集合（与 vs_apply 同口径） ----
+  lans_all=""
+  des=""
+  for ifc in $ifcs; do
+    for net in $(vs_lans "$ifc"); do
+      des="$des
+$PREF_LAN|from all to $net iif $ifc lookup local_network"
+      case " $lans_all " in *" $net "*) ;; *) lans_all="$lans_all $net" ;; esac
+    done
+  done
+  lans_all=$(printf '%s\n' $lans_all | sort -u | tr '\n' ' ' | sed 's/ *$//')
+  if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
+    for net in $lans_all; do
+      des="$des
+$PREF_LAN_SELF|from all to $net lookup local_network"
+    done
+  fi
+  ts_fb=0
+  for ifc in $ifcs; do
+    # 比较用的是 `ip rule show` 的显示文本：lookup 后面是名字（rt_tables 的标签），
+    # 不是数字表号（加规则时用数字、显示时按 rt_tables 换回名字）。
+    rtbl="$tbl"
+    if [ -n "$dtblid" ] && { vs_ts_alive || case "$($IP rule 2>/dev/null)" in *"$PREF_TUNSHARE:"*"iif $ifc"*) true;; *) false;; esac; }; then
+      rtbl="$dtbl"; ts_fb=1
+    fi
+    des="$des
+$PREF_VPN|from all iif $ifc lookup $rtbl"
+  done
+
+  # ---- ip rule 差分：只加缺的、删多余的 ----
+  cfile=/data/local/tmp/ah_vpn_cur.$$; dfile=/data/local/tmp/ah_vpn_des.$$
+  vs_rules_cur > "$cfile"
+  printf '%s\n' "$des" | sed '/^$/d' | sort -u > "$dfile"
+  add=$(awk 'NR==FNR{h[$0]=1;next} NF && !($0 in h)' "$cfile" "$dfile")
+  del=$(awk 'NR==FNR{w[$0]=1;next} NF && !($0 in w)' "$dfile" "$cfile")
+  nadd=$(printf '%s\n' "$add" | awk 'NF{n++} END{print n+0}')
+  ndel=$(printf '%s\n' "$del" | awk 'NF{n++} END{print n+0}')
+  while IFS='|' read -r pref spec; do
+    [ -n "$pref" ] || continue
+    $IP rule add pref "$pref" $spec 2>/dev/null || { rm -f "$cfile" "$dfile"; vs_log "✗ incremental ip rule add failed: $pref $spec"; return 1; }
+  done <<EOF
+$add
+EOF
+  while IFS='|' read -r pref spec; do
+    [ -n "$pref" ] || continue
+    $IP rule del pref "$pref" $spec 2>/dev/null
+  done <<EOF
+$del
+EOF
+  rm -f "$cfile" "$dfile"
+
+  # ---- 共享接口增减：只动该接口的 iptables 规则 ----
+  newifs=""; oldifs=""
+  for x in $ifcs; do case " $old_ifcs " in *" $x "*) ;; *) newifs="$newifs $x" ;; esac; done
+  for x in $old_ifcs; do case " $ifcs " in *" $x "*) ;; *) oldifs="$oldifs $x" ;; esac; done
+  for x in $oldifs; do vs_del_iface_rules "$x"; done
+  for x in $newifs; do vs_iface_rules_add "$x"; done
+
+  # ---- DNS 目标变了：只重建 nat PREROUTING 的 53 规则 ----
+  if [ "$old_dns" != "$dns" ]; then
+    $IPT -t nat -S PREROUTING 2>/dev/null | grep -F -- "--comment $TAG" | sed 's/^-A /-D /' \
+      | while IFS= read -r line; do $IPT -t nat $line 2>/dev/null; done
+    if [ -n "$dns" ]; then
+      for ifc in $ifcs; do
+        vs_ins nat PREROUTING -i "$ifc" -p udp --dport 53 \
+          -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+        vs_ins nat PREROUTING -i "$ifc" -p tcp --dport 53 \
+          -m comment --comment $TAG -j DNAT --to-destination "$dnstgt"
+      done
+    fi
+  fi
+
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$tun" "$tbl" "$tblid" "$dns" "$ifcs" \
+    "$(vs_cfgfp)" "$lans_all" > "$STATE.$$" && mv -f "$STATE.$$" "$STATE"
+
+  vs_log "· incremental: ip-rule +$nadd −$ndel, iface +$(echo $newifs) −$(echo $oldifs), dns ${old_dns:-off}→${dns:-off}"
+  [ "$ts_fb" = 1 ] && vs_log "· tunshare took over forwarding; 20500 demoted to a direct fallback ($dtbl)"
+  if [ -n "$prox" ]; then dns_txt="local proxy $dnstgt (upstream $dns)"; else dns_txt="${dnstgt:-not hijacked}"; fi
+  vs_log "✓ sharing: $ifcs → $tun (table $tbl #$tblid), DNS $dns_txt, IPv6 block ${VPN_SHARE_BLOCK_V6}, DoH ${VPN_SHARE_BLOCK_DOH} (incremental)"
+  return 0
+}
+
 vs_apply() {
   local ifcs ifc tun tbl tblid dns net err dohip ndoh lans lans_all prox dnstgt
   local dtbl dtblid ts_fb rtbl
@@ -525,7 +713,7 @@ vs_apply() {
 
 vs_ensure() {
   local ifcs tun tbl tblid st ts cur_ts cur_tun cur_tbl cur_tblid cur_dns cur_ifc cur_cfg cur_lans now why
-  local rpf now_s recent lastwarn
+  local rpf now_s recent lastwarn inc
 
   if [ "$VPN_SHARE" = "off" ]; then
     if [ "$(vs_state)" != OFF ]; then
@@ -622,7 +810,18 @@ vs_ensure() {
     fi
   fi
 
-  vs_apply
+  # 2026-12-15：只有 LAN 网段 / DNS 目标 / 共享接口增减时走增量更新；
+  # 隧道、路由表、配置变了或路径自检不过 → 还是全量重下发。
+  inc=0
+  case "$why" in
+    ''|*"path check"*|*"config changed"*|*"table:"*|*"iface:"*|*"record format upgrade"*|*"state not ON"*) ;;
+    *) inc=1 ;;
+  esac
+  if [ "$inc" = "1" ] && [ "$st" = "ON" ] && [ -f "$STATE" ]; then
+    vs_apply_inc || vs_apply
+  else
+    vs_apply
+  fi
   return 0
 }
 

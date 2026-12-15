@@ -239,6 +239,7 @@ const DICT = {
   '启用': ['Enable','有効化'],
   '电脑固定入口 VIP': ['PC fixed-entry VIP','PC 固定入口 VIP'],
   '电脑 MAC': ['PC MAC','PC の MAC'],
+  '电脑网卡 MAC，例如 aa:bb:cc:dd:ee:ff。可写多个（逗号分隔）——Wi-Fi 与 USB 网络共享的 MAC 不同。留空则不启用电脑 VIP；改 MAC 后电脑 DHCP 地址变化会自动重定向。': ['PC NIC MAC, e.g. aa:bb:cc:dd:ee:ff. Multiple MACs allowed (comma-separated) — Wi-Fi and USB tethering use different MACs. Leave empty to disable the PC VIP; DHCP address changes are re-resolved automatically.', 'PC の NIC MAC（例 aa:bb:cc:dd:ee:ff）。複数可（カンマ区切り）— Wi-Fi と USB テザリングでは MAC が異なります。空欄なら PC VIP 無効。'],
   'MAC → VIP 映射': ['MAC → VIP mapping','MAC → VIP マッピング'],
   '默认关闭。开启后手机把 VIP 上的入站和本机访问 DNAT 到该 MAC 当前 DHCP 地址；只匹配 VIP，不改 192.168.1.1、DNS、20450。PC 不在线时不会安装 VIP，开启前先确认目标 MAC。': ['Off by default. When enabled, the phone DNATs inbound and local VIP traffic to that MAC’s current DHCP address. Only VIP traffic is matched; 192.168.1.1, DNS, and 20450 are untouched. If the PC is offline the VIP is not installed.', '既定はオフ。有効にすると VIP 宛の受信と本体からの通信を、その MAC の現在の DHCP アドレスへ DNAT します。VIP のみ対象で、192.168.1.1、DNS、20450 は変更しません。PC がオフラインなら VIP はインストールされません。'],
   '给 VIP_PC_MAC 对应的电脑使用；默认 192.168.1.2。不能是 192.168.1.1。': ['Used for the PC matched by VIP_PC_MAC; default 192.168.1.2. Must not be 192.168.1.1.', 'VIP_PC_MAC の PC 用。既定は 192.168.1.2。192.168.1.1 は使用不可。'],

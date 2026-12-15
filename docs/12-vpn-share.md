@@ -154,6 +154,23 @@ VPN DNS 的来源优先级（`VPN_SHARE_DNS=auto`）：
 
 设计原则：**先检查、后改动**。`vs_apply` 把所有前置条件（AP 接口、VPN 接口、路由表、tetherctrl 链）检查完才动手，中途任一步失败就回滚到干净状态，不会留下半套规则。
 
+### 增量更新（2026-12-15）
+
+以前 `vs_ensure` 发现状态变了就 `vs_apply`：先 `vs_remove`（删光我们的 ip rule / iptables 规则）再重建 → 重建窗口里客户端转发/NAT 规则缺失，连接被断一下。现在常见的变化不再全删重来（`vs_apply_inc`）：
+
+| 变化 | 现在怎么做 |
+| :--- | :--- |
+| LAN 网段变化（加别名、VIP 的 /32…） | 只对 ip rule（20400 / 12500）做集合差：加缺的、删多余的 |
+| 共享接口增减（wlan2 ↔ USB rndis0） | 只加/删该接口的 iptables 规则；ip rule 同样差分 |
+| DNS 目标变化 | 只重建 nat PREROUTING 的 53 规则 |
+| 隧道 / 路由表 / 配置变了、路径自检不过 | 仍走原来的 `vs_remove` + `vs_apply` 全量 |
+
+- 比较用的是 `ip rule show` 的显示文本（lookup 后面是**表名**），而 `ip rule add` 用数字表号；
+- `vs_apply_inc` 任一检查 / 添加失败 → 返回 1 → 回退 `vs_apply` 全量；
+- 验证：临时给 wlan2 加 `192.168.77.1/24` → 日志 `· incremental: ip-rule +2 −0 …`；删掉 → `+0 −2`；iptables 各链规则数不变；
+- 日志里 `✓ sharing: … (incremental)` 是增量；没有 `(incremental)` 的是全量。
+
+
 ---
 
 ## 7. 配置项

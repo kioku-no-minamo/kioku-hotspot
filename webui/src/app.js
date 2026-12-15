@@ -378,7 +378,7 @@ async function saveCfg(restart) {
   if (vipOn) {
     if (!isIp(vipAddr) || vipAddr === '192.168.1.1') return snack('VIP 地址格式不对或占用了 .1');
     if (!vipMac && !vipMap) return snack('至少填一个电脑 MAC 或 MAC→VIP 映射');
-    if (vipMac && !isMac(vipMac)) return snack('电脑 MAC 格式不对');
+    if (vipMac && !vipMac.split(/[,;\s]+/).filter(Boolean).every(isMac)) return snack('电脑 MAC 格式不对');
     if (vipMap) {
       for (const ent of vipMap.split(/[,;]/)) {
         const t = ent.trim(); if (!t) continue;
@@ -583,10 +583,14 @@ function clientsModel(raw) {
   return { ifc, stas, neigh, lease, vipMap, vipAddr, pcMac, vipForward };
 }
 
+function pcMacSet(s) {
+  return String(s || '').toLowerCase().split(/[,;\s]+/).filter(Boolean);
+}
+
 function clientVipFor(m) {
   const sel = m.stas.find((s) => s.mac === S.clientSel);
   if (!sel) return '';
-  return sel.vip || (sel.mac === m.pcMac ? m.vipAddr : '');
+  return sel.vip || (pcMacSet(m.pcMac).includes(sel.mac) ? m.vipAddr : '');
 }
 
 function selectClient(m, mac) {
@@ -598,7 +602,7 @@ function selectClient(m, mac) {
     return;
   }
   S.clientSel = mac;
-  S.clientVipInput = (m.stas.find((s) => s.mac === mac)?.vip) || (mac === m.pcMac ? m.vipAddr : '');
+  S.clientVipInput = (m.stas.find((s) => s.mac === mac)?.vip) || (pcMacSet(m.pcMac).includes(mac) ? m.vipAddr : '');
   paint();
   // 详情卡片在列表下方；点击后滚过去，避免“点了没反应”的观感
   setTimeout(() => {
@@ -682,7 +686,7 @@ function clientsBlock(raw) {
               @click=${() => selectClient(m, s.mac)}>
               <div slot="headline" class="mono">${s.mac}</div>
               <div slot="supporting-text">${s.ip || t('未分配')} · ${s.signal} dBm</div>
-              <div slot="trailing-supporting-text" class="mono">${s.vip || (s.mac === m.pcMac ? m.vipAddr : '')}</div>
+              <div slot="trailing-supporting-text" class="mono">${s.vip || (pcMacSet(m.pcMac).includes(s.mac) ? m.vipAddr : '')}</div>
               <md-icon slot="end">${ic('chevron', 18)}</md-icon>
             </md-list-item>`)}
         </md-list></md-outlined-card>`
