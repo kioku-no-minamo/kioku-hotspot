@@ -1043,6 +1043,12 @@ enable_hotspot() {
   # 否则主循环会把它当成“用户手动开的热点”永远不关。
   wait_hotspot on 15
   if is_hotspot_on; then
+    # is_hotspot_on 也可能靠 dumpsys tethering 的 TetheredState 抢先成立（链路还没 UP）→
+    # 那时 ap_iface 还是空的，apply_alias 会走 usb 回退把 192.168.1.1 临时挂到 rndis0 上。
+    # 等 ap_iface 真的出现再继续（最多 10s，超时打一行 ⚠）。
+    _wi=0
+    while [ -z "$(ap_iface)" ] && [ "$_wi" -lt 20 ]; do sleep 0.5; _wi=$((_wi + 1)); done
+    [ -n "$(ap_iface)" ] || log "⚠ hotspot reported on but no AP interface appeared after 10s"
     : > "$OWNED"
     apply_alias
     clients_apply

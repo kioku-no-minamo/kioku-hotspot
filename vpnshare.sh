@@ -522,7 +522,12 @@ $add
 EOF
   while IFS='|' read -r pref spec; do
     [ -n "$pref" ] || continue
-    $IP rule del pref "$pref" $spec 2>/dev/null
+    $IP rule del pref "$pref" $spec 2>/dev/null || {
+      rm -f "$cfile" "$dfile"
+      vs_log "✗ incremental ip rule del failed: $pref $spec"
+      rmdir "$LOCKDIR" 2>/dev/null
+      return 1
+    }
   done <<EOF
 $del
 EOF
