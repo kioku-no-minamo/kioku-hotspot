@@ -50,14 +50,17 @@ public class GetLoc {
                 if (extract(best)) { out(result); return; }
             }
 
-            // 3) 没有可用缓存才请求新定位；请求失败就明确返回 NONE，不拿过期坐标冒充。
+            // 3) 没有可用缓存才请求新定位。
+            // 注意：这里**不能**提前 out("NONE")——out() 会 Runtime.halt(0) 直接退出，
+            // 后面那段更慢的等待循环（passive 6s + fused 12s + gps 15s + network 10s）
+            // 就成了死代码。1.72 加了这行之后，没有 12h 内缓存时只肯等 requestFresh
+            // 的 21s；而实测冷启动 TTFF 均值 17s、标准差 35s，室内经常更久，于是
+            // Locate now 反复「定位失败」。让流程继续走到下面的长等待循环。
             Object fresh = requestFresh(lm, providers);
             if (fresh != null) {
                 long a = ageOf(fresh);
                 if (a >= 0 && a <= MAX_CACHED_AGE && extract(fresh)) { out(result); return; }
             }
-
-            out("NONE");
 
             Class<?> llClass = Class.forName("android.location.LocationListener");
             final CountDownLatch latch = new CountDownLatch(1);

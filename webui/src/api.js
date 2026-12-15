@@ -22,7 +22,10 @@ export const setDemo = (v) => { DEMO = !!v; };
 /** 原始结果 {code,out,err}；args 逐个作为独立 argv，不拼接 */
 export const apiRaw = (sub, ...args) => {
   if (DEMO && sub !== 'demo') return Promise.resolve({ code: 0, out: 'OK', err: '' });
-  return run(`sh ${shellQuote(API)} ${sh([sub, ...args])}`);
+  // 定位要等 GPS：缓存过期时 GetLoc 最长会等约 65 秒（21s 快路径 + 43s 慢循环），
+  // exec 的默认 15s 超时会把还没跑完的结果直接丢掉。
+  const timeout = sub === 'loc' ? 120000 : undefined;
+  return run(`sh ${shellQuote(API)} ${sh([sub, ...args])}`, undefined, timeout);
 };
 
 /** 只取 stdout（多数命令） */

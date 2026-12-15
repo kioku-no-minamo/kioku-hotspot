@@ -77,8 +77,11 @@ export function spawn(cmd, onData, timeoutMs = 240000) {
   });
 }
 
-/** 优先 spawn（能拿 stderr 流），否则 exec */
-export function run(cmd, onData) {
+/** 优先 spawn（能拿 stderr 流），否则 exec。
+    timeoutMs 可选：个别命令（定位）要等 GPS，可能远超 exec 默认的 15 秒。 */
+export function run(cmd, onData, timeoutMs) {
   if (!inManager) return Promise.resolve({ code: 127, out: '', err: 'mock' });
-  return typeof ksu.spawn === 'function' ? spawn(cmd, onData) : exec(cmd);
+  return typeof ksu.spawn === 'function'
+    ? spawn(cmd, onData, timeoutMs === undefined ? 240000 : timeoutMs)
+    : exec(cmd, timeoutMs === undefined ? 15000 : timeoutMs);
 }

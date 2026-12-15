@@ -270,3 +270,32 @@ sh /data/adb/modules/auto_hotspot/tools/apmac.sh status # 看当前状态
 把这张网卡或这个网关加入信任；或者干脆用 DHCP 而不是静态 IP。
 
 ---
+
+## 11.17 定位：Locate now 反复失败（室内无卫星 + 1.72 的早退 bug）
+
+**现象**：点「Locate now」→ `Location failed`；状态页 last fix 停在 15 小时前；daemon 日志
+`✗ location unavailable: empty, and no cached fix within 1800s`。
+
+**排查**：
+
+- `su 1000 -c /data/local/tmp/getloc.sh` 约 21 秒返回 `NONE`；
+- `dumpsys location` 里 `SV count: 0`（一颗卫星都看不到）、`Number of location reports` 不增长
+  → GPS 引擎被拉起来了，但没有信号（室内）；
+- 那时 network / fused 定位也没有回调。
+
+**两个原因**：
+
+1. **环境**：室内无卫星；network/fused 也没给 fix。离窗 / 室外才拿得到。
+2. **代码 bug（1.72 引入）**：没有 12h 内缓存时先走 21 秒的 `requestFresh`，然后 `out("NONE")`
+   ——而 `out()` 会 `Runtime.halt(0)` 直接退出，它后面那段更长的等待循环
+   （passive 6s + fused 12s + gps 15s + network 10s）成了**死代码**。
+   冷启动 TTFF 均值 17s、标准差 35s，室内更久 → 21 秒常常不够。
+
+**修复**：
+
+- 删掉提前的 `out("NONE")`，让流程走完整个等待循环（最长约 65 秒）；重编 `getloc/classes.dex`；
+- WebUI 的 `loc` 调用超时从 exec 默认 15s 提到 120s（`ksu.js` 的 `run(cmd, onData, timeoutMs)`）；
+- 实测：等待循环跑满 65 秒仍是 `NONE` —— 因为 `SV count: 0`，这是环境，不是代码。
+
+**怎么判**：`dumpsys location | grep -E "SV count|mStarted"`，或 logcat 里的
+`GnssLocationProvider: SV count`。`SV count: 0` 就是没有卫星。
