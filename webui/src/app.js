@@ -54,6 +54,7 @@ const S = {
   conn: '',             // 最近的连接（TSV，来自 tools/connlog.sh）
   rules: '',            // 分流规则（TSV，来自 tools/rules.sh）
   connFilter: 'all',    // all | vpn | cn
+  connAll: false,       // 最近连接默认折叠（超过 CONN_TOP 条时）
   connSel: null,        // 选中的连接（作为规则模板）
   ruleForm: null,       // 正在编辑的规则
   vpnDetail: '',
@@ -1199,6 +1200,7 @@ function netHero() {
 }
 
 const DOM_TOP = 10;      // 默认只展开这么多条，其余点开再看
+const CONN_TOP = 10;     // 最近连接默认最多显示这么多条，其余折叠（展开全部）
 
 async function toggleDomDet(d) {
   if (S.domDetKey === d) { S.domDetKey = null; S.domDetRows = []; paint(); return; }
@@ -1838,9 +1840,11 @@ function connView() {
   const rules = ruleRows(S.rules);
   const st = connStat(all);
   const rows = all.filter((r) => (S.connFilter === 'all' ? true : S.connFilter === 'vpn' ? r.chain !== 'cn' : r.chain === 'cn'));
+  const shown = S.connAll ? rows : rows.slice(0, CONN_TOP);
+  const more = rows.length > CONN_TOP;
   const seg = (v, label) => html`
     <md-outlined-segmented-button label=${tf(label)} ?selected=${S.connFilter === v}
-      @click=${() => { S.connFilter = v; paint(); }}></md-outlined-segmented-button>`;
+      @click=${() => { S.connFilter = v; S.connAll = false; paint(); }}></md-outlined-segmented-button>`;
   return html`
     <div class="page">
       ${S.ruleForm ? ruleFormCard() : nothing}
@@ -1868,14 +1872,19 @@ function connView() {
       <div class="card">
         <div class="card-head">
           <h2>${ic('list', 20)}${t('最近的连接')}</h2>
-          <span class="sub">${t(`${rows.length} 条`)}</span>
+          <span class="sub">${shown.length} / ${rows.length}</span>
         </div>
         <md-outlined-segmented-button-set>
           ${seg('all', '全部')}${seg('vpn', '仅 VPN')}${seg('cn', '仅直连')}
         </md-outlined-segmented-button-set>
         ${rows.length
-          ? html`<md-list class="list-flat conn-list">${rows.map(connRow)}</md-list>`
+          ? html`<md-list class="list-flat conn-list">${shown.map(connRow)}</md-list>`
           : html`<div class="empty">${ic('terminal', 28)}<span>${t('还没有连接记录')}</span></div>`}
+        ${more
+          ? html`<md-text-button @click=${() => { S.connAll = !S.connAll; paint(); }}>
+              ${S.connAll ? t('收起') : t(`展开全部（${rows.length}）`)}
+            </md-text-button>`
+          : nothing}
       </div>
 
       ${rulesCard(rules)}
