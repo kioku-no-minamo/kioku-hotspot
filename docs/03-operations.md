@@ -84,6 +84,8 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/restart.sh'
 
 `tools/restart.sh` 会先发 TERM，最多等 3 秒，仍存活则 `kill -9`（守护可能正阻塞在 `sleep` 里），然后拉新实例并回显 PID。
 
+从 2026-12-15 起：长驻进程（stabilityd 树 / tunshare / netwatch）只有在它们的**代码变了**（`/data/local/tmp/auto_hotspot.codefp` 指纹不符）才会一起重启；代码没变时只重启 daemon，不再触发 fail-open（实测重启期间 PC ping 不掉）。要强制重启长驻进程：`sh tools/restart.sh --all`。
+
 **手动重启（等价的原始命令）**
 ```bash
 su -c '[ -f /data/local/tmp/auto_hotspot.pid ] && kill "$(cat /data/local/tmp/auto_hotspot.pid)" 2>/dev/null; sleep 1; setsid /data/adb/modules/auto_hotspot/daemon.sh </dev/null >/dev/null 2>&1 &'

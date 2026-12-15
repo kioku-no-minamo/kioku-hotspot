@@ -200,6 +200,24 @@ is_hotspot_on() {
   return 1
 }
 
+# 轮询热点状态，最多 $2 秒（每 0.5s 一次）；$1=on|off。条件达到就立刻返回 0，
+# 超时返回 1。代替原来 enable/disable 里的固定 sleep 盲等（slept 6+3+3 / 3+3，
+# 最长 ~12s 同步阻塞主循环，连温度/飞行模式守护都被延迟）。
+wait_hotspot() {
+  local want="$1" max="${2:-12}" i=0 n
+  n=$((max * 2))
+  while [ "$i" -lt "$n" ]; do
+    if is_hotspot_on; then
+      [ "$want" = "on" ] && return 0
+    else
+      [ "$want" = "off" ] && return 0
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  return 1
+}
+
 # Android/ColorOS 的 SoftAP 空闲超时：默认 10 分钟没有 Wi-Fi 客户端就关热点。
 # 模块持有热点时这会把「USB 还在用」的场景误伤，所以默认关掉这个超时。
 #   - Android <=15：global soft_ap_timeout_enabled=0 有效（1.51 的修法）；
@@ -964,7 +982,14 @@ ensure_wifi_on() {
     *"Wifi is disabled"*)
       log "· Wi-Fi radio is off (airplane mode?), enabling it first"
       cmd wifi set-wifi-enabled enabled >/dev/null 2>&1
-      sleep 3
+      # 轮询等射频起来（原 sleep 3）；最多 5 秒
+      local _w=0
+      while [ "$_w" -lt 10 ]; do
+        case "$(cmd wifi status 2>/dev/null)" in
+          *"Wifi is disabled"*) sleep 0.5; _w=$((_w + 1)) ;;
+          *) break ;;
+        esac
+      done
       ;;
   esac
 }
@@ -998,11 +1023,10 @@ enable_hotspot() {
       ;;
   esac
 
-  sleep 6
-  # 首次开热点/换信道时 TetheringManager 可能超过 6 秒；不能只因一次检查失败
-  # 就丢掉所有权标记，否则主循环会把它当成“用户手动开的热点”永远不关。
-  if ! is_hotspot_on; then sleep 3; fi
-  if ! is_hotspot_on; then sleep 3; fi
+  # 首次开热点/换信道时 TetheringManager 可能 >6 秒才起来：轮询等待（最多 15 秒），
+  # 代替原来的 sleep 6+3+3 固定盲等。不能只因一次检查失败就丢掉所有权标记，
+  # 否则主循环会把它当成“用户手动开的热点”永远不关。
+  wait_hotspot on 15
   if is_hotspot_on; then
     : > "$OWNED"
     apply_alias
@@ -1038,10 +1062,10 @@ disable_hotspot() {
   fi
   log "→ disabling hotspot"
   uid_su_ok && timeout 45 su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1
-  sleep 3
+  wait_hotspot off 3
   if is_hotspot_on; then
     cmd wifi stop-softap >/dev/null 2>&1
-    sleep 3
+    wait_hotspot off 3
   fi
   if is_hotspot_on; then
     log "✗ hotspot did not turn off (marker kept, retrying next round)"

@@ -39,14 +39,29 @@ rm -f "$PIDF"
 rm -rf /data/local/tmp/auto_hotspot.state
 rm -f /data/local/tmp/auto_hotspot.diehist
 
-# 重启也必须加载新的 stabilityd/tunshare/netwatch 代码，而不只是 daemon
-[ -f "$MODDIR/tools/stabilityd-guard.sh" ] && sh "$MODDIR/tools/stabilityd-guard.sh" stop >/dev/null 2>&1
-[ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
-TP=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
-if [ -n "$TP" ] && case "$(tr '\0' ' ' < "/proc/$TP/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
-  kill "$TP" 2>/dev/null
+# 重启也必须加载新的 stabilityd/tunshare/netwatch 代码 —— 但只在代码真的变了的时候。
+# 2026-12-15：以前每次重启都杀掉这一串长驻进程 → stabilityd 重新探测之前先 fail-open
+# → 客户端断 ~17s。现在按代码指纹判断：没变就只重启 daemon（不触发 fail-open）。
+# 想强制把长驻进程也重启：restart.sh --all
+CODEFP=/data/local/tmp/auto_hotspot.codefp
+fp_now=$(cat "$MODDIR"/*.sh "$MODDIR"/tools/*.sh 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)
+fp_old=$(cat "$CODEFP" 2>/dev/null)
+RESTART_LONG=0
+[ "$fp_now" != "$fp_old" ] && RESTART_LONG=1
+[ "${1:-}" = "--all" ] && RESTART_LONG=1
+if [ "$RESTART_LONG" = "1" ]; then
+  # 重启也必须加载新的 stabilityd/tunshare/netwatch 代码，而不只是 daemon
+  [ -f "$MODDIR/tools/stabilityd-guard.sh" ] && sh "$MODDIR/tools/stabilityd-guard.sh" stop >/dev/null 2>&1
+  [ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
+  TP=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
+  if [ -n "$TP" ] && case "$(tr '\0' ' ' < "/proc/$TP/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
+    kill "$TP" 2>/dev/null
+  fi
+  rm -f /data/local/tmp/tunshare.pid
+  [ -n "$fp_now" ] && printf '%s\n' "$fp_now" > "$CODEFP"
+else
+  echo "code unchanged: restarting daemon only (stabilityd/tunshare/netwatch stay up)"
 fi
-rm -f /data/local/tmp/tunshare.pid
 
 setsid "$MODDIR/daemon.sh" </dev/null >/dev/null 2>&1 &
 # 轮询等 pid 文件（最多 10s）。守护启动时要发通知/读状态，3 秒可能不够。

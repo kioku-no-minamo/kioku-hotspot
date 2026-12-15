@@ -100,6 +100,27 @@ else
   bad "还有 $pipe_bad 处提前退出的 grep -q 管道，写端可能被互等"
 fi
 
+# 回归（2026-12-15）：lans 的规范形式。多接口（wlan2 + rndis0）时两个来源的顺序不同，
+# 顺序敏感比较会判成 "lans changed" → 每 30s 全量重下发 → 客户端反复断流。
+# 要求：同样一组网段（乱序/重复）规范化后结果一致，且 apply / ensure 共用 vs_lans_norm。
+lans_norm_src=$(sed -n '/^vs_lans_norm()/,/^}/p' "$ROOT/vpnshare.sh" 2>/dev/null)
+lans_norm_ok=0
+if [ -n "$lans_norm_src" ]; then
+  a=$(sh -c "$lans_norm_src
+vs_lans_norm '10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
+  b=$(sh -c "$lans_norm_src
+vs_lans_norm '10.216.160.0/24 10.46.198.0/24 192.168.1.0/24'")
+  c=$(sh -c "$lans_norm_src
+vs_lans_norm '10.46.198.0/24 10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
+  [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && lans_norm_ok=1
+fi
+n_norm=$(grep -c 'vs_lans_norm' "$ROOT/vpnshare.sh" 2>/dev/null)
+if [ "$lans_norm_ok" = 1 ] && [ "${n_norm:-0}" -ge 4 ]; then
+  ok "lans 规范化回归：多接口乱序/重复 → 同一结果，且 apply/ensure 共用 vs_lans_norm"
+else
+  bad "lans 规范化回归：多接口乱序结果不一致或没共用 vs_lans_norm（ok=$lans_norm_ok n=${n_norm:-0}）"
+fi
+
 # 宽屏适配：底栏在 ≥600px 要变成左侧导航栏，样式表里必须有这条媒体查询
 wide_css=$(ls "$ROOT"/webroot/assets/style-*.css 2>/dev/null | head -1)
 if [ -n "$wide_css" ] && grep -q 'min-width:600px' "$wide_css" && grep -q -- '--rail-width' "$wide_css"; then

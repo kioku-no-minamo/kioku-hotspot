@@ -298,6 +298,12 @@ vs_lans() {
   } | sort -u
 }
 
+# 网段集合的规范形式（sort -u 去重 + 单空格 + 无尾空格）。
+# vs_apply / vs_apply_inc 写 STATE 的 lans 与 vs_ensure 比较的 newlans 必须都走这里：
+# 2026-12-15 的 bug 就是两处各写了一份、一处 sort 一处没 sort → 多接口时每轮
+# 都判 "lans changed" → 每 30s 全量重下发（客户端反复断流）。
+vs_lans_norm() { printf '%s\n' $1 | sort -u | tr '\n' ' ' | sed 's/ *$//'; }
+
 # ---------------- 状态 ----------------
 
 vs_tags() { $IPT -t "$1" -S "$2" 2>/dev/null | grep -cF -- "--comment $TAG"; }
@@ -477,7 +483,7 @@ $PREF_LAN|from all to $net iif $ifc lookup local_network"
       case " $lans_all " in *" $net "*) ;; *) lans_all="$lans_all $net" ;; esac
     done
   done
-  lans_all=$(printf '%s\n' $lans_all | sort -u | tr '\n' ' ' | sed 's/ *$//')
+  lans_all=$(vs_lans_norm "$lans_all")
   if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
     for net in $lans_all; do
       des="$des
@@ -597,7 +603,7 @@ vs_apply() {
   # 与 vs_ensure 的 newlans 用同一种规范形式（sort -u 之后空格分隔），
   # 否则多接口时（如 wlan2+rndis0）顺序不同 → 每轮都判 "lans changed" → 反复
   # vs_remove+vs_apply，客户端连接被每 30s 打断一次（2026-12-15 21:50 实测）。
-  lans_all=$(printf '%s\n' $lans_all | sort -u | tr '\n' ' ' | sed 's/ *$//')
+  lans_all=$(vs_lans_norm "$lans_all")
   # ①b 手机自己方向：VPN 应用的全路由规则（pref 13000 iif lo uidrange …）会把手机发往
   #     共享网段的包也塞进隧道，导致 ping / ssh / pcip 全不通。12500 更小才抢得过。
   if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
@@ -764,7 +770,7 @@ vs_ensure() {
   for i in $ifcs; do
     for n in $(vs_lans "$i"); do newlans="$newlans $n"; done
   done
-  newlans=$(printf '%s\n' $newlans | sort -u | tr '\n' ' ' | sed 's/ *$//')
+  newlans=$(vs_lans_norm "$newlans")
 
   st=$(vs_state)
   if [ "$st" = ON ] && [ -f "$STATE" ]; then
