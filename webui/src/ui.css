@@ -303,9 +303,10 @@ details.more[open] { padding-bottom: var(--space-3); }
              background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
 .cond-chip md-icon, .cond-chip md-icon svg { width: 14px; height: 14px; }
 .cond-chip md-icon svg { fill: currentColor; }
-.cond-chip.ok { color: var(--ah-on-success-container); background: var(--ah-success-container); }
-.cond-chip.bad { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
-.cond-chip.info { color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
+/* 条件 chip：柔和的色调底（不刺眼）；红只给真正卡条件的那项（OR 组合见 app.js） */
+.cond-chip.ok { color: var(--ah-success); background: color-mix(in srgb, var(--ah-success) 16%, transparent); }
+.cond-chip.bad { color: var(--md-sys-color-error); background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent); }
+.cond-chip.info { color: var(--md-sys-color-on-surface-variant); background: var(--md-sys-color-surface-container-high); }
 
 /* 配置页：高级分组折叠行 */
 details.card.adv > summary.card-head { min-height: 48px; }

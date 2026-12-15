@@ -540,6 +540,17 @@ function statusView() {
   const v = vpnSummary(st);
   const beaconOn = st.beacon_enable === '1';
 
+  // 位置条件是「围栏 OR 信标」（daemon check_location）：一项满足即通过，另一项没满足
+  // 只是中性信息，不该标红；红只留给真正卡住条件的那一项。围栏未启用（radius<=0）时
+  // daemon 压根不看信标 → 信标也不标红。
+  const geoVerdict = verdictOf(st.last_geo);
+  const geoOk = geoVerdict === 'ok';
+  const beaconIn = st.beacon_state === 'in';
+  const locOr = radius > 0 && beaconOn;
+  const locOk = geoOk || (locOr && beaconIn);
+  const geoChip = geoOk ? 'ok' : (locOk ? 'info' : geoVerdict);
+  const beaconChip = beaconIn ? 'ok' : (geoOk || !locOr || st.beacon_state === 'never' ? 'info' : 'bad');
+
   // 条件收成一行 chip：值都很短，正好吃掉横向空间
   const cond = (verdict, text) => {
     const cls = verdict === 'ok' ? 'ok' : verdict === 'bad' ? 'bad' : 'info';
@@ -581,13 +592,13 @@ function statusView() {
       <div class="cond-chips">
         ${cond(verdictOf(st.last_charge), isFinite(lvl) ? (minB > 0 ? `${lvl}% > ${minB}%` : `${lvl}%`) : '—')}
         ${cond(verdictOf(st.last_temp), (st.batt_temp || '?') + '℃')}
-        ${cond(verdictOf(st.last_geo), radius > 0 ? (dist === null ? '—' : t(`${Math.round(dist)} / ${radius} m`)) : t('不限制'))}
-        ${beaconOn ? cond(st.beacon_state === 'in' ? 'ok' : st.beacon_state === 'never' ? 'info' : 'bad', t('信标') + (st.beacon_state === 'in' ? ' ' + (st.beacon_rssi || '?') + ' dBm' : ' · ' + t('未发现'))) : nothing}
+        ${cond(geoChip, radius > 0 ? (dist === null ? '—' : t(`${Math.round(dist)} / ${radius} m`)) : t('不限制'))}
+        ${beaconOn ? cond(beaconChip, t('信标') + (beaconIn ? ' ' + (st.beacon_rssi || '?') + ' dBm' : ' · ' + t('未发现'))) : nothing}
       </div>
       ${kvRow('AP 接口', apUp ? (st.ap || '—') : '—')}
       ${kvRow('手机地址', html`${(String(st.alias_ip || '').trim().split(/\s+/).filter(Boolean).join(' · ')) || '—'}${cfgVal('PHONE_ALIAS_IP') ? html` <span class="small muted">· ${cfgVal('PHONE_ALIAS_IP')}/${cfgVal('PHONE_ALIAS_PREFIX', '24')}</span>` : nothing}`)}
       ${kvRow(t('守护进程'), html`${badge(alive ? 'ok' : 'bad', alive ? t('运行中') : t('未运行'))} <span class="small muted">${st.owned === '1' ? t('模块开启') : (apUp ? t('手动开启') : '—')} · PID ${alive ? st.pid : '—'} · ${st.poll || cfgVal('POLL_INTERVAL', '30')}s</span>`)}
-      ${beaconOn ? kvRow(t('信标'), html`${badge(st.beacon_state === 'in' ? 'ok' : st.beacon_state === 'never' ? '' : 'bad', st.beacon_state === 'in' ? t('在范围内') : t('未发现'))} <span class="small muted">${st.beacon_seen || '—'} · ${st.beacon_rssi || '—'} dBm${st.beacon_age !== '' && st.beacon_age !== undefined ? ' · ' + fmtAge(num(st.beacon_age, 0)) : ''}</span>`) : nothing}
+      ${beaconOn ? kvRow(t('信标'), html`${badge(beaconChip === 'ok' ? 'ok' : beaconChip === 'bad' ? 'bad' : '', beaconIn ? t('在范围内') : t('未发现'))} <span class="small muted">${st.beacon_seen || '—'} · ${st.beacon_rssi || '—'} dBm${st.beacon_age !== '' && st.beacon_age !== undefined ? ' · ' + fmtAge(num(st.beacon_age, 0)) : ''}</span>`) : nothing}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${toggleClients}>${ic('list', 18, 'icon')}${S.clientsOpen ? t('收起客户端') : t('查看客户端')}</md-filled-tonal-button>
         <md-text-button @click=${() => switchTab('about')}>${ic('terminal', 18, 'icon')}日志</md-text-button>
