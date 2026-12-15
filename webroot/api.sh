@@ -99,6 +99,34 @@ do_status() {
   lf=$(cat "$T/auto_hotspot.lastfix" 2>/dev/null)
   kv lastfix "$lf"
 
+  # ---- BLE 信标（状态页用）----
+  be=$(sed -n 's/^BEACON_ENABLE=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$be" ] || be=0
+  kv beacon_enable "$be"
+  bmac=$(sed -n 's/^BEACON_MAC=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  bmfr=$(sed -n 's/^BEACON_MFR=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  kv beacon_mac "$bmac"
+  kv beacon_mfr "$bmfr"
+  bto=$(sed -n 's/^BEACON_TIMEOUT=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
+  [ -n "$bto" ] || bto=90
+  kv beacon_timeout "$bto"
+  bs=off; bts=""; brssi=""; bseen=""; bage=""
+  if [ "$be" = 1 ]; then
+    if [ -s "$T/auto_hotspot.beacon" ]; then
+      bts=$(cut -d' ' -f1 "$T/auto_hotspot.beacon" 2>/dev/null)
+      bseen=$(cut -d' ' -f2 "$T/auto_hotspot.beacon" 2>/dev/null)
+      brssi=$(cut -d' ' -f3 "$T/auto_hotspot.beacon" 2>/dev/null)
+      case "$bts" in ''|*[!0-9]*) bts=0 ;; esac
+      bage=$(( $(date +%s) - bts ))
+      if [ "$bage" -ge 0 ] && [ "$bage" -le "$bto" ]; then bs=in; else bs=out; fi
+    else
+      bs=never
+    fi
+  fi
+  kv beacon_state "$bs"
+  kv beacon_seen "$bseen"
+  kv beacon_rssi "$brssi"
+  kv beacon_age "$bage"
   # ---- VPN 共享（轻量信号，详细用 vpn status）----
   [ -f "$T/auto_hotspot.vpn.off" ] && kv vpn_off 1 || kv vpn_off 0
   rules=$(ip rule 2>/dev/null | grep -cE '^(20400|20500):')

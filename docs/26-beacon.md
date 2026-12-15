@@ -28,6 +28,10 @@
 围栏没启用（`GEO_RADIUS_M` 为 0 / 空）时按原样「不做位置限制」，信标也不参与（`check_location()`
 第一步就返回 `check_geo` 的结果）。
 
+状态页（「网络与热点」卡片）：`BEACON_ENABLE=1` 后多一个 chip `信标 -44 dBm`（在范围内）或 `信标 · 未发现`，
+「守护进程」下面多一行 `信标`（在范围内/未发现 · 最近看到的 MAC · RSSI · 多久之前）。
+数据来自 `api.sh status` 的 `beacon_*` 字段（`beacon_state` = in/out/never/off，按 `BEACON_TIMEOUT` 判宽限期）。
+
 ## 3. 实现
 
 ### 3.1 扫描器 `src/getbeacon/GetBeacon.java` → `getbeacon/classes.dex`
