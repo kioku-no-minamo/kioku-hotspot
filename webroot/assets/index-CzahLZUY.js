@@ -586,12 +586,12 @@ failopen=0`),U.events=`${Math.floor(Date.now()/1e3)-120}|stability_start|\n${Mat
         ${d(Ba(e.last_charge),isFinite(i)?a>0?`${i}% > ${a}%`:`${i}%`:`—`)}
         ${d(Ba(e.last_temp),(e.batt_temp||`?`)+`℃`)}
         ${d(Ba(e.last_geo),o>0?c===null?`—`:L(`${Math.round(c)} / ${o} m`):L(`不限制`))}
-        ${u?d(e.beacon_state===`in`?`ok`:`bad`,L(`信标`)+(e.beacon_state===`in`?` `+(e.beacon_rssi||`?`)+` dBm`:` · `+L(`未发现`))):y}
+        ${u?d(e.beacon_state===`in`?`ok`:e.beacon_state===`never`?`info`:`bad`,L(`信标`)+(e.beacon_state===`in`?` `+(e.beacon_rssi||`?`)+` dBm`:` · `+L(`未发现`))):y}
       </div>
       ${W(`AP 接口`,n&&e.ap||`—`)}
       ${W(`手机地址`,_`${String(e.alias_ip||``).trim().split(/\s+/).filter(Boolean).join(` · `)||`—`}${K(`PHONE_ALIAS_IP`)?_` <span class="small muted">· ${K(`PHONE_ALIAS_IP`)}/${K(`PHONE_ALIAS_PREFIX`,`24`)}</span>`:y}`)}
       ${W(L(`守护进程`),_`${G(r?`ok`:`bad`,L(r?`运行中`:`未运行`))} <span class="small muted">${e.owned===`1`?L(`模块开启`):n?L(`手动开启`):`—`} · PID ${r?e.pid:`—`} · ${e.poll||K(`POLL_INTERVAL`,`30`)}s</span>`)}
-      ${u?W(L(`信标`),_`${G(e.beacon_state===`in`?`ok`:`bad`,e.beacon_state===`in`?L(`在范围内`):L(`未发现`))} <span class="small muted">${e.beacon_seen||`—`} · ${e.beacon_rssi||`—`} dBm${e.beacon_age!==``&&e.beacon_age!==void 0?` · `+Ra(H(e.beacon_age,0)):``}</span>`):y}
+      ${u?W(L(`信标`),_`${G(e.beacon_state===`in`?`ok`:e.beacon_state===`never`?``:`bad`,e.beacon_state===`in`?L(`在范围内`):L(`未发现`))} <span class="small muted">${e.beacon_seen||`—`} · ${e.beacon_rssi||`—`} dBm${e.beacon_age!==``&&e.beacon_age!==void 0?` · `+Ra(H(e.beacon_age,0)):``}</span>`):y}
       <div class="row" style="flex-wrap:wrap">
         <md-filled-tonal-button @click=${ko}>${V(`list`,18,`icon`)}${U.clientsOpen?L(`收起客户端`):L(`查看客户端`)}</md-filled-tonal-button>
         <md-text-button @click=${()=>Co(`about`)}>${V(`terminal`,18,`icon`)}日志</md-text-button>
