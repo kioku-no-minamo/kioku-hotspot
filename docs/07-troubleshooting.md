@@ -359,3 +359,34 @@ dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当�
 
 **实测**：`SetSoftAp off` → `SET result=true`、`dumpsys wifi` 的 `mTimeoutEnabled: false`、
 `mIdleShutdownTimeoutMillis= 0`；XML 几秒后写盘为 `false`；daemon 重启后自己再改一次并打日志。
+
+## 11.20 电脑「能连热点但没网络」：VPN 规则每 30 秒重下发（lans 顺序 / VIP 的 /32）
+
+**现象**：PC 连着热点/USB 共享，但网页打不开、连接频繁断。日志里每 ~30 秒：
+
+```
+[vpn] · re-applying (tun0 table tun0 #1138, reason: lans changed)
+[vpn] ✓ sharing: wlan2 rndis0 → tun0 …
+```
+
+**原因**（两条，都是 lans 的比较出问题）：
+
+1. `vs_apply()` 写进 STATE 的 `lans_all` 是按接口遍历顺序拼的；`vs_ensure()` 拿来比较的
+   `newlans` 是 `sort -u` 之后的。单接口 wlan2 时两者碰巧一样；21:50 USB 共享 rndis0
+   上线后变成两个接口，顺序不同 → 永远 "lans changed" → 每轮（30s）`vs_remove` + `vs_apply`
+   一次，把 ip rule / iptables / NAT 全部拆了重建 → 客户端连接每次都被打断（“能连没网络”）。
+2. `vs_lans()` 把 `ip -4 addr` 的地址按 /24 归零算网段；vipmap 会临时给 wlan2 加/删
+   `192.168.1.2/32` 的 VIP 地址 → 变成 `192.168.1.0/32` 混进 lans → VIP 一增删就
+   “lans changed” → 又一次全量重下发。
+
+**修复**（vpnshare.sh）：
+
+- `vs_apply()` 的 `lans_all` 做与 `newlans` 相同的规范化：
+  `printf '%s\n' $lans_all | sort -u | tr '\n' ' ' | sed 's/ *$//'`；
+- `vs_lans()` 跳过 `/32` 主机地址（VIP 地址不参与 LAN 列表）。
+
+**验证**：部署后 state lans = `10.216.160.0/24 10.46.198.0/24 192.168.1.0/24`，
+22:00:35 之后 0 次 re-apply（此前每 30s 一次）；PC ping / DNS A 记录 / HTTP 200 恢复。
+
+**教训**：状态快照的字符串比较必须用**规范形式**（排序+去重+固定分隔）；
+看到日志里 `re-applying` 一直出现（同一种 reason），就是比较逻辑回归的信号。

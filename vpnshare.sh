@@ -291,8 +291,10 @@ vs_dns_mode() {
 # 热点接口上的全部局域网网段（互访/网关访问要绕过隧道）
 vs_lans() {
   { $IP -4 route show dev "$1" proto kernel 2>/dev/null | awk '$1 ~ /\//{print $1}'
+    # /32 主机地址不算 LAN：vipmap 会临时 add/del 192.168.1.2/32（noprefixroute），
+    # 它一进 lans 就让 "lans changed" 每次 VIP 增删都触发一次全量重下发（断流）。
     $IP -4 addr show dev "$1" 2>/dev/null \
-      | awk '/inet /{split($2,a,"/"); split(a[1],o,"."); print o[1]"."o[2]"."o[3]".0/"a[2]}'
+      | awk '/inet /{split($2,a,"/"); if (a[2] == "32") next; split(a[1],o,"."); print o[1]"."o[2]"."o[3]".0/"a[2]}'
   } | sort -u
 }
 
@@ -400,7 +402,10 @@ vs_apply() {
       case " $lans_all " in *" $net "*) ;; *) lans_all="$lans_all $net" ;; esac
     done
   done
-  lans_all=$(echo $lans_all)
+  # 与 vs_ensure 的 newlans 用同一种规范形式（sort -u 之后空格分隔），
+  # 否则多接口时（如 wlan2+rndis0）顺序不同 → 每轮都判 "lans changed" → 反复
+  # vs_remove+vs_apply，客户端连接被每 30s 打断一次（2026-12-15 21:50 实测）。
+  lans_all=$(printf '%s\n' $lans_all | sort -u | tr '\n' ' ' | sed 's/ *$//')
   # ①b 手机自己方向：VPN 应用的全路由规则（pref 13000 iif lo uidrange …）会把手机发往
   #     共享网段的包也塞进隧道，导致 ping / ssh / pcip 全不通。12500 更小才抢得过。
   if [ "$VPN_SHARE_LAN_SELF" = "1" ]; then
