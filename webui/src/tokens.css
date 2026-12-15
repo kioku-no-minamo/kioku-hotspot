@@ -103,6 +103,11 @@
   --ease-standard: cubic-bezier(.2, 0, 0, 1);
   --hairline: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
 
+
+  /* 语义色 success（M3 没有标准 token）：固定绿，任何 Monet 主题下都能和 error(粉/红) 区分 */
+  --ah-success: #1B6B35;
+  --ah-success-container: #D3F0DA;
+  --ah-on-success-container: #063916;
   color-scheme: light dark;
 }
 
@@ -149,6 +154,10 @@
     --md-sys-color-inverse-surface:        var(--inverseSurface, #E6E0E9);
     --md-sys-color-inverse-on-surface:     var(--inverseOnSurface, #322F35);
     --md-sys-color-inverse-primary:        var(--inversePrimary, #6750A4);
+
+    --ah-success: #9CDBA6;
+    --ah-success-container: #20402B;
+    --ah-on-success-container: #CDEBD3;
   }
 }
 
@@ -177,6 +186,10 @@
   --md-sys-color-surface-container-highest: #E6E0E9;
   --md-sys-color-inverse-surface: #322F35;      --md-sys-color-inverse-on-surface: #F5EFF7;
   --md-sys-color-inverse-primary: #D0BCFF;
+  --ah-success: #1B6B35;
+  --ah-success-container: #D3F0DA;
+  --ah-on-success-container: #063916;
+
 }
 
 :root[data-theme="dark"] {
@@ -200,4 +213,8 @@
   --md-sys-color-surface-container-highest: #36343B;
   --md-sys-color-inverse-surface: #E6E0E9;      --md-sys-color-inverse-on-surface: #322F35;
   --md-sys-color-inverse-primary: #6750A4;
+  --ah-success: #9CDBA6;
+  --ah-success-container: #20402B;
+  --ah-on-success-container: #CDEBD3;
+
 }

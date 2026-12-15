@@ -85,7 +85,7 @@ body {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
-.status-dot.ok  { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.status-dot.ok  { background: var(--ah-success-container); color: var(--ah-on-success-container); }
 .status-dot.bad { background: var(--md-sys-color-error-container);    color: var(--md-sys-color-on-error-container); }
 .status-dot svg { width: 16px; height: 16px; fill: currentColor; }
 
@@ -141,7 +141,7 @@ body {
          font-variant-numeric: tabular-nums;
          background: var(--md-sys-color-surface-container-highest);
          color: var(--md-sys-color-on-surface-variant); white-space: nowrap; }
-.badge.ok { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.badge.ok { background: var(--ah-success-container); color: var(--ah-on-success-container); }
 .badge.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
 .badge.info { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .badge svg { width: 14px; height: 14px; }
@@ -159,7 +159,7 @@ body {
            padding: 12px; max-height: 56vh; overflow: auto; }
 .log-box pre { margin: 0; font-family: var(--md-ref-typeface-mono); font-size: 11.5px; line-height: 17px;
                white-space: pre-wrap; word-break: break-word; color: var(--md-sys-color-on-surface); }
-.lg-ok { color: var(--md-sys-color-tertiary); }
+.lg-ok { color: var(--ah-success); }
 .lg-bad { color: var(--md-sys-color-error); }
 .lg-err { color: var(--md-sys-color-error); }
 .lg-vpn { color: var(--md-sys-color-primary); }
@@ -303,8 +303,9 @@ details.more[open] { padding-bottom: var(--space-3); }
              background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
 .cond-chip md-icon, .cond-chip md-icon svg { width: 14px; height: 14px; }
 .cond-chip md-icon svg { fill: currentColor; }
-.cond-chip.ok { color: var(--md-sys-color-tertiary); background: color-mix(in srgb, var(--md-sys-color-tertiary) 14%, transparent); }
-.cond-chip.bad { color: var(--md-sys-color-error); background: color-mix(in srgb, var(--md-sys-color-error) 14%, transparent); }
+.cond-chip.ok { color: var(--ah-on-success-container); background: var(--ah-success-container); }
+.cond-chip.bad { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
+.cond-chip.info { color: var(--md-sys-color-on-secondary-container); background: var(--md-sys-color-secondary-container); }
 
 /* 配置页：高级分组折叠行 */
 details.card.adv > summary.card-head { min-height: 48px; }
