@@ -48,7 +48,7 @@ running() {
   local p
   p=$(cat "$PID" 2>/dev/null)
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
-  case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'ah_portal.run'*) true;; *) false;; esac
+  case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'ah_portal.run'*) true;; *) false;; esac
 }
 
 start() {
@@ -85,14 +85,14 @@ stop() {
   rm -f "$RUN"
   old=$(cat "$PID" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *'ah_portal.run'*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *'ah_portal.run'*) true;; *) false;; esac; then
     kill "$old" 2>/dev/null
     sleep 0.3
     kill -9 "$old" 2>/dev/null
   fi
   # 清掉可能残留的 nc 监听（仅本端口）
   for p in $(pidof nc 2>/dev/null); do
-    if case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"-p $PORT"*) true;; *) false;; esac; then
+    if case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"-p $PORT"*) true;; *) false;; esac; then
       kill -9 "$p" 2>/dev/null
       was=1
     fi

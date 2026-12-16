@@ -71,7 +71,7 @@ fi
 if [ -f "$PIDF" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"netwatch"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"netwatch"*) true;; *) false;; esac; then
     exit 0
   fi
 fi

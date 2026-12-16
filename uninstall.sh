@@ -21,10 +21,10 @@ if [ -f "$MODDIR/tools/killdaemon.sh" ]; then
   sh "$MODDIR/tools/killdaemon.sh" >/dev/null 2>&1
 else
   p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
-  [ -n "$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && kill "$p" 2>/dev/null
+  [ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && kill "$p" 2>/dev/null
 fi
 p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
-if [ -n "$p" ] && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
+if [ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; then
   kill "$p" 2>/dev/null
 fi
 
@@ -33,7 +33,7 @@ fi
 
 # 3) 只杀本模块的 sing-box，不能误杀用户自己的 sing-box。
 for p in $(pidof sing-box 2>/dev/null); do
-  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *"/auto_hotspot/bin/sing-box"*|*"/tunshare/sing-box"*) kill "$p" 2>/dev/null ;; esac
 done
 

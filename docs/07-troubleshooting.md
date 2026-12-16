@@ -472,3 +472,20 @@ CONT → 21:40:24 `5353 answers again (after 7 fails, hint=1)` → 清 hint。
 **遗留**：netmon 的 `dns off` 对 SIGSTOP 的 dnsmasq 杀不动（`dns_stop` 等 ~9s 才回）；
 `dns5353_dedupe` 在重启竞态里曾保留被冻的 6508、杀掉新实例（21:37:01）。本次靠 5354
 fallback 兜住 PC 的 DNS；这两点待修。
+
+## 11.25 2026-12-16 22:56 两条 100% CPU 空转：tr 读死 /proc 的 cmdline、系统 dns_tether dnsmasq
+
+**现象**：PID 17139 `tr '\0' ' ' < /proc/23114/cmdline` R 态烧 3h24m；PID 22189 系统 dnsmasq（dns_tether）烧 3h54m。
+链：`sh -c`(15237, 我的 19:28 ssh 命令，ssh 断后留在设备上) → restart.sh → stabilityd-guard.sh stop
+→ 遍历 `/proc/[0-9]*` 时目标日志 23114 消失 → tr 读 /proc 出错后死循环，整条重启链卡住。
+
+**修**：全仓 42 处 `tr '\0' ' ' < /proc/.../cmdline` → `cat ... | tr '\0' ' '`（18 个文件），
+第 43 处嵌套形式另改。cat 遇错退出，不再空转。已部署。
+
+**处置**：kill 掉僵链 17139/15863/15648/15237；kill -9 系统 dns_tether dnsmasq 22189。
+netd 的 tether DNS 随之失效（dhcpdns: `ndc tether dns set failed: 400`）；重启 tethering
+（tether.sh stop/start）后系统 dns_tether 重新拉起（dnsmasq 恢复 3 实例），state=up。
+
+**另**：清理 `/data/local/tmp/g*.sh` 的 glob 误删了 `getloc_env.sh` / `getloc.sh` / `getbeacon.sh`
+（service.sh 开机生成）→ 按 service.sh 的生成块重建（用 system_server environ 的 BOOTCLASSPATH）。
+以后清理只按明确文件名，不用 g*.sh。

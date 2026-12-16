@@ -24,7 +24,7 @@ spawn() {
 alive() {
   local p="$1"
   [ -n "$p" ] && [ -d "/proc/$p" ] \
-    && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'stabilityd.sh'*) true;; *) false;; esac
+    && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'stabilityd.sh'*) true;; *) false;; esac
 }
 
 if [ "${1:-}" = "stop" ]; then

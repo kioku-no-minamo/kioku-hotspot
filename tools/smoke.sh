@@ -145,7 +145,7 @@ if [ "$LIVE" = "1" ]; then
     DPID=""
     if [ -f "$PIDF" ]; then DPID=$(cat "$PIDF" 2>/dev/null); fi
     if [ -n "$DPID" ] && kill -0 "$DPID" 2>/dev/null \
-       && case "$(tr '\0' ' ' < "/proc/$DPID/cmdline" 2>/dev/null)" in *'daemon.sh'*) true;; *) false;; esac; then
+       && case "$(cat "/proc/$DPID/cmdline" 2>/dev/null | tr '\0' ' ')" in *'daemon.sh'*) true;; *) false;; esac; then
       ok "守护运行中 pid=$DPID"
     else
       bad "守护没在跑（pid 文件: ${DPID:-空}）"
@@ -166,7 +166,7 @@ if [ "$LIVE" = "1" ]; then
           p=""
           [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
           if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
-             && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'dnsmasq'*) true;; *) false;; esac; then
+             && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'dnsmasq'*) true;; *) false;; esac; then
             ok "dns.pid → dnsmasq (pid=$p)"
             port_hex=$(printf '%04X' 5353)
             if command -v ss >/dev/null 2>&1; then
@@ -197,14 +197,14 @@ case "$(ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac && ok "5353 
     # stabilityd：1 秒守护 + 蜂窝 DNS 备用实例
     sp=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
     if [ -n "$sp" ] && [ -d "/proc/$sp" ] \
-       && case "$(tr '\0' ' ' < "/proc/$sp/cmdline" 2>/dev/null)" in *"stabilityd"*) true;; *) false;; esac; then
+       && case "$(cat "/proc/$sp/cmdline" 2>/dev/null | tr '\0' ' ')" in *"stabilityd"*) true;; *) false;; esac; then
       ok "stabilityd 运行中 (pid=$sp)"
     else
       warn "stabilityd 未运行（1 秒级 fail-open 不可用）"
     fi
     cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
     if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
-       && case "$(tr '\0' ' ' < "/proc/$cp/cmdline" 2>/dev/null)" in *'port=5354'*) true;; *) false;; esac; then
+       && case "$(cat "/proc/$cp/cmdline" 2>/dev/null | tr '\0' ' ')" in *'port=5354'*) true;; *) false;; esac; then
       ok "DNS 备用实例 5354 运行中"
       a=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
       sleep 1

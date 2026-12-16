@@ -266,7 +266,7 @@ dns_procs() {
   local p cmd
   command -v pgrep >/dev/null 2>&1 || return 0
   for p in $(pgrep -f -- "--port=${NETMON_DNS_PORT} --listen-address=" 2>/dev/null); do
-    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+    cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
     case "$cmd" in
       */dnsmasq*"--port=${NETMON_DNS_PORT}"*) echo "$p" ;;
     esac
@@ -302,7 +302,7 @@ dns_alive() {
   p=$(cat "$DNSPID" 2>/dev/null)
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
-  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
   # 进程活着不等于在监听：dnsmasq 可能卡在 bind/初始化。
   if command -v ss >/dev/null 2>&1; then

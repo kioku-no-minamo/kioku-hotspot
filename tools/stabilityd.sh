@@ -149,7 +149,7 @@ pid_alive() {
   local p="$1" sig="${2:-}"
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
   [ -z "$sig" ] && return 0
-case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"$sig"*) true;; *) false;; esac
+case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"$sig"*) true;; *) false;; esac
 }
 tunshare_alive() {
   pid_alive "$(cat /data/local/tmp/tunshare.pid 2>/dev/null)" tunshare
@@ -157,7 +157,7 @@ tunshare_alive() {
 singbox_alive() {
   local p cmd
   for p in $(pidof sing-box 2>/dev/null); do
-    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+    cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
     case "$cmd" in
       *"/auto_hotspot/bin/sing-box"*|*"/tunshare/sing-box"*)
         ip link show sb0 >/dev/null 2>&1 && return 0 ;;
@@ -185,7 +185,7 @@ dns5353_alive() {
   # 不要写成 `tr … | grep -q`：5353 的 dnsmasq 命令行有 4KB 多（几百个 --server=），
   # 这种「写端 tr、读端 grep -q」的组合在实测里会互相等死——stabilityd 因此整个
   # 主循环停摆过一次（健康文件 21 分钟不更新，fail-open 标记再也没人清）。
-  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *"--port=5353"*) ;; *) return 1 ;; esac
   case "$cmd" in *"--listen-address=$ALIAS"*) ;; *) return 1 ;; esac
   if command -v ss >/dev/null 2>&1; then
@@ -199,12 +199,12 @@ case "$(    ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac
 dns5353_dedupe() {
   local p keep="" list=""
   for p in $(pidof dnsmasq 2>/dev/null); do
-    case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"--port=5353"*) true;; *) false;; esac && list="$list $p"
+    case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=5353"*) true;; *) false;; esac && list="$list $p"
   done
   set -- $list
   [ $# -le 1 ] && return 0
   for p in "$@"; do
-    if case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"--server=/"*) true;; *) false;; esac; then
+    if case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--server=/"*) true;; *) false;; esac; then
       keep=$p; break
     fi
   done
@@ -218,7 +218,7 @@ dns5353_dedupe() {
 }
 dns_cell_alive() {
   pid_alive "$(cat "$CELLPID" 2>/dev/null)" dnsmasq \
-    && case "$(tr '\0' ' ' < "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null)" in *"--port=$CELLPORT"*) true;; *) false;; esac
+    && case "$(cat "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=$CELLPORT"*) true;; *) false;; esac
 }
 
 # ---------------- DNS 备用实例 ----------------

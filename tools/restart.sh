@@ -16,7 +16,7 @@ is_daemon() {
   local p="$1"
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   [ -d "/proc/$p" ] || return 1
-  case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac
+  case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac
 }
 
 if [ -f "$PIDF" ]; then
@@ -54,7 +54,7 @@ if [ "$RESTART_LONG" = "1" ]; then
   [ -f "$MODDIR/tools/stabilityd-guard.sh" ] && sh "$MODDIR/tools/stabilityd-guard.sh" stop >/dev/null 2>&1
   [ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
   TP=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
-  if [ -n "$TP" ] && case "$(tr '\0' ' ' < "/proc/$TP/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
+  if [ -n "$TP" ] && case "$(cat "/proc/$TP/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; then
     kill "$TP" 2>/dev/null
   fi
   rm -f /data/local/tmp/tunshare.pid

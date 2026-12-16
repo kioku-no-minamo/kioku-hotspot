@@ -168,7 +168,7 @@ fi
 if [ "${1:-}" = "stop" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"proxy_keepalive"*) true;; *) false;; esac; then
     kill "$old" 2>/dev/null
     i=0
     while [ -d "/proc/$old" ] && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
@@ -184,7 +184,7 @@ fi
 if [ -f "$PIDF" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
   if [ -n "$old" ] && [ -d "/proc/$old" ] \
-     && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"proxy_keepalive"*) true;; *) false;; esac; then
     exit 0
   fi
 fi

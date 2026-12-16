@@ -171,7 +171,7 @@ vs_ts_alive() {
   local p
   p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
-case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac
+case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac
 }
 
 # 探针源：热点网段里一个"非本机"地址（本机地址做源会让内核直接报 EINVAL）
@@ -272,7 +272,7 @@ vs_dns_proxy() {
   kill -0 "$p" 2>/dev/null || return 1
   # pid 文件跨重启会保留，里面的号可能已被系统重用给无关进程 —— 光 kill -0
   # 会误判代理还活着，把客户端 DNS 指到一个没人监听的端口（热点就会「没网」）。
-  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
   local ifc
   for ifc in $(vs_share_ifaces); do

@@ -64,14 +64,14 @@ tunshare_proc_running() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}
     [ "$p" = "$$" ] && continue
-    case "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" in *'auto_hotspot/tunshare.sh'*) true;; *) false;; esac && return 0
+    case "$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/tunshare.sh'*) true;; *) false;; esac && return 0
   done
   return 1
 }
 if ! mkdir "$LOCKDIR" 2>/dev/null; then
   sleep 1
   old=$(cat "$PIDF" 2>/dev/null)
-  if tunshare_proc_running || { [ -n "$old" ] && case "$(tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; }; then
+  if tunshare_proc_running || { [ -n "$old" ] && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; }; then
     exit 0
   fi
   rm -rf "$LOCKDIR"
@@ -266,7 +266,7 @@ sb_up()      { [ -n "$(sb_pid)" ]; }
 sb_pid() {
   local p cmd
   for p in $(pidof sing-box 2>/dev/null); do
-    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+    cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
     case "$cmd" in
       *"$BIN run"*|*"$STAGE/sing-box run"*|*"$STAGE/sbwrap"*) echo "$p"; return 0 ;;
     esac

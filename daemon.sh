@@ -295,7 +295,7 @@ tunshare_guard() {
   local p
   p=$(cat "$TUNSHARE_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"tunshare"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; then
     return 0
   fi
   if case "$(ip rule 2>/dev/null)" in *"20450:"*) true;; *) false;; esac; then
@@ -321,7 +321,7 @@ proxyka_guard() {
   [ -x "$PROXY_KA_SH" ] || return 0
   p=$(cat "$PROXY_KA_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"proxy_keepalive"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"proxy_keepalive"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$PROXY_KA_SH" </dev/null >/dev/null 2>&1 &
@@ -333,7 +333,7 @@ stabilityd_guard() {
   local p
   p=$(cat "$STABILITY_PID" 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"stabilityd-guard"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"stabilityd-guard"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$STABILITY_SH" </dev/null >/dev/null 2>&1 &
@@ -349,7 +349,7 @@ connlog_guard() {
   local p
   p=$(cat /data/local/tmp/ah_conn/connlog.pid 2>/dev/null)
   if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"connlog"*) true;; *) false;; esac; then
+     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"connlog"*) true;; *) false;; esac; then
     return 0
   fi
   setsid "$CONNLOG_SH" start </dev/null >/dev/null 2>&1 &
@@ -1264,7 +1264,7 @@ daemon_proc_running() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}
     [ "$p" = "$$" ] && continue
-    case "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && return 0
+    case "$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && return 0
   done
   return 1
 }
@@ -1273,7 +1273,7 @@ if ! mkdir "$LOCKDIR" 2>/dev/null; then
   sleep 1
   OLD=$(cat "$LOCK" 2>/dev/null)
   case "$OLD" in ''|*[!0-9]*) OLD="" ;; esac
-  if daemon_proc_running || { [ -n "$OLD" ] && case "$(tr '\0' ' ' < "/proc/$OLD/cmdline" 2>/dev/null)" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac; }; then
+  if daemon_proc_running || { [ -n "$OLD" ] && case "$(cat "/proc/$OLD/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac; }; then
     log "daemon already running (PID ${OLD:-?}), this instance exits"
     exit 0
   fi

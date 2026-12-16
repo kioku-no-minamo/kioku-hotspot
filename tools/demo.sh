@@ -41,7 +41,7 @@ kill_module_procs() {
       [ "$p" = "$$" ] && continue
       [ "$p" = "$PPID" ] && continue
       [ -r "$d/cmdline" ] || continue          # 进程可能刚好退出，别刷 stderr
-      cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || continue
+      cmd=$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ') || continue
       case "$cmd" in
         *demo.sh*) continue ;;
         *"/data/adb/modules/auto_hotspot/"*|*"/tunshare/sing-box"*)
