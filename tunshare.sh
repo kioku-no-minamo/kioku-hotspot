@@ -535,8 +535,13 @@ path_gate() {
             ;;
         esac
       fi
-      # stabilityd 尚未写健康文件：退回只检查路由，避免启动竞态误暂停
-      return 0
+      # health 文件缺失或过期（>10s）：不能默认放行！开机时 stabilityd 可能还没写出第一份
+      # 健康，或它卡住（2026-12-16 18:58 的教训：health 已不新鲜却走了这里 → 20450 装回 →
+      # 客户端又被塞进没通的隧道）。保守：set_failopen + pause → 走 20500 直连兜底，
+      # 等 health 新鲜且 up 再恢复。
+      set_failopen
+      PAUSE_WHY="VPN 健康文件缺失或过期（stabilityd 未写/已停）→ 先走直连兜底"
+      return 1
       ;;
   esac
   set_failopen

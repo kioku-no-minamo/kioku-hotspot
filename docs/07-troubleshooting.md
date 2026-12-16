@@ -426,3 +426,24 @@ dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当�
 - 注：第二次演练后 Astrill 没自愈（tun1 变 DOWN、table tun1 被清空）→
   `ip route add default dev tun1 table tun1` 补回后 health 回 up、10:15:59 sharing active。
   （演练手段本身会让 VPN 状态表被清，属预期副作用。）
+
+## 11.23 2026-12-16 19:33 path_gate 的「health 文件过期」回退不再默认放行
+
+`path_gate` 在 vpn.health 文件缺失/过期（>10s）时原来是 `return 0`（注释「stabilityd 尚未写
+健康文件：退回只检查路由，避免启动竞态误暂停」）。开机时 stabilityd 还没写第一份健康、
+或它卡住时，这等于把客户端放行到「可能没通的隧道」——2026-12-16 18:58 截图的无 Internet
+与 18:53 重启后 health 抖动同源。
+
+改成：health 缺失/过期 → `set_failopen` + `PAUSE_WHY="VPN 健康文件缺失或过期..."` + `return 1`
+→ 撤 20450 → 客户端走 20500 直连兜底；等 health 新鲜且 up 再恢复。
+
+**演练**：`kill -STOP $(cat stabilityd.pid)` 冻结 stabilityd →
+- 11 秒后（health ts 过期）tunshare 打「健康文件缺失或过期」→ 20450=0；PC ping/DNS/HTTP ✓
+- `kill -CONT` → 12 秒后 VPN/DNS recovered → sharing active（20450=2）→ PC ✓
+
+**另发现（同日 19:29）**：18:52 重启后模块里 12 个被改过的 .sh（daemon.sh / vpnshare.sh /
+tools/* 等）全部变回 2026-12-14 16:37 的安装版（无 poll_sleep / wait_hotspot / vs_lans
+/32 skip / vs_lans_norm …）→ 老版 `vs_lans` 把 192.168.1.2/32 又算进 LAN →
+日志每 30 秒 `re-applying (reason: lans changed)` 一次（反复拆装规则 → 断流）。
+已从 repo 重新 tar 部署 12 个文件 + 新 restart.sh 重启；smoke 83 ✓；19:29 后 churn 归零。
+教训：重启/重装后要校验模块文件 md5 与 repo 一致。
