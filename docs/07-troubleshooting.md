@@ -409,7 +409,7 @@ dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当�
 ## 11.22 2026-12-16 10:04 VPN 短暂断开 → 33 秒无网（tunshare 「VIF 不在」分支没 pause）
 
 **现象**：10:04:04 `vpn_absent（no tun0）` → 10:04:37 tunshare 才 paused → 10:04:48 active → 10:05:23 第一条新连接。
-断网约 1 分钟；期间 VPN 的 tun0 消失（Astrill 重连，时间上紧跟 10:03:56 rds0 出现）。
+断网约 1 分钟；期间 VPN 的 tun0 消失（Astrill 重连，时间上紧跟 10:03:56 rndis0 出现）。
 
 **原因**：`tunshare.sh` 的 `path_gate` 在「VIF 不存在」分支里 `set_failopen` 后 `return 0`
 （注释写「默认：VPN 不在时客户端照旧走蜂窝」）→ 主循环继续 `apply_rules`，20450 还在，
