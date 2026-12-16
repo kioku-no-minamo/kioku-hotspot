@@ -22,7 +22,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 限制谁能连、给不给提示页、做端口映射、看耗电统计 | [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](15-advanced.md) |
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
-| **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) |
+| **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
 
 ## 全部文档
 
@@ -49,6 +49,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 19 | [DHCP DNS 下发](19-dhcp-dns.md) | `ndc tether dns`、option6 下发与恢复、USB-only 场景 |
 | 20 | [VIP 固定入口](20-vip.md) | VIP 是什么、DNAT + 反向 SNAT 怎么走、`.2` 偶发不通的排查 |
 | 26 | [BLE 信标（位置条件的 OR 分支）](26-beacon.md) | BEACON_* 配置、GetBeacon 扫描器（app_process + BluetoothServiceManager 补初始化）、daemon 的 check_beacon / check_location、日志与边界 |
+| 27 | **[架构审计与交接（2026-12-16）](27-architecture-audit-2026-12-16.md)** | 两天事故后的架构问题清单（P0/P1/P2）+ 建议整改顺序 + 交接（设备/IP、日志、坑、遗留项） |
 | 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
 | 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |
