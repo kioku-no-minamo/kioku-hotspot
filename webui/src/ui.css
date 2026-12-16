@@ -141,9 +141,11 @@ body {
          font-variant-numeric: tabular-nums;
          background: var(--md-sys-color-surface-container-highest);
          color: var(--md-sys-color-on-surface-variant); white-space: nowrap; }
-.badge.ok { background: var(--ah-success-container); color: var(--ah-on-success-container); }
-.badge.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
-.badge.info { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+/* 徽标与 cond-chip 一致用「淡色 tint」而不是实心 container：
+   实心 success-container 的深绿块在紫色 hero 卡上很突兀（2026-12-16 反馈）。 */
+.badge.ok { background: color-mix(in srgb, var(--ah-success) 16%, transparent); color: var(--ah-success); }
+.badge.bad { background: color-mix(in srgb, var(--md-sys-color-error) 13%, transparent); color: var(--md-sys-color-error); }
+.badge.info { background: color-mix(in srgb, var(--md-sys-color-secondary) 16%, transparent); color: var(--md-sys-color-secondary); }
 .badge svg { width: 14px; height: 14px; }
 
 /* ---------- 提示条 ---------- */
