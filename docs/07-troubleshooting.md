@@ -447,3 +447,28 @@ tools/* 等）全部变回 2026-12-14 16:37 的安装版（无 poll_sleep / wait
 日志每 30 秒 `re-applying (reason: lans changed)` 一次（反复拆装规则 → 断流）。
 已从 repo 重新 tar 部署 12 个文件 + 新 restart.sh 重启；smoke 83 ✓；19:29 后 churn 归零。
 教训：重启/重装后要校验模块文件 md5 与 repo 一致。
+
+## 11.24 2026-12-16 21:17–21:28 DNS 10 分钟不应答 → stabilityd 加 DNS 主动探针
+
+**现象**：`state=up`、隧道通（ping IP ✓），但 PC 的 nslookup（→192.168.1.1）超时 10 分钟；
+21:28:30 netmon dnsmasq 重启后才恢复。旧检查全瞎：`dns5353_alive` 只看 pid+listen；
+隧道探针 curl 走系统解析器；5354 备用 DNS 只在 fail-open（need_dns）时才切。
+
+**新增 stabilityd DNS 探针**：
+- 每 5s：`dig @192.168.1.1 -p 5353 github.com +time=1 +tries=1 +short`（Termux 的 dig，root 可直接执行）；
+- 判定：dig exit=0 **且** 输出严格是 IP 行（坑：dig 的 `communications error to
+  192.168.1.1#5353: timed out` 打在 **stdout**，之前的 `*[0-9].[0-9]*` 会把它当成功 →
+  探针永远成功、从不触发 —— 演练抓到的）；
+- 失败 ×2 → 日志 + `netmon dns off/on` 重启 dnsmasq；
+- 失败 ≥4 → `DNS_PROBE_HINT=1` → `need_dns=1` → `top_dns_on` → 客户端 DNS DNAT 到
+  `192.168.1.1:5354`（蜂窝 DNS，不依赖 VPN）；
+- 成功 → 清 hint/失败计数、切回 5353；每 60s 一条 `DNS probe ok` 心跳。
+
+**演练**：`kill -STOP $(cat ah_net/dns.pid)`（进程在 + 端口 listen，但不应答）→
+21:39:54 `DNS probe failed x2 → restart netmon dnsmasq` → 21:40:04 `still failing →
+client DNS to fallback 5354`（ahs-dns-fb DNAT 2 条）→ PC DNS 正常（20.6.7.17）→
+CONT → 21:40:24 `5353 answers again (after 7 fails, hint=1)` → 清 hint。
+
+**遗留**：netmon 的 `dns off` 对 SIGSTOP 的 dnsmasq 杀不动（`dns_stop` 等 ~9s 才回）；
+`dns5353_dedupe` 在重启竞态里曾保留被冻的 6508、杀掉新实例（21:37:01）。本次靠 5354
+fallback 兜住 PC 的 DNS；这两点待修。

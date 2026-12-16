@@ -53,6 +53,14 @@ FB_RULE_WARNED=0
 PROXY_WARNED=0
 CELL_TS=0
 CELL_TICKS=0
+DNS_PROBE_TS=0
+DNS_PROBE_LAST_OK_LOG=0
+DNS_PROBE_FAILS=0
+DNS_PROBE_OKS=0
+DNS_PROBE_HINT=0
+DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-5}
+DNS_PROBE_NAME=${DNS_PROBE_NAME:-github.com}
+DNS_DIG=/data/data/com.termux/files/usr/bin/dig
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd] $*" >> "$LOG"; }
 
@@ -464,6 +472,19 @@ restart_tunshare() {
   event tunshare_restart
 }
 
+# DNS 主动探针（2026-12-16）：从客户端实际用的 resolver 上发一次真查询，
+# 补「进程在 + 端口在 listen 就算健康」的盲区（21:17–21:28 曾 10 分钟不应答）。
+dns_probe_answer() {   # $1 = 端口
+  local out rc
+  out=$(timeout 4 "$DNS_DIG" @"$ALIAS" -p "$1" "$DNS_PROBE_NAME" +time=1 +tries=1 +short 2>/dev/null); rc=$?
+  # 注意：dig 的 "communications error to 192.168.1.1#5353: timed out" 打在 stdout！
+  # 只写 *[0-9].[0-9]* 会把报错里的 IP 当成解析结果（2026-12-16 实测，探针永远成功）。
+  [ "$rc" = 0 ] || return 1
+  case "$out" in *';;'*) return 1 ;; esac
+  printf '%s\n' "$out" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+  return 0
+}
+
 # ---------------- 主循环 ----------------
 if [ "${1:-}" = "stop" ]; then
   touch /data/local/tmp/stabilityd.stop
@@ -541,6 +562,42 @@ while true; do
     *) need_dns=1 ;;
   esac
   [ "$d53" = 0 ] && alias_up && need_dns=1
+
+  # ---- DNS 主动探针：客户端实际用的 192.168.1.1:5353 能不能应答？----
+  if [ -x "$DNS_DIG" ] && [ $((now - DNS_PROBE_TS)) -ge "$DNS_PROBE_EVERY" ] && alias_up; then
+    DNS_PROBE_TS=$now
+    if dns_probe_answer 5353; then
+      if [ "$DNS_PROBE_FAILS" -gt 0 ] || [ "$DNS_PROBE_HINT" = 1 ]; then
+        log "DNS probe: 5353 answers again (after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT)"
+        event dns_probe_ok
+      fi
+      DNS_PROBE_FAILS=0
+      DNS_PROBE_HINT=0
+      if [ $((now - DNS_PROBE_LAST_OK_LOG)) -ge 60 ]; then
+        DNS_PROBE_LAST_OK_LOG=$now
+        log "DNS probe ok (5353 answered, fails since last: $DNS_PROBE_OKS)"
+        DNS_PROBE_OKS=0
+      fi
+    else
+      DNS_PROBE_FAILS=$((DNS_PROBE_FAILS + 1))
+      DNS_PROBE_OKS=0
+      if [ "$DNS_PROBE_FAILS" = 2 ]; then
+        log "⚠ DNS probe failed x2 ($ALIAS:5353 no answer) → restart netmon dnsmasq"
+        event dns_probe_fail
+        sh "$NETMON" dns off >/dev/null 2>&1
+        sleep 1
+        sh "$NETMON" dns on >/dev/null 2>&1
+      elif [ "$DNS_PROBE_FAILS" -ge 4 ] && [ "$DNS_PROBE_HINT" != 1 ]; then
+        DNS_PROBE_HINT=1
+        log "⚠ DNS probe still failing after restart → client DNS to fallback $ALIAS:5354 (cellular)"
+        event dns_probe_fallback
+      fi
+    fi
+    if [ "$DNS_PROBE_HINT" = 1 ] && ! dns_probe_answer 5354; then
+      log "⚠ DNS probe: fallback 5354 also not answering"
+    fi
+  fi
+  [ "$DNS_PROBE_HINT" = 1 ] && need_dns=1
 
   # Tethering 重建会覆盖 netd tether DNS；每 5 秒重放一次 DHCP option6。
   if [ $((now - DHCPDNS_TS)) -ge 5 ]; then
