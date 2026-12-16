@@ -1,0 +1,13 @@
+# netctl.json —— writer: netctl.sh（最近一次 reconcile 的结果；规则期望状态只在这里计算）
+status enum ok|drift|error|init
+mode enum tun|direct|off|none
+digest str
+ip4_rules uint
+ipt_rules uint
+ip4_expected uint
+ipt_expected uint
+changed bool
+last_change_ts uint
+last_verify_ts uint
+dns_target str
+fail_open bool

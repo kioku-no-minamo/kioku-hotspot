@@ -1,14 +1,8 @@
 #!/system/bin/sh
-# 精确匹配 daemon.sh 的 cmdline，杀掉所有实例（不会误杀执行本脚本的 shell）
-for d in /proc/[0-9]*; do
-  p=${d#/proc/}
-  [ "$p" = "$$" ] && continue
-  cmd=$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ') || continue
-  case "$cmd" in
-    *auto_hotspot/daemon.sh*)
-      echo "kill -9 $p"
-      kill -9 "$p" 2>/dev/null
-      ;;
-  esac
-done
-rm -f /data/local/tmp/auto_hotspot.pid
+# 兼容入口：daemon 现在由 tools/supervisor.sh 统一监督；单独 kill daemon 会在 1 秒内被
+# supervisor 重新拉起。所以这里等价于停止整个 supervisor（daemon 和所有常驻子进程）。
+# 不要再按 /proc 扫 cmdline 杀 daemon —— 那既杀不掉 supervisor，也会留下孤儿/竞态。
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
+MODDIR=$(cd "${0%/*}/.." && pwd)
+exec sh "$MODDIR/tools/supervisor.sh" stop

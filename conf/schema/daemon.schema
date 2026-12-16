@@ -1,0 +1,13 @@
+# daemon.json —— writer: daemon.sh（判定结论/热点状态；取代 api.sh 从日志 grep 结论）
+# 格式：key type [enum|arg]   （key 前加 ? 表示可选；v/ts 自动允许）
+charge str
+temp str
+geo str
+act str
+air str
+beacon str
+force bool
+owned bool
+ap_iface str
+ap_up bool
+updated uint

@@ -1,35 +1,60 @@
 #!/system/bin/sh
-# stabilityd —— 1.55 的快速稳定性看护
+# stabilityd —— VPN/DNS 决策控制器 + 客户端视角探针（docs/27 §P0-2 / P0-4）
 #
-# 1 秒级：
-#   - tunshare / sing-box / sb0 / dnsmasq 存活
-#   - VPN 数据面探测（tun0 在但包全丢时判定 stale）
-#   - fail-open：撤 20450，客户端走 20500 → 蜂窝
-#   - DNS 备用实例 5354（蜂窝 DNS）+ 顶层 DNAT 原子切换
+# 它不再直接写 iptables / ip rule（那是 tools/netctl.sh 的唯一职责），也不写 vpn.health /
+# tunshare.failopen 这些"存在即信号"的文件：所有结论写进版本化状态 /data/local/tmp/ah_state/net.json，
+# 由 netctl 读它计算期望规则。决策本身是纯函数 tools/decide.sh（有离线单测 tests/test_decide.sh）。
 #
-# 不做：禁厂商服务、改 Android resolver、自动重连 Astrill。
+# 每个循环（健康 2s / 异常 1s）做这些事：
+#   1. VPN 健康探测（经上游隧道接口；路由 + curl 主动探测；down 有迟滞，恢复要连续 2 次 OK）
+#   2. DNS 主动探针（客户端实际用的 192.168.1.1:5353 是否"答对" one.one.one.one → 1.1.1.1/1.0.0.1）
+#      + 5354 蜂窝兜底实例的生命周期（DNS 故障 ≤5s 能切过去；x2 重启 5353，x4 顶层切 5354）
+#   3. 客户端视角路径探针（从真实客户端地址 `ip route get ... from <client> iif <iface>` 看是否进 sb0）
+#   4. VIP 探针（启用时：ah-vip 规则在不在 + 目标 ping 得通），只记状态，不据此 fail-open
+#   5. 调 decide.sh → fail_open / dns_failover → 写 net.json → 通知 netctl reconcile
+#
+# 不做：规则/路由的直接写入（netctl）、重启 tunshare（supervisor）、禁厂商服务、改 Android resolver。
 
 MODDIR=$(cd "$(dirname "$0")/.." && pwd)
 CONF="$MODDIR/config.conf"
-LOG=/data/local/tmp/auto_hotspot.log
+[ -f "$CONF" ] && . "$CONF" 2>/dev/null
+[ -n "${AH_STATE_DIR:-}" ] || AH_STATE_DIR=/data/local/tmp/ah_state
+[ -n "${AH_LOG:-}" ] || AH_LOG=/data/local/tmp/auto_hotspot.log
+[ -n "${STATE_SCHEMA_DIR:-}" ] || STATE_SCHEMA_DIR="$MODDIR/conf/schema"
+. "$MODDIR/tools/state.sh"
+. "$MODDIR/tools/netlib.sh"
+nl_defaults
+
+LOG=$AH_LOG
 PIDF=/data/local/tmp/stabilityd.pid
-HEALTH=/data/local/tmp/vpn.health
-FAILOPEN=/data/local/tmp/tunshare.failopen
-EVENTS=/data/local/tmp/stability.events
-PROXY_TS=/data/local/tmp/stabilityd.proxy_restart
 NETMON="$MODDIR/tools/netmon.sh"
-TUNSHARE="$MODDIR/tunshare.sh"
+NETCTL="$MODDIR/tools/netctl.sh"
+DECIDE="$MODDIR/tools/decide.sh"
 NETMON_DIR=/data/local/tmp/ah_net
 CELLPID="$NETMON_DIR/dns-cell.pid"
 CELLLOG="$NETMON_DIR/dns-cell.log"
 CELLFIFO="$NETMON_DIR/dns-cell.fifo"
-CELLPORT=5354
-PREF_FB=12550
-ALIAS=192.168.1.1
+CELLPORT=${DNS_FALLBACK_PORT:-5354}
+ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
+DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
+DNS_DIG=${DNS_DIG:-/data/data/com.termux/files/usr/bin/dig}
+DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-2}     # 2s 一次：DNS 故障 ≤5s 就要切到 5354（audit P0-4）
+DNS_PROBE_NAME=${DNS_PROBE_NAME:-one.one.one.one}
+DNS_PROBE_EXPECT=${DNS_PROBE_EXPECT:-"1.1.1.1 1.0.0.1"}
+DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-2}  # 连续 2 次不答对 → 请 netmon 重启 5353
+DNS_HINT_AFTER=${DNS_HINT_AFTER:-1}        # 首次探针彻底失败（UDP+TCP 都不对）→ 顶层切 5354（≤~5s）；x2 再重启 5353
+DNS_RESTART_COOLDOWN=${DNS_RESTART_COOLDOWN:-30}
+PATH_PROBE_EVERY=${PATH_PROBE_EVERY:-3}
+VIP_PROBE_EVERY=${VIP_PROBE_EVERY:-15}
+NETCTL_EVERY=${NETCTL_EVERY:-4}
+EDGE_OKS=${EDGE_RECOVER_OKS:-2}
+
 VIF=""
-DNS_FALLBACK=223.5.5.5
+SB_UID=0
+SB_PATH_CHECK=1
 SB_PATH_PROBE=1
 SB_PATH_PROBE_FAILS=2
+SB_FAILOPEN_DELAY=10
 PROXY_PKG=""
 PROXY_RESTART_ON_STALE=0
 
@@ -39,120 +64,80 @@ OKS=0
 DOWN_SINCE=0
 SB_API_TS=0
 SB_API_OK=1
-DHCPDNS_TS=0
-VIP_TS=0
-HEALTH_STATE=""
+HEALTH_STATE=unknown
 HEALTH_CODE=""
 HEALTH_WHY=""
+HEALTH_TS=0
 LAST_HEALTH=""
-LAST_RESTART=0
-LAST_DNS=0
-LAST_NEED=""
-TOP_ON=0
-FB_RULE_WARNED=0
-PROXY_WARNED=0
-CELL_TS=0
-CELL_TICKS=0
+LAST_HEALTH_EVT=""
+
 DNS_PROBE_TS=0
-DNS_PROBE_LAST_OK_LOG=0
 DNS_PROBE_FAILS=0
 DNS_PROBE_OKS=0
 DNS_PROBE_HINT=0
-DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-5}
-DNS_PROBE_NAME=${DNS_PROBE_NAME:-github.com}
-DNS_DIG=/data/data/com.termux/files/usr/bin/dig
+DNS_PROBE_STATE=unknown
+DNS_ANSWER=""
+LAST_DNS_RESTART=0
+LAST_DNS_OK_LOG=0
+LAST_DNS_ON=0
+
+PATH_TS=0
+PATH_OK=1
+PATH_WHY=""
+CLIENT_PATH=unknown
+CLIENT_SRC=""
+PATH_FAILS=0
+
+VIP_TS=0
+VIP_OK=1
+VIP_TARGET=""
+VIP_LAST_OK=1
+
+FAILOPEN_LATCH=0
+LAST_FAILOPEN=0
+LAST_DNSFO=0
+LAST_NC_TS=0
+LAST_NC_SIG=""
+LAST_CFG_TS=0
+CFG_SIG=""
+
+IFACES=""
+ALIAS_UP=0
+CELL_TICKS=0
+CELL_TS=0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd] $*" >> "$LOG"; }
-
-event() {
-  local ts lines
-  ts=$(date +%s)
-  printf '%s|%s|%s\n' "$ts" "$1" "${2:-}" >> "$EVENTS" 2>/dev/null
-  lines=$(wc -l < "$EVENTS" 2>/dev/null)
-  case "$lines" in ''|*[!0-9]*) lines=0 ;; esac
-  if [ "$lines" -gt 200 ]; then
-    tail -n 200 "$EVENTS" > "$EVENTS.$$" 2>/dev/null && mv -f "$EVENTS.$$" "$EVENTS"
-  fi
-}
+event() { state_event "$1" "${2:-}" 2>/dev/null; }
 
 read_cfg() {
-  # 重置默认值，避免 WebUI 删除键后继续使用上一轮的值。
   SB_PATH_PROBE=1
   SB_PATH_PROBE_FAILS=2
+  SB_FAILOPEN_DELAY=10
   PROXY_PKG=""
   PROXY_RESTART_ON_STALE=0
   VPN_SHARE_IFACE=""
   VPN_SHARE_USB=1
+  SB_PATH_CHECK=1
   [ -f "$CONF" ] && . "$CONF" 2>/dev/null
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
-  # 与 tunshare 一致：空 = 自动从 vpnshare 状态/路由表识别 tun/wg/ppp/tap。
-  if [ -n "${VPN_SHARE_IFACE:-}" ]; then
-    VIF=$VPN_SHARE_IFACE
-  else
-    VIF=$(cut -d'|' -f2 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r')
-    [ -n "$VIF" ] || VIF=$(ip route show table all 2>/dev/null \
-      | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(tun|wg|ppp|tap)[0-9]*$/) { print $(i+1); exit } }')
-  fi
-  VIF=$(printf '%s' "$VIF" | tr -d ' \r')
   DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
-  VPN_SHARE_USB=${VPN_SHARE_USB:-1}
   case "$DNS_FALLBACK" in
     ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
   esac
+  VPN_SHARE_USB=${VPN_SHARE_USB:-1}
+  SB_PATH_CHECK=${SB_PATH_CHECK:-1}
+  case "$SB_PATH_CHECK" in 0|1) ;; *) SB_PATH_CHECK=1 ;; esac
   SB_PATH_PROBE=${SB_PATH_PROBE:-1}
-  SB_PATH_PROBE_FAILS=${SB_PATH_PROBE_FAILS:-2}
-  SB_FAILOPEN_DELAY=${SB_FAILOPEN_DELAY:-10}
   case "$SB_PATH_PROBE_FAILS" in ''|*[!0-9]*) SB_PATH_PROBE_FAILS=2 ;; esac
   [ "$SB_PATH_PROBE_FAILS" -ge 1 ] 2>/dev/null || SB_PATH_PROBE_FAILS=2
+  case "$SB_FAILOPEN_DELAY" in ''|*[!0-9]*) SB_FAILOPEN_DELAY=10 ;; esac
   PROXY_PKG=${PROXY_PKG:-}
   PROXY_RESTART_ON_STALE=${PROXY_RESTART_ON_STALE:-0}
 }
 
-# ---------------- 接口 ----------------
-ap_iface() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
-    | head -1 | cut -d: -f2 | tr -d ' '
-}
-usb_ifaces() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
-    | cut -d: -f2 | tr -d ' ' \
-    | while read -r i; do
-        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
-      done
-}
-share_ifaces() {
-  local list="" i
-  i=$(ap_iface); [ -n "$i" ] && list="$i"
-  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
-    for i in $(usb_ifaces); do
-      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
-    done
-  fi
-  echo $list
-}
-cell_iface() {
-  local i
-  for i in $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 \
-             | grep -E '^(rmnet|ccmni|wwan|pdp|seth)[0-9_]*$'); do
-case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac || continue
-case "$(ip route show table "$i" 2>/dev/null)" in *"default"*) true;; *) false;; esac && { echo "$i"; return 0; }
-  done
-  ip route show table all 2>/dev/null \
-    | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(rmnet|ccmni|wwan|pdp)/) { print $(i+1); exit } }'
-}
-alias_up() { case "$(ip -4 addr show 2>/dev/null)" in *"inet $ALIAS/"*) true;; *) false;; esac; }
-
 # ---------------- 进程 ----------------
-pid_alive() {
-  local p="$1" sig="${2:-}"
-  [ -n "$p" ] && [ -d "/proc/$p" ] || return 1
-  [ -z "$sig" ] && return 0
-case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"$sig"*) true;; *) false;; esac
-}
 tunshare_alive() {
-  pid_alive "$(cat /data/local/tmp/tunshare.pid 2>/dev/null)" tunshare
+  nl_pid_alive "$(cat /data/local/tmp/tunshare.pid 2>/dev/null)" tunshare
 }
 singbox_alive() {
   local p cmd
@@ -178,56 +163,48 @@ singbox_api_alive() {
   fi
   [ "$SB_API_OK" = 1 ]
 }
+# 5353 的 dnsmasq：pid 活着 + 命令行对 + 端口真的在 listen
 dns5353_alive() {
   local p cmd
   p=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null)
-  pid_alive "$p" dnsmasq || return 1
-  # 不要写成 `tr … | grep -q`：5353 的 dnsmasq 命令行有 4KB 多（几百个 --server=），
-  # 这种「写端 tr、读端 grep -q」的组合在实测里会互相等死——stabilityd 因此整个
-  # 主循环停摆过一次（健康文件 21 分钟不更新，fail-open 标记再也没人清）。
+  nl_pid_alive "$p" dnsmasq || return 1
   cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *"--port=5353"*) ;; *) return 1 ;; esac
   case "$cmd" in *"--listen-address=$ALIAS"*) ;; *) return 1 ;; esac
   if command -v ss >/dev/null 2>&1; then
-case "$(    ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac
+    case "$(ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac
   else
     grep -qi ':14F1 ' /proc/net/udp 2>/dev/null
   fi
 }
-# 5353 只允许一个实例：优先保留带 --server=/... 国内分流的 netmon 实例，
-# 杀掉 stabilityd 直补的旧实例（旧实例可能还指着已断开的 Astrill DNS）。
-dns5353_dedupe() {
-  local p keep="" list=""
-  for p in $(pidof dnsmasq 2>/dev/null); do
-    case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=5353"*) true;; *) false;; esac && list="$list $p"
-  done
-  set -- $list
-  [ $# -le 1 ] && return 0
-  for p in "$@"; do
-    if case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--server=/"*) true;; *) false;; esac; then
-      keep=$p; break
-    fi
-  done
-  [ -n "$keep" ] || keep=$1
-  for p in "$@"; do
-    [ "$p" = "$keep" ] && continue
-    kill "$p" 2>/dev/null
-    log "⚠ duplicate 5353 resolver: killed $p, kept $keep"
-  done
-  echo "$keep" > "$NETMON_DIR/dns.pid"
-}
 dns_cell_alive() {
-  pid_alive "$(cat "$CELLPID" 2>/dev/null)" dnsmasq \
-    && case "$(cat "/proc/$(cat "$CELLPID" 2>/dev/null)/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=$CELLPORT"*) true;; *) false;; esac
+  local p
+  p=$(cat "$CELLPID" 2>/dev/null)
+  nl_pid_alive "$p" dnsmasq || return 1
+  case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=$CELLPORT"*) true;; *) false;; esac
 }
 
-# ---------------- DNS 备用实例 ----------------
+# TERM → 短暂等待 → KILL（SIGSTOP 的进程 TERM 不生效，必须先拉回再杀）
+kill_pid_force() {
+  local p="$1" i=0
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 0
+  kill -CONT "$p" 2>/dev/null
+  kill -TERM "$p" 2>/dev/null
+  while [ "$i" -lt 10 ] && [ -d "/proc/$p" ]; do
+    sleep 0.2 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  [ -d "/proc/$p" ] && kill -KILL "$p" 2>/dev/null
+  return 0
+}
+
+# ---------------- 5354 蜂窝兜底 DNS ----------------
 start_cell_dns() {
-  alias_up || { stop_cell_dns; return 0; }
+  nl_alias_up || { stop_cell_dns; return 0; }
   dns_cell_alive && return 0
   local old p
   old=$(cat "$CELLPID" 2>/dev/null)
-  [ -n "$old" ] && kill "$old" 2>/dev/null
+  [ -n "$old" ] && kill_pid_force "$old"
   rm -f "$CELLPID"
   mkdir -p "$NETMON_DIR" 2>/dev/null
   : > "$CELLLOG" 2>/dev/null
@@ -248,14 +225,12 @@ start_cell_dns() {
 stop_cell_dns() {
   local p
   p=$(cat "$CELLPID" 2>/dev/null)
-  [ -n "$p" ] && kill "$p" 2>/dev/null
+  [ -n "$p" ] && kill_pid_force "$p"
   rm -f "$CELLPID"
 }
-
-# 5354 空转看门狗：dnsmasq stdin 异常时 100% CPU，历史已复现两次。
-# 3 秒采样，>60 tick（约 20% 一个核）就重启实例。
+# 5354 空转看门狗（3 秒采样，>60 tick 约 20% 一个核就重启）
 cell_cpu_guard() {
-  local p now a b restarted=0
+  local p now a b
   dns_cell_alive || { CELL_TS=0; CELL_TICKS=0; return 0; }
   p=$(cat "$CELLPID" 2>/dev/null)
   now=$(date +%s)
@@ -264,133 +239,53 @@ cell_cpu_guard() {
   if [ "$CELL_TS" = 0 ]; then
     CELL_TS=$now; CELL_TICKS=$a; return 0
   fi
-  if [ $((now - CELL_TS)) -lt 3 ]; then return 0; fi
+  [ $((now - CELL_TS)) -ge 3 ] || return 0
   b=$a
   if [ $((b - CELL_TICKS)) -gt 60 ]; then
-    log "⚠ DNS fallback on 5354 is spinning ($((b - CELL_TICKS)) ticks/3s); restarting"
+    log "⚠ DNS fallback on $CELLPORT is spinning ($((b - CELL_TICKS)) ticks/3s); restarting"
     event dns_cell_spin
-    kill "$p" 2>/dev/null
+    kill_pid_force "$p"
     rm -f "$CELLPID"
     start_cell_dns
-    restarted=1
-  fi
-  if [ "$restarted" = 0 ]; then
+    CELL_TS=0; CELL_TICKS=0
+  else
     CELL_TS=$now; CELL_TICKS=$b
   fi
 }
 
-# 常驻：让兜底 DNS 从蜂窝出去（不依赖故障时的临时规则）
-ensure_fallback_rule() {
-  local cell
-  cell=$(cell_iface)
-  if [ -z "$cell" ] || ! case "$(ip route show table "$cell" 2>/dev/null)" in *"default"*) true;; *) false;; esac; then
-    [ "$FB_RULE_WARNED" = 1 ] || { log "! no cellular default-route table; DNS fallback rule not installed"; FB_RULE_WARNED=1; }
-    return 1
-  fi
-  FB_RULE_WARNED=0
-case "$(ip rule 2>/dev/null)" in *"to $DNS_FALLBACK lookup $cell"*) true;; *) false;; esac && return 0
-  ip rule del pref $PREF_FB 2>/dev/null
-  if ip rule add pref $PREF_FB to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
-    log "DNS fallback policy: $DNS_FALLBACK via $cell (pref $PREF_FB)"
-  fi
-}
-
-# 顶层 DNAT：故障/DNS 代理异常时把客户端 :53 原子切到 5354
-top_dns_clear() {
-  local line
-  iptables -w 5 -t nat -S PREROUTING 2>/dev/null \
-    | grep -F -- '--comment ahs-dns-fb' \
-    | sed 's/^-A /-D /' \
-    | while read -r line; do iptables -w 5 -t nat $line 2>/dev/null; done
-}
-top_dns_off() {
-  if [ "$TOP_ON" = "1" ]; then
-    event dns_fb_off
-    TOP_ON=0
-  fi
-  top_dns_clear
-}
-top_dns_on() {
-  local i n=0 first
-  alias_up || { top_dns_off; return 0; }
-  for i in $(share_ifaces); do n=$((n + 1)); done
-  # 规则已经在最前面时不要每秒重删重插：iptables 抖动本身也会耗电/唤醒 CPU
-  if [ "$TOP_ON" = "1" ] && [ "$n" -gt 0 ]; then
-    first=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null | head -n $((n * 2)) | grep -c -- '--comment ahs-dns-fb')
-    [ "$first" -eq $((n * 2)) ] && return 0
-  fi
-  # 先删再插到最前，防止 vpnshare 重下 5353 规则后抢走优先级
-  top_dns_clear
-  [ "$TOP_ON" = "1" ] || { event dns_fb_on; TOP_ON=1; }
-  for i in $(share_ifaces); do
-    iptables -w 5 -t nat -I PREROUTING 1 -i "$i" -p udp --dport 53 \
-      -m comment --comment ahs-dns-fb -j DNAT --to-destination "$ALIAS:$CELLPORT" 2>/dev/null
-    iptables -w 5 -t nat -I PREROUTING 1 -i "$i" -p tcp --dport 53 \
-      -m comment --comment ahs-dns-fb -j DNAT --to-destination "$ALIAS:$CELLPORT" 2>/dev/null
-  done
-}
-
-# ---------------- fail-open ----------------
-# 20450/2001 只能由 tunshare 写。stabilityd 只写标记，不直接动客户端策略规则。
-failopen_on() {
-  [ -f "$FAILOPEN" ] && return 0
-  printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$(cell_iface)" > "$FAILOPEN"
-  event failopen_on
-  log "⚠ fail-open: marker written; tunshare (single writer) withdraws 20450"
-}
-failopen_off() {
-  [ -f "$FAILOPEN" ] || return 0
-  rm -f "$FAILOPEN"
-  event failopen_off
-  log "VPN/DNS recovered: fail-open off"
-}
-
-dns_refresh() {
-  local now out
-  now=$(date +%s)
-  [ $((now - LAST_DNS)) -lt 3 ] && return 0
-  LAST_DNS=$now
-  [ -x "$NETMON" ] || return 0
-  # netmon 的 pid 文件可能指向刚被杀的进程，先清掉再让它重新拉起
-  if [ -f "$NETMON_DIR/dns.pid" ] && ! dns5353_alive; then
-    rm -f "$NETMON_DIR/dns.pid"
-  fi
-  out=$(sh "$NETMON" dns on 2>&1)
-  log "DNS proxy refreshed: ${out:-no output}"
-  # netmon 有时要等自己的 tick（最长 30 秒）才真正拉起；5354 已经兜底，
-  # 但尽快恢复 5353 才能让境外 DNS 回到隧道。这里只让 netmon 单写者重启，
-  # 不再由 stabilityd 直补第二个 5353（1.63 断网根因）。
-  if ! dns5353_alive; then
-    sh "$NETMON" dns on >/dev/null 2>&1
-  fi
-}
-
-# ---------------- 健康探测 ----------------
+# ---------------- VPN 健康探测 ----------------
+# 写 HEALTH_STATE/HEALTH_CODE/HEALTH_WHY/HEALTH_TS/FAILS/OKS；不做事件/落盘（主循环统一做）。
 probe_vpn() {
-  local now route code url why ok
+  local now code url why ok route probe_uid
   now=$(date +%s)
   PROBE_TS=$now
-  if [ -z "$VIF" ] || ! ip link show "$VIF" >/dev/null 2>&1; then
-    HEALTH_STATE=absent; HEALTH_CODE=""; HEALTH_WHY="no $VIF"
-    write_health; return 0
+  HEALTH_TS=$now
+  if [ -z "$VIF" ] || ! nl_iface_up "$VIF"; then
+    HEALTH_STATE=absent; HEALTH_CODE=""; HEALTH_WHY="no ${VIF:-vpn}"; return 0
   fi
-  route=$(ip route get 1.1.1.1 uid 0 2>/dev/null | head -1)
-  case "$route" in
-    *"dev $VIF"*) : ;;
-    *) HEALTH_STATE=absent; HEALTH_CODE=""; HEALTH_WHY="root not via $VIF"
-       write_health; return 0 ;;
-  esac
+  # 路径自检：和 tunshare 用同一个 uid（非 root SB_UID 时不再一个查 uid 0 一个查 SB_UID）。
+  # SB_PATH_CHECK=0 时按配置跳过 uid 路由检查（但 VIF 的 link 检查仍在）。
+  if [ "$SB_PATH_CHECK" = "1" ]; then
+    probe_uid=${SB_UID:-0}
+    case "$probe_uid" in ''|*[!0-9]*) probe_uid=0 ;; esac
+    route=$(ip route get 1.1.1.1 uid "$probe_uid" 2>/dev/null | head -1)
+    case "$route" in
+      *"dev $VIF"*) : ;;
+      *) HEALTH_STATE=absent; HEALTH_CODE=""; HEALTH_WHY="uid $probe_uid not via $VIF"
+         FAILS=0; OKS=0; return 0 ;;
+    esac
+  fi
   if [ "$SB_PATH_PROBE" != "1" ]; then
-    HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="route-only"; FAILS=0
-    write_health; return 0
+    HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="route-only"; FAILS=0; OKS=0
+    return 0
   fi
   if ! command -v curl >/dev/null 2>&1; then
-    HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="no curl, route-only"; FAILS=0
-    write_health; return 0
+    HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="no curl, route-only"; FAILS=0; OKS=0
+    return 0
   fi
   ok=0; code=""; why=""
   for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
-    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)
+    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url" 2>/dev/null)
     why="$why ${url##*/}=${code:-timeout}"
     case "$code" in
       2??|3??|401|403|404) ok=1; break ;;
@@ -403,7 +298,7 @@ probe_vpn() {
     if [ "$HEALTH_STATE" = "down" ]; then
       OKS=$((OKS + 1))
       # 单次探测成功不足以退出 fail-open，避免边缘隧道 1 秒内来回抖
-      [ "$OKS" -ge 2 ] && HEALTH_STATE=up
+      [ "$OKS" -ge "$EDGE_OKS" ] && HEALTH_STATE=up
     else
       HEALTH_STATE=up
       OKS=0
@@ -413,26 +308,10 @@ probe_vpn() {
     FAILS=$((FAILS + 1))
     [ "$FAILS" -ge "$SB_PATH_PROBE_FAILS" ] && HEALTH_STATE=down
   fi
-  write_health
-}
-write_health() {
-  local tmp="$HEALTH.$$"
-  printf 'state=%s\nts=%s\ncode=%s\nfails=%s\nwhy=%s\n' \
-    "${HEALTH_STATE:-unknown}" "$(date +%s)" "${HEALTH_CODE:-}" "${FAILS:-0}" "${HEALTH_WHY:-}" > "$tmp" 2>/dev/null \
-    && mv -f "$tmp" "$HEALTH"
-  if [ "${HEALTH_STATE:-}" != "${LAST_HEALTH:-}" ]; then
-    event "vpn_${HEALTH_STATE:-unknown}"
-    LAST_HEALTH=$HEALTH_STATE
-    case "$HEALTH_STATE" in
-      down) : ;;
-      *) DOWN_SINCE=0 ;;
-    esac
-    [ "$HEALTH_STATE" = "down" ] && maybe_restart_proxy
-  fi
+  return 0
 }
 
 # P2 可选：VPN 假死时强制重启代理 App（默认关闭，需填包名）。
-# 只有 tun0 仍在、探测失败（down）才触发；VPN 未连接（absent）视为用户主动关闭。
 maybe_restart_proxy() {
   local pkg now last
   [ "$PROXY_RESTART_ON_STALE" = "1" ] || return 0
@@ -440,20 +319,20 @@ maybe_restart_proxy() {
   pkg=$(printf '%s' "$PROXY_PKG" | tr -d ' \r\n')
   case "$pkg" in
     ''|android|com.android.systemui|com.android.settings|com.m.autohotspot)
-      [ "$PROXY_WARNED" = 1 ] || { log "! proxy package empty or unusable; skipping stale-proxy relaunch"; PROXY_WARNED=1; }
+      [ "${PROXY_WARNED:-0}" = 1 ] || { log "! proxy package empty or unusable; skipping stale-proxy relaunch"; PROXY_WARNED=1; }
       return 0 ;;
   esac
   printf '%s' "$pkg" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || return 0
   pm list packages --user 0 2>/dev/null | cut -d: -f2 | grep -Fx "$pkg" >/dev/null 2>&1 || {
-    [ "$PROXY_WARNED" = 1 ] || { log "! proxy app not installed: $pkg"; PROXY_WARNED=1; }
+    [ "${PROXY_WARNED:-0}" = 1 ] || { log "! proxy app not installed: $pkg"; PROXY_WARNED=1; }
     return 0
   }
   PROXY_WARNED=0
   now=$(date +%s)
-  last=$(cat "$PROXY_TS" 2>/dev/null)
+  last=$(cat /data/local/tmp/stabilityd.proxy_restart 2>/dev/null)
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
   [ $((now - last)) -ge 120 ] || return 0
-  echo "$now" > "$PROXY_TS"
+  echo "$now" > /data/local/tmp/stabilityd.proxy_restart
   log "VPN stale: relaunching proxy app $pkg"
   event proxy_restart "$pkg"
   am force-stop "$pkg" >/dev/null 2>&1
@@ -461,181 +340,282 @@ maybe_restart_proxy() {
   timeout 5 monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 }
 
-restart_tunshare() {
-  local now
-  now=$(date +%s)
-  [ $((now - LAST_RESTART)) -ge 5 ] || return 0
-  LAST_RESTART=$now
-  rm -f /data/local/tmp/tunshare.pid
-  setsid "$TUNSHARE" </dev/null >/dev/null 2>&1 &
-  log "tunshare missing; respawned"
-  event tunshare_restart
+# ---------------- DNS 主动探针 ----------------
+# 客户端实际用的 192.168.1.1:5353 能不能"答对"？默认查 one.one.one.one，
+# 期望拿到 A 记录 1.1.1.1/1.0.0.1（2026-12-17 实测 5353 与 5354 都返回这两个）。
+# 只"有响应"不算数：dig 的错误文本里也带 IP，以及被投毒的回答（如 157.240.7.20）要判 fail。
+dns_answer_ok() { # $1=dig 输出
+  local out="$1" expect="$DNS_PROBE_EXPECT" ip4s ip nl
+  case "$out" in *';;'*) return 1 ;; esac
+  ip4s=$(printf '%s\n' "$out" | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+  [ -n "$ip4s" ] || return 1
+  # 私有/回环/保留地址不算有效公网解析（192.0.2.0/24 等仅测试网段除外）
+  printf '%s\n' "$ip4s" | grep -Eq '^(10\.|127\.|169\.254\.|0\.|255\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' && return 1
+  if [ -n "$expect" ]; then
+    nl="
+$ip4s
+"
+    for ip in $expect; do
+      case "$nl" in *"
+$ip"*) return 0 ;; esac
+    done
+    return 1
+  fi
+  return 0
 }
 
-# DNS 主动探针（2026-12-16）：从客户端实际用的 resolver 上发一次真查询，
-# 补「进程在 + 端口在 listen 就算健康」的盲区（21:17–21:28 曾 10 分钟不应答）。
-dns_probe_answer() {   # $1 = 端口
-  local out rc
-  out=$(timeout 4 "$DNS_DIG" @"$ALIAS" -p "$1" "$DNS_PROBE_NAME" +time=1 +tries=1 +short 2>/dev/null); rc=$?
-  # 注意：dig 的 "communications error to 192.168.1.1#5353: timed out" 打在 stdout！
-  # 只写 *[0-9].[0-9]* 会把报错里的 IP 当成解析结果（2026-12-16 实测，探针永远成功）。
+dns_probe_once() { # $1=port, $2=extra dig args（可空）
+  local port="$1" extra="${2:-}" out rc
+  # shellcheck disable=SC2086
+  out=$(timeout 2 "$DNS_DIG" @"$ALIAS" -p "$port" "$DNS_PROBE_NAME" A +time=1 +tries=1 +short $extra 2>/dev/null); rc=$?
   [ "$rc" = 0 ] || return 1
-  case "$out" in *';;'*) return 1 ;; esac
-  printf '%s\n' "$out" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+  dns_answer_ok "$out" || return 1
+  DNS_ANSWER=$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')
+  return 0
+}
+
+# ---------------- 客户端视角路径探针 ----------------
+# 用真实客户端源地址做一次内核路由查询：
+#   ip route get 1.1.1.1 from <client> iif <iface> → dev ?
+# 这是客户端第一跳实际会走的路由（与 vs_path_ok 同一算法，但状态由决策器记录）。
+probe_path() {
+  local now ifc src out dev rules has204 weak=0 any=0 expected path word
+  now=$(date +%s)
+  PATH_TS=$now
+  PATH_OK=1; PATH_WHY=""; CLIENT_PATH=unknown; CLIENT_SRC=""
+  [ -n "$IFACES" ] || { PATH_WHY="no share iface"; return 0; }
+  rules=$(ip -4 rule show 2>/dev/null)
+  # 期望：前一拍的决策 + tunshare ready 都为"该走隧道"时，才要求 20450→sb0。
+  expected=direct
+  if [ "$HEALTH_STATE" = "up" ] && [ "${P_TUN_READY:-0}" = "1" ] && [ "$FAILOPEN_LATCH" = "0" ]; then expected=relay; fi
+  for ifc in $IFACES; do
+    src=$(nl_client_src "$ifc")
+    [ -n "$src" ] || continue
+    out=$(ip route get 1.1.1.1 from "$src" iif "$ifc" 2>/dev/null | head -1)
+    dev=$(printf '%s\n' "$out" | awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i+1); exit } }')
+    [ -n "$dev" ] || continue
+    any=1; CLIENT_SRC=$src
+    has204=0
+    case "$rules" in
+      *"20450:"*"iif $ifc "*) has204=1 ;;
+    esac
+    if [ "$expected" = "relay" ]; then
+      if [ "$has204" = 1 ] && [ "$dev" = "sb0" ]; then
+        CLIENT_PATH=relay; PATH_WHY="$ifc: $src → sb0 (20450)"
+      else
+        weak=1; CLIENT_PATH=weak; PATH_WHY="$ifc: $src → $dev (期望 sb0/20450，实际 20450=$has204)"
+      fi
+    else
+      if [ "$has204" = 0 ] && [ "$dev" != "sb0" ]; then
+        CLIENT_PATH=direct; PATH_WHY="$ifc: $src → $dev (直连兜底)"
+      else
+        weak=1; CLIENT_PATH=weak; PATH_WHY="$ifc: $src → $dev (期望直连，实际 20450=$has204)"
+      fi
+    fi
+    [ "$weak" = 0 ] || break
+  done
+  if [ "$any" = 0 ]; then
+    CLIENT_PATH=unknown; PATH_WHY="no client src"; PATH_OK=1
+  elif [ "$weak" = 1 ]; then
+    PATH_OK=0
+  fi
+  if [ "$PATH_OK" = 1 ]; then PATH_FAILS=0; else PATH_FAILS=$((PATH_FAILS + 1)); fi
+  return 0
+}
+
+# ---------------- VIP 探针 ----------------
+probe_vip() {
+  local now enabled=0 rules target
+  now=$(date +%s)
+  VIP_TS=$now
+  case "$(sed -n 's/^VIP_FORWARD=//p' "$CONF" 2>/dev/null | tail -1 | tr -d ' \r\"')" in 1) enabled=1 ;; esac
+  [ -f /data/local/tmp/ah_vip.state ] && enabled=1
+  if [ "$enabled" != 1 ]; then
+    VIP_OK=1; VIP_TARGET=""
+    return 0
+  fi
+  rules=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null)
+  case "$rules" in
+    *"--comment ah-vip"*) ;;
+    *) VIP_OK=0; log "⚠ vip probe: ah-vip DNAT rule missing"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0 ;;
+  esac
+  target=$(head -1 /data/local/tmp/ah_vip.state 2>/dev/null | cut -d'|' -f3)
+  VIP_TARGET=$target
+  case "$target" in
+    ''|*[!0-9.]*) VIP_OK=0 ;;
+    *) if ping -c 1 -W 1 "$target" >/dev/null 2>&1; then VIP_OK=1; else VIP_OK=0; fi ;;
+  esac
+  if [ "$VIP_OK" = 1 ] && [ "$VIP_LAST_OK" != 1 ]; then
+    log "· vip probe recovered (target $VIP_TARGET)"; event vip_ok "$VIP_TARGET"
+  elif [ "$VIP_OK" != 1 ] && [ "$VIP_LAST_OK" = 1 ]; then
+    log "⚠ vip probe failed (target ${VIP_TARGET:-?})"; event vip_degraded "target ${VIP_TARGET:-?}"
+  fi
+  VIP_LAST_OK=$VIP_OK
   return 0
 }
 
 # ---------------- 主循环 ----------------
 if [ "${1:-}" = "stop" ]; then
-  touch /data/local/tmp/stabilityd.stop
-  # 先停最外层 guard，否则它会在 1 秒内把 super/child 重新拉起来。
-  gp=$(cat /data/local/tmp/stabilityd.guard.pid 2>/dev/null)
-  [ -n "$gp" ] && kill "$gp" 2>/dev/null
-  sp=$(cat /data/local/tmp/stabilityd.super.pid 2>/dev/null)
-  [ -n "$sp" ] && kill "$sp" 2>/dev/null
-  p=$(cat "$PIDF" 2>/dev/null)
-  [ -n "$p" ] && kill "$p" 2>/dev/null
-  top_dns_off
-  stop_cell_dns
-  ip rule del pref 12550 2>/dev/null
-  rm -f "$PIDF" "$FAILOPEN" "$HEALTH" /data/local/tmp/stabilityd.guard.pid /data/local/tmp/stabilityd.super.pid
-  rm -rf /data/local/tmp/stabilityd.guard.lock
-  log "stopped; DNS fallback and fail-open cleaned up"
-  exit 0
+  # 兼容旧调用：停止由 supervisor 统一负责（不再自己写规则/删 12550）。
+  echo "stabilityd stop 已废弃：请用 sh $MODDIR/tools/supervisor.sh stop" >&2
+  exit 2
 fi
 
 if [ -f "$PIDF" ]; then
   old=$(cat "$PIDF" 2>/dev/null)
-  if pid_alive "$old" 'stabilityd\.sh'; then exit 0; fi
+  if nl_pid_alive "$old" 'stabilityd\.sh'; then exit 0; fi
 fi
 echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
-trap 'top_dns_off; stop_cell_dns; ip rule del pref 12550 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
-read_cfg
-log "started (probe=$SB_PATH_PROBE fallback=$DNS_FALLBACK)"
+trap 'stop_cell_dns 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
+log "started (probe=$SB_PATH_PROBE delay=$SB_FAILOPEN_DELAY fallback=$DNS_FALLBACK)"
 event stability_start
 
 while true; do
   read_cfg
   now=$(date +%s)
+  nl_refresh
+  nl_load_state
+
+  # 下面这些是"上一拍"写下的意图/状态（决定路径探针该期待 relay 还是 direct）。
+  P_TUN_READY=$S_TUN_READY
+  SB_UID=${S_TUN_SB_UID:-0}
+  [ -n "$SB_UID" ] || SB_UID=0
+  IFACES=$(nl_share_ifaces)
+  VIF=$(nl_tun_iface)
+  ALIAS_UP=0; nl_alias_up && ALIAS_UP=1
 
   start_cell_dns
   cell_cpu_guard
-  ensure_fallback_rule
 
-  ts_ok=0; sb_ok=0
-  tunshare_alive && ts_ok=1
-  singbox_alive && singbox_api_alive && sb_ok=1
-  [ "$ts_ok" = 1 ] || restart_tunshare
-  # sing-box 死掉时只写 fail-open 标记；20450/2001 的撤除由 tunshare 单写者完成。
+  # ---- 进程存活 ----
+  ts_ok=0; tunshare_alive && ts_ok=1
+  sb_ok=0; singbox_alive && singbox_api_alive && sb_ok=1
+  d53=0; [ "$ALIAS_UP" = 1 ] && dns5353_alive && d53=1
+  fallback_alive=0; dns_cell_alive && fallback_alive=1
 
-  # 健康时 2 秒探测；已经 down/absent 后降频到 5 秒，避免对着死隧道持续发请求。
-  probe_iv=2
-  [ "${HEALTH_STATE:-}" = "up" ] || probe_iv=5
-  if [ $((now - PROBE_TS)) -ge "$probe_iv" ]; then
-    probe_vpn
+  # ---- VPN 主动探测（健康 2s 一次；down/absent 降频 5s）----
+  probe_iv=2; [ "${HEALTH_STATE:-}" = "up" ] || probe_iv=5
+  if [ $((now - PROBE_TS)) -ge "$probe_iv" ]; then probe_vpn; fi
+  if [ "$HEALTH_STATE" != "$LAST_HEALTH" ]; then
+    event "vpn_$HEALTH_STATE"
+    log "VPN health: ${LAST_HEALTH:-unknown} → $HEALTH_STATE (${HEALTH_WHY:-})"
+    LAST_HEALTH=$HEALTH_STATE
+    [ "$HEALTH_STATE" = "down" ] && maybe_restart_proxy
   fi
-
-  d53=0
-  dns5353_dedupe
-  alias_up && dns5353_alive && d53=1
-  if [ "$d53" = 0 ] && alias_up; then
-    # 5353 的唯一所有者是 netmon；这里只请求它重启，不直补第二个实例。
-    sh "$NETMON" dns on >/dev/null 2>&1
+  if [ "$HEALTH_STATE" = "down" ]; then
+    [ "$DOWN_SINCE" = 0 ] && DOWN_SINCE=$now
+  else
+    DOWN_SINCE=0
   fi
+  down_for=0; [ "$DOWN_SINCE" -gt 0 ] && down_for=$((now - DOWN_SINCE))
 
-  need=0
-  case "${HEALTH_STATE:-}" in
-    down)
-      now=$(date +%s)
-      [ "$DOWN_SINCE" = 0 ] && DOWN_SINCE=$now
-      # Astrill/慢速隧道一次 5 秒探测失败不等于死；先保留中转，
-      # 连续 down 超过 SB_FAILOPEN_DELAY 才撤 20450，避免 PC 每几秒断一次。
-      [ $((now - DOWN_SINCE)) -ge "${SB_FAILOPEN_DELAY:-10}" ] && need=1
-      ;;
-    "") need=1 ;;
-  esac
-  [ "$ts_ok" = 0 ] || [ "$sb_ok" = 0 ] && need=1
-  need_dns=0
-  case "${HEALTH_STATE:-}" in
-    up) : ;;
-    *) need_dns=1 ;;
-  esac
-  [ "$d53" = 0 ] && alias_up && need_dns=1
-
-  # ---- DNS 主动探针：客户端实际用的 192.168.1.1:5353 能不能应答？----
-  if [ -x "$DNS_DIG" ] && [ $((now - DNS_PROBE_TS)) -ge "$DNS_PROBE_EVERY" ] && alias_up; then
+  # ---- DNS 代理：挂了就请 netmon 拉起来（唯一 owner）----
+  if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then
+    if [ $((now - LAST_DNS_ON)) -ge 3 ]; then
+      LAST_DNS_ON=$now
+      ( setsid sh "$NETMON" dns on >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+    fi
+  fi
+  # ---- DNS 主动探针：客户端实际用的 5353 能不能答对 ----
+  if [ "$ALIAS_UP" = 0 ]; then
+    DNS_PROBE_STATE=unknown; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
+  elif [ -x "$DNS_DIG" ] && [ $((now - DNS_PROBE_TS)) -ge "$DNS_PROBE_EVERY" ]; then
     DNS_PROBE_TS=$now
-    if dns_probe_answer 5353; then
+    if dns_probe_once 5353 || dns_probe_once 5353 "+tcp"; then
+      DNS_PROBE_STATE=ok
       if [ "$DNS_PROBE_FAILS" -gt 0 ] || [ "$DNS_PROBE_HINT" = 1 ]; then
-        log "DNS probe: 5353 answers again (after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT)"
-        event dns_probe_ok
+        log "DNS probe: 5353 answers correctly again ($DNS_ANSWER; after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT)"
+        event dns_probe_ok "$DNS_ANSWER"
       fi
-      DNS_PROBE_FAILS=0
-      DNS_PROBE_HINT=0
-      if [ $((now - DNS_PROBE_LAST_OK_LOG)) -ge 60 ]; then
-        DNS_PROBE_LAST_OK_LOG=$now
-        log "DNS probe ok (5353 answered, fails since last: $DNS_PROBE_OKS)"
-        DNS_PROBE_OKS=0
+      DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
+      if [ $((now - LAST_DNS_OK_LOG)) -ge 60 ]; then
+        LAST_DNS_OK_LOG=$now
+        log "DNS probe ok (5353 answered $DNS_PROBE_NAME → $DNS_ANSWER)"
       fi
     else
+      DNS_PROBE_STATE=fail
       DNS_PROBE_FAILS=$((DNS_PROBE_FAILS + 1))
       DNS_PROBE_OKS=0
-      if [ "$DNS_PROBE_FAILS" = 2 ]; then
-        log "⚠ DNS probe failed x2 ($ALIAS:5353 no answer) → restart netmon dnsmasq"
-        event dns_probe_fail
-        sh "$NETMON" dns off >/dev/null 2>&1
-        sleep 1
-        sh "$NETMON" dns on >/dev/null 2>&1
-      elif [ "$DNS_PROBE_FAILS" -ge 4 ] && [ "$DNS_PROBE_HINT" != 1 ]; then
+      if [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; then
+        LAST_DNS_RESTART=$now
+        log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → restart netmon dnsmasq (owner: netmon)"
+        event dns_probe_fail "$DNS_PROBE_NAME"
+        ( setsid sh "$NETMON" dns restart >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+      fi
+      if [ "$DNS_PROBE_FAILS" -ge "$DNS_HINT_AFTER" ] && [ "$DNS_PROBE_HINT" != 1 ]; then
         DNS_PROBE_HINT=1
-        log "⚠ DNS probe still failing after restart → client DNS to fallback $ALIAS:5354 (cellular)"
-        event dns_probe_fallback
+        log "⚠ DNS probe failed x$DNS_PROBE_FAILS → client DNS to fallback $ALIAS:$CELLPORT (cellular) until 5353 answers correctly"
+        event dns_probe_fallback "$DNS_PROBE_NAME"
       fi
     fi
-    if [ "$DNS_PROBE_HINT" = 1 ] && ! dns_probe_answer 5354; then
-      log "⚠ DNS probe: fallback 5354 also not answering"
+  fi
+  # dns_hint 也覆盖"5353 进程/端口不活"的情况（不用等 dig 失败）
+  if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then DNS_PROBE_HINT=1; fi
+  if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 1 ] && [ "$DNS_PROBE_STATE" = "ok" ]; then :; fi
+
+  # ---- 客户端路径探针 ----
+  if [ $((now - PATH_TS)) -ge "$PATH_PROBE_EVERY" ]; then probe_path; fi
+
+  # ---- VIP 探针 ----
+  if [ $((now - VIP_TS)) -ge "$VIP_PROBE_EVERY" ]; then probe_vip; fi
+
+  # ---- 决策表（纯函数）：fail_open / dns_failover / latch ----
+  dns_hint=$DNS_PROBE_HINT
+  [ "$ALIAS_UP" = 1 ] || dns_hint=0
+  out=$(sh "$DECIDE" vpn="$HEALTH_STATE" down_for="$down_for" delay="$SB_FAILOPEN_DELAY" \
+        ts_ok="$ts_ok" sb_ok="$sb_ok" dns_up="$d53" dns_hint="$dns_hint" \
+        path_fails="$PATH_FAILS" latch="$FAILOPEN_LATCH" 2>/dev/null)
+  FO=0; DNSFO=0; LATCH_NEXT=$FAILOPEN_LATCH; DNOTE=""
+  while IFS='=' read -r k v; do
+    case "$k" in
+      fail_open) FO=$v ;;
+      dns_failover) DNSFO=$v ;;
+      latch) LATCH_NEXT=$v ;;
+      note) DNOTE=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  FAILOPEN_LATCH=$LATCH_NEXT
+
+  # ---- 写 net.json（唯一 writer；schema 见 conf/schema/net.schema）----
+  state_write net \
+    vpn="$HEALTH_STATE" vpn_code="$HEALTH_CODE" vpn_fails="$FAILS" vpn_why="$HEALTH_WHY" \
+    health_ts="$HEALTH_TS" \
+    dns_probe="$DNS_PROBE_STATE" dns_fails="$DNS_PROBE_FAILS" dns_hint="$dns_hint" dns_answer="$DNS_ANSWER" dns_up="$d53" \
+    fail_open="$FO" dns_failover="$DNSFO" fallback_dns="$DNS_FALLBACK" fallback_alive="$fallback_alive" \
+    path_ok="$PATH_OK" path_why="$PATH_WHY" client_path="$CLIENT_PATH" client_src="$CLIENT_SRC" path_fails="$PATH_FAILS" \
+    vip_ok="$VIP_OK" vip_target="$VIP_TARGET" vip_checked="$VIP_TS" probe_ts="$PROBE_TS" 2>/dev/null \
+    || log "! state_write net.json failed (schema?)"
+
+  # ---- 状态变化：日志 + JSONL 事件 ----
+  if [ "$FO" != "$LAST_FAILOPEN" ]; then
+    if [ "$FO" = 1 ]; then
+      log "⚠ fail-open ON ($DNOTE; vpn=$HEALTH_STATE ts_ok=$ts_ok sb_ok=$sb_ok path=$CLIENT_PATH)"
+      event failopen_on "$DNOTE"
+    else
+      log "VPN/DNS recovered: fail-open off"
+      event failopen_off ""
     fi
+    LAST_FAILOPEN=$FO
   fi
-  [ "$DNS_PROBE_HINT" = 1 ] && need_dns=1
-
-  # Tethering 重建会覆盖 netd tether DNS；每 5 秒重放一次 DHCP option6。
-  if [ $((now - DHCPDNS_TS)) -ge 5 ]; then
-    DHCPDNS_TS=$now
-    [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
+  if [ "$DNSFO" != "$LAST_DNSFO" ]; then
+    if [ "$DNSFO" = 1 ]; then event dns_fb_on "hint=$dns_hint dns_up=$d53"; else event dns_fb_off ""; fi
+    LAST_DNSFO=$DNSFO
   fi
 
-  # VIP 固定入口：只在启用或还留有状态时运行，默认关闭不碰 iptables。
-  if [ $((now - VIP_TS)) -ge 5 ]; then
-    VIP_TS=$now
-    if grep -q '^VIP_FORWARD=1' "$CONF" 2>/dev/null || [ -f /data/local/tmp/ah_vip.state ]; then
-      [ -x "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" ensure >/dev/null 2>&1
-    fi
+  # ---- 通知 netctl 对账（它才是规则的唯一 writer）----
+  # 意图变化或每 NETCTL_EVERY 秒对一次账（防 tether 重建把链冲掉）。后台跑，不阻塞探针节拍。
+  sig="$FO|$DNSFO|$HEALTH_STATE|$fallback_alive|$d53|$ts_ok|$sb_ok|$ALIAS_UP"
+  if [ "$sig" != "$LAST_NC_SIG" ] || [ $((now - LAST_NC_TS)) -ge "$NETCTL_EVERY" ]; then
+    LAST_NC_SIG=$sig
+    LAST_NC_TS=$now
+    [ -x "$NETCTL" ] && ( sh "$NETCTL" reconcile >/dev/null 2>&1 </dev/null & ) 2>/dev/null
   fi
 
-  if [ "$need" = 1 ]; then
-    failopen_on
-  elif [ "${HEALTH_STATE:-}" = "up" ]; then
-    failopen_off
-  else
-    # absent = 没有 VPN。客户端仍应走 sb0 直连，不能每秒撤 20450/2001；
-    # 但 DNS 必须切到蜂窝兜底。只写 marker，不碰客户端策略规则。
-    if [ ! -f "$FAILOPEN" ]; then
-      printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$(cell_iface)" > "$FAILOPEN"
-      event dns_fb_on
-    fi
-  fi
-  if [ "$need_dns" = 1 ] && alias_up; then top_dns_on; else top_dns_off; fi
-
-  # 数据面/DNS 状态变化时立刻让 netmon 重载上游，不等 30 秒 tick
-  if [ "$need" != "$LAST_NEED" ]; then
-    LAST_NEED=$need
-    dns_refresh
-  fi
-
-  # 全健康时 2 秒一轮，减少 1 秒循环的常驻开销；down/absent 仍 1 秒，
-  # 不牺牲故障恢复速度。
-  if [ "${HEALTH_STATE:-}" = "up" ] && [ "$need" = 0 ] && [ "$need_dns" = 0 ]; then
+  # 全健康时 2 秒一轮；异常/DNS 兜底时 1 秒一轮，不牺牲恢复速度。
+  if [ "$HEALTH_STATE" = "up" ] && [ "$FO" = 0 ] && [ "$DNSFO" = 0 ]; then
     sleep 2
   else
     sleep 1

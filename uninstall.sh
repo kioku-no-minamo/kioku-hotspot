@@ -5,13 +5,10 @@ LOG=/data/local/tmp/auto_hotspot.log
 # 阻止 service.sh 的 daemon 父循环在卸载过程中把 daemon 再拉起来
 : > /data/local/tmp/auto_hotspot.service.stop
 
-# 1) 先停稳定性树 / netwatch / 代理保活。它们会互相拉起，
-#    如果先杀 tunshare，stabilityd 会在 1 秒内把它重新拉回来并重建规则。
-[ -f "$MODDIR/tools/stabilityd-guard.sh" ] && sh "$MODDIR/tools/stabilityd-guard.sh" stop >/dev/null 2>&1
-[ -f "$MODDIR/tools/stabilityd-super.sh" ] && sh "$MODDIR/tools/stabilityd-super.sh" stop >/dev/null 2>&1
-[ -f "$MODDIR/tools/stabilityd.sh" ] && sh "$MODDIR/tools/stabilityd.sh" stop >/dev/null 2>&1
-[ -f "$MODDIR/tools/netwatch.sh" ] && sh "$MODDIR/tools/netwatch.sh" stop >/dev/null 2>&1
-[ -f "$MODDIR/tools/proxy_keepalive.sh" ] && sh "$MODDIR/tools/proxy_keepalive.sh" stop >/dev/null 2>&1
+# 1) 先停唯一监督层：它会按顺序 TERM→KILL 并回收 daemon / tunshare / stabilityd /
+#    netwatch / connlog / proxy_keepalive / cpuwatch 所有直接子进程。
+#    （旧的 stabilityd-guard / stabilityd-super 等 stop 调用已随进程树删除。）
+[ -f "$MODDIR/tools/supervisor.sh" ] && sh "$MODDIR/tools/supervisor.sh" stop >/dev/null 2>&1
 # 恢复 DHCP option6 的 original upstream DNS
 [ -f "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" stop >/dev/null 2>&1
 [ -f "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" stop >/dev/null 2>&1
@@ -19,10 +16,9 @@ LOG=/data/local/tmp/auto_hotspot.log
 # 2) 停 daemon，再停 tunshare 与 sing-box
 if [ -f "$MODDIR/tools/killdaemon.sh" ]; then
   sh "$MODDIR/tools/killdaemon.sh" >/dev/null 2>&1
-else
-  p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
-  [ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && kill "$p" 2>/dev/null
 fi
+p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
+[ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac && kill "$p" 2>/dev/null
 p=$(cat /data/local/tmp/tunshare.pid 2>/dev/null)
 if [ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; then
   kill "$p" 2>/dev/null
@@ -37,29 +33,9 @@ for p in $(pidof sing-box 2>/dev/null); do
   case "$cmd" in *"/auto_hotspot/bin/sing-box"*|*"/tunshare/sing-box"*) kill "$p" 2>/dev/null ;; esac
 done
 
-# 4) 收 20450/2001、DNS 兜底 12550、备用 DNS 和顶层 DNAT
-while ip rule del pref 20450 2>/dev/null; do :; done
-ip route flush table 2001 2>/dev/null
-while ip rule del pref 12550 2>/dev/null; do :; done
+# 4) 先收备用 DNS 进程；netctl 管理的策略统一在最后 flush（见下方，等 netmon/vpnshare 都停了）
 p=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
 [ -n "$p" ] && kill "$p" 2>/dev/null
-iptables -w 5 -t nat -S PREROUTING 2>/dev/null \
-  | grep -F -- '--comment ahs-dns-fb' \
-  | sed 's/^-A /-D /' \
-  | while read -r line; do iptables -w 5 -t nat $line 2>/dev/null; done
-# tunshare 的 FORWARD 放行规则（带 comment；兼容旧版无注释）
-iptables -w 5 -S FORWARD 2>/dev/null \
-  | grep -F -- '--comment tunshare' \
-  | sed 's/^-A /-D /' \
-  | while read -r line; do iptables -w 5 $line 2>/dev/null; done
-iptables -w 5 -t mangle -S FORWARD 2>/dev/null \
-  | grep -F -- '--comment tunshare' \
-  | sed 's/^-A /-D /' \
-  | while read -r line; do iptables -w 5 -t mangle $line 2>/dev/null; done
-for i in wlan2 rndis0 usb0 ncm0; do
-  iptables -w 5 -D FORWARD -i "$i" -o sb0 -j ACCEPT 2>/dev/null
-  iptables -w 5 -D FORWARD -i sb0 -o "$i" -j ACCEPT 2>/dev/null
-done
 
 # 5) 通知、DNS 代理（热点还开着也必须强制停）、VPN 共享规则
 [ -f "$MODDIR/tools/notify.sh" ] && sh "$MODDIR/tools/notify.sh" off >/dev/null 2>&1
@@ -68,7 +44,20 @@ pm uninstall com.m.autohotspot >/dev/null 2>&1
 [ -f "$MODDIR/tools/netmon.sh" ] && NETMON_FORCE_STOP=1 sh "$MODDIR/tools/netmon.sh" dns off >/dev/null 2>&1
 [ -f "$MODDIR/vpnshare.sh" ] && sh "$MODDIR/vpnshare.sh" teardown >/dev/null 2>&1
 
+# 4b) 最后再 flush netctl：netmon dns off / vpnshare teardown 退出时可能触发过 reconcile，
+#     必须等它们都停了之后再收（AHCTL 链/钩子、受管 ip rule/work 2001、旧版规则一并清）。
+sleep 1
+if [ -f "$MODDIR/tools/netctl.sh" ]; then
+  sh "$MODDIR/tools/netctl.sh" flush >/dev/null 2>&1
+else
+  while ip rule del pref 20450 2>/dev/null; do :; done
+  ip route flush table 2001 2>/dev/null
+  while ip rule del pref 12550 2>/dev/null; do :; done
+fi
+
 rm -f /data/local/tmp/tunshare.failopen /data/local/tmp/vpn.health /data/local/tmp/stability.events 2>/dev/null
+rm -rf /data/local/tmp/ah_state /data/local/tmp/ah_supervisor 2>/dev/null
+rm -f /data/local/tmp/ah_supervisor.pid /data/local/tmp/ah_supervisor.lock /data/local/tmp/stabilityd.pid /data/local/tmp/netwatch.pid /data/local/tmp/auto_hotspot.vpn.off 2>/dev/null
 # 恢复模块改过的系统 SoftAP 超时（首次修改前的原值）
 if [ -f /data/local/tmp/auto_hotspot.softap_timeout ]; then
   orig=$(cat /data/local/tmp/auto_hotspot.softap_timeout 2>/dev/null | tr -d ' \r\n')

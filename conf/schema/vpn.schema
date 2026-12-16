@@ -1,0 +1,12 @@
+# vpn.json —— writer: vpnshare.sh（VPN 共享的意图 + 探测到的链路参数；规则由 netctl 计算）
+want bool
+state enum on|off|partial|absent|disabled
+tun str
+table str
+tblid str
+dns str
+ifaces str
+lans str
+cfgfp str
+mode str
+reason str

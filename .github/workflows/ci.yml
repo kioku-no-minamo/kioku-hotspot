@@ -1,0 +1,26 @@
+name: ci
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          set -e
+          for f in *.sh companion/*.sh tools/*.sh webroot/*.sh tests/*.sh tests/lib/*.sh tests/mockbin/*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              tools/ah.sh|companion/*.sh) bash -n "$f" ;;
+              *) sh -n "$f" ;;
+            esac
+          done
+
+      - name: Offline shell tests
+        run: sh tests/run.sh

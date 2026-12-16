@@ -1,0 +1,121 @@
+#!/bin/sh
+# tests/mockbin/iptables —— 离线测试用的有状态假 iptables（也充当 ip6tables / *-restore）
+# 状态：$MOCK_ROOT/ipt4/<table> 或 $MOCK_ROOT/ipt6/<table>，行格式同 `iptables -S`。
+R="${MOCK_ROOT:?MOCK_ROOT not set}"
+name=${0##*/}
+case "$name" in ip6*) FAM=6 ;; *) FAM=4 ;; esac
+case "$name" in *restore*) MODE=restore ;; *) MODE=cmd ;; esac
+D="$R/ipt$FAM"
+mkdir -p "$D" 2>/dev/null
+echo "$name $*" >> "$R/calls.log" 2>/dev/null
+
+mode_family() { :; }
+
+do_op() { # $1=dir $2=table $3=op $4=chain $5=rest...
+  local dir="$1" tab="$2" op="$3" chain="$4"; shift 4
+  local f="$dir/$tab" args="$*" nl
+  touch "$f"
+  case "$op" in
+    -N)
+      if grep -qE "^(-N|-A|-P) $chain( |\$)" "$f" 2>/dev/null; then return 1; fi
+      printf '%s\n' "-N $chain" >> "$f" ;;
+    -F)
+      grep -qE "^(-N|-A|-P) $chain( |\$)" "$f" 2>/dev/null || return 1
+      awk -v c="$chain" '!($1 == "-A" && $2 == c)' "$f" > "$f.$$" && mv -f "$f.$$" "$f" ;;
+    -X)
+      awk -v c="$chain" '!($1 == "-N" && $2 == c) && !($1 == "-A" && $2 == c)' "$f" > "$f.$$" && mv -f "$f.$$" "$f" ;;
+    -C)
+      grep -qxF -- "-A $chain $args" "$f" 2>/dev/null ;;
+    -A)
+      printf '%s\n' "-A $chain $args" >> "$f" ;;
+    -I)
+      local pos=1
+      case "${1:-}" in ''|*[!0-9]*) ;; *) pos="$1"; shift ;; esac
+      nl="-A $chain $*"
+      awk -v c="$chain" -v pos="$pos" -v nl="$nl" '
+        BEGIN { ins = 0; cnt = 0 }
+        { if (!ins && $1 == "-A" && $2 == c) { cnt++; if (cnt == pos) { print nl; ins = 1 } } print }
+        END { if (!ins) print nl }' "$f" > "$f.$$" && mv -f "$f.$$" "$f" ;;
+    -D)
+      local pos="" target=""
+      case "${1:-}" in ''|*[!0-9]*) target="-A $chain $args" ;; *) pos="$1" ;; esac
+      if [ -n "$pos" ]; then
+        awk -v c="$chain" -v pos="$pos" '
+          BEGIN { cnt = 0; done = 0 }
+          { if (!done && $1 == "-A" && $2 == c) { cnt++; if (cnt == pos) { done = 1; next } } print }
+          END { exit done ? 0 : 2 }' "$f" > "$f.$$" || { rm -f "$f.$$"; return 2; }
+        mv -f "$f.$$" "$f"
+      else
+        awk -v t="$target" '
+          BEGIN { done = 0 }
+          { if (!done && $0 == t) { done = 1; next } print }
+          END { exit done ? 0 : 2 }' "$f" > "$f.$$" || { rm -f "$f.$$"; return 2; }
+        mv -f "$f.$$" "$f"
+      fi ;;
+    *) return 2 ;;
+  esac
+}
+
+if [ "$MODE" = "restore" ]; then
+  TEST=0
+  for a in "$@"; do [ "$a" = "--test" ] && TEST=1; done
+  TMPD="$D.restore.$$"
+  rm -rf "$TMPD"; cp -R "$D" "$TMPD" 2>/dev/null || mkdir -p "$TMPD"
+  tab=""; rc=0
+  while IFS= read -r line; do
+    case "$line" in
+      ''|\#*) continue ;;
+      COMMIT) tab=""; continue ;;
+      \**) tab=${line#\*}; continue ;;
+    esac
+    [ -n "$tab" ] || { rc=1; break; }
+    set -- $line
+    op="$1"; chain="$2"
+    case "$op" in
+      -F) shift 2; do_op "$TMPD" "$tab" -F "$chain" || rc=1 ;;
+      -N) shift 2; do_op "$TMPD" "$tab" -N "$chain" || rc=1 ;;
+      -A) shift 2; do_op "$TMPD" "$tab" -A "$chain" "$@" || rc=1 ;;
+      -I) shift 2; do_op "$TMPD" "$tab" -I "$chain" "$@" || rc=1 ;;
+      -D) shift 2; do_op "$TMPD" "$tab" -D "$chain" "$@" || rc=1 ;;
+      *) rc=1 ;;
+    esac
+    [ "$rc" = 0 ] || break
+  done
+  if [ "$TEST" = "1" ]; then rm -rf "$TMPD"; exit $rc; fi
+  if [ "$rc" != 0 ]; then rm -rf "$TMPD"; exit $rc; fi
+  rm -rf "$D"; mv "$TMPD" "$D"
+  exit 0
+fi
+
+# 命令模式：解析 -w N / -t TABLE
+TABLE=filter
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -w) shift 2 ;;
+    -t) TABLE="$2"; shift 2 ;;
+    -4|-6) shift ;;
+    *) break ;;
+  esac
+done
+op="${1:-}"; [ $# -gt 0 ] && shift
+chain="${1:-}"; [ $# -gt 0 ] && shift
+case "$op" in
+  -S)
+    if [ -n "$chain" ]; then
+      f="$D/$TABLE"; touch "$f"
+      awk -v c="$chain" '
+        ($1 == "-P" && $2 == c) || ($1 == "-N" && $2 == c) || ($1 == "-A" && $2 == c)' "$f"
+      # 不存在的链：真实 iptables 会报错
+      if [ -z "$(awk -v c="$chain" '($1 == "-P" && $2 == c) || ($1 == "-N" && $2 == c)' "$f")" ]; then exit 1; fi
+    else
+      cat "$D/$TABLE" 2>/dev/null
+    fi ;;
+  -N|-F|-X|-A|-I|-D|-C)
+    do_op "$D" "$TABLE" "$op" "$chain" "$@"
+    exit $? ;;
+  -L)
+    cat "$D/$TABLE" 2>/dev/null ;;
+  *)
+    echo "mock iptables: unsupported: $op" >&2; exit 1 ;;
+esac
+exit 0

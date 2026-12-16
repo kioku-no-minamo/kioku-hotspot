@@ -21,6 +21,17 @@ ZIP="$DIST/$( [ "$ID" = auto_hotspot ] && echo kioku-hotspot || echo "$ID" )-v${
 
 h256() { sha256sum "$1" | cut -d' ' -f1; }
 
+# 发布 buildId：与 manifest.sh 默认规则一致（versionCode-UTC-git短sha）。
+# 显式传入的 BUILD_ID 优先（package.sh -> manifest.sh 原样写入暂存区）。
+if [ -z "${BUILD_ID:-}" ]; then
+  _vc=$(sed -n 's/^versionCode=//p' "$ROOT/module.prop" | head -1 | tr -d '\r')
+  [ -n "$_vc" ] || _vc=dev
+  _gitsha=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null | tr -d '\r\n')
+  [ -n "$_gitsha" ] || _gitsha=nogit
+  BUILD_ID="${_vc}-$(date -u +%Y%m%dT%H%M%SZ)-${_gitsha}"
+fi
+export BUILD_ID
+
 mkdir -p "$DIST" || exit 1
 
 # ---- 1. 二进制 ----------------------------------------------------------
@@ -43,6 +54,7 @@ sh "$ROOT/tools/package.sh" "$ZIP" || exit 1
 LIST=$(unzip -Z1 "$ZIP" 2>/dev/null)
 fail() { echo "!! $1" >&2; exit 1; }
 for need in bin/sing-box tunshare.sh conf/singbox.json \
+            manifest.sha256 manifest.id tools/manifest.sh tools/state.sh conf/schema/integrity.schema \
             LICENSES/GPL-3.0.txt LICENSES/sing-box.txt THIRD-PARTY.md; do
   echo "$LIST" | grep -qx "$need" || fail "zip 里缺少 $need"
 done
@@ -51,11 +63,28 @@ for bad in config.conf clients.allow; do
 done
 echo "$LIST" | grep -qE '\.(jks|keystore)$' && fail "zip 里混入了签名密钥"
 
+# buildId 必须在 zip 的 module.prop / manifest.id 中一致，且不是占位 dev
+ZIP_BUILD=$(unzip -p "$ZIP" module.prop 2>/dev/null | sed -n 's/^buildId=//p' | head -1 | tr -d '\r')
+[ -n "$ZIP_BUILD" ] && [ "$ZIP_BUILD" != dev ] || fail "zip 的 module.prop 没有有效 buildId"
+[ "$ZIP_BUILD" = "$BUILD_ID" ] || fail "zip buildId ($ZIP_BUILD) 与本次构建 BUILD_ID ($BUILD_ID) 不一致"
+ID_BUILD=$(unzip -p "$ZIP" manifest.id 2>/dev/null | head -1 | tr -d '\r')
+[ "$ID_BUILD" = "$ZIP_BUILD" ] || fail "manifest.id ($ID_BUILD) 与 module.prop buildId ($ZIP_BUILD) 不一致"
+
+# 解压到临时目录，用包内工具自校验 manifest（离线，AH_STATE_DIR 用临时目录）
+VDIR=$(mktemp -d 2>/dev/null) || fail "无法创建临时校验目录"
+trap 'rm -rf "$VDIR"' EXIT INT TERM
+unzip -q "$ZIP" -d "$VDIR" || fail "无法解压 zip 做 manifest 校验"
+if ! AH_STATE_DIR="$VDIR/.ah_state" sh "$VDIR/tools/manifest.sh" verify --root "$VDIR" >/dev/null 2>&1; then
+  fail "解压后的文件与 manifest.sha256 不一致"
+fi
+echo "- 发布指纹：buildId=$ZIP_BUILD，manifest.sha256 自校验通过"
+
 # ---- 4. 校验和 ----------------------------------------------------------
 SB_SHA=$(h256 "$BIN")
 ZIP_SHA=$(h256 "$ZIP")
 {
   echo "# $(basename "$ZIP")   构建于 $(date '+%Y-%m-%d %H:%M:%S')"
+  echo "# buildId: $ZIP_BUILD"
   echo "# sing-box v${SB_VER} (linux-arm64-musl, 未修改) © nekohasekai, GPL-3.0-or-later"
   echo "$ZIP_SHA  $(basename "$ZIP")"
   echo "$SB_SHA  bin/sing-box"
@@ -70,6 +99,7 @@ cat <<BLURB
 本 release 内含 sing-box v${SB_VER}（GPL-3.0-or-later，© nekohasekai），
 为**未经修改**的官方 linux-arm64-musl 静态构建，仅以独立进程方式调用（聚合分发）。
 
+· buildId：${ZIP_BUILD}
 · 源码：https://github.com/SagerNet/sing-box/tree/v${SB_VER}
 · 源码归档：https://github.com/SagerNet/sing-box/archive/refs/tags/v${SB_VER}.tar.gz
 · 许可证：LICENSES/GPL-3.0.txt、LICENSES/sing-box.txt

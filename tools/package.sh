@@ -80,6 +80,18 @@ if ! grep -q 'assets/' "$STAGE/webroot/index.html" 2>/dev/null; then
   echo "! 警告：webroot/index.html 里没有 assets/ 引用，可能是旧的单文件版界面" >&2
 fi
 
+# ---- 发布指纹：buildId + manifest（只写暂存区；绝不改仓库的 module.prop）----
+# manifest.sh generate 会：替换暂存区 module.prop 的 buildId=、写 manifest.id、
+# 并给除可变/私有文件外的所有暂存文件生成 manifest.sha256（zip 根目录）。
+[ -f "$ROOT/tools/manifest.sh" ] || { echo "!! 缺少 tools/manifest.sh" >&2; exit 1; }
+sh "$ROOT/tools/manifest.sh" generate "$STAGE" || { echo "!! 生成 buildId/manifest 失败" >&2; exit 1; }
+BUILD_ID=$(sed -n 's/^buildId=//p' "$STAGE/module.prop" 2>/dev/null | head -1)
+[ -n "$BUILD_ID" ] || { echo "!! 暂存区 module.prop 没有 buildId" >&2; exit 1; }
+if grep -Eq '  (config\.conf|clients\.allow|portfwd\.conf|rules\.tsv|demo\.conf|manifest\.sha256|manifest\.id)$' "$STAGE/manifest.sha256" 2>/dev/null; then
+  echo "!! manifest.sha256 里混入了可变/私有/生成文件" >&2
+  exit 1
+fi
+
 # ---- 打包 ---------------------------------------------------------------
 rm -f "$OUT"
 ( cd "$STAGE" && zip -rq9 "$OUT" . ) || { echo "!! 打包失败" >&2; exit 1; }
@@ -88,6 +100,7 @@ COUNT=$(unzip -l "$OUT" 2>/dev/null | tail -1 | awk '{print $2}')
 SIZE=$(wc -c < "$OUT" | tr -d ' ')
 echo "- 完成：$OUT"
 echo "- 模块：$ID  $VER"
+echo "- 构建：buildId=$BUILD_ID  manifest.sha256（$(wc -l < "$STAGE/manifest.sha256" | tr -d ' ') 个文件）"
 echo "- 内容：${COUNT:-?} 个文件，$SIZE 字节"
 echo "- 已排除：config.conf / clients.allow / *.jks / *.keystore / src / webui / legacy / backups / dist"
 echo "- 刷入：su -c '/data/adb/ksu/bin/ksud module install $OUT'"

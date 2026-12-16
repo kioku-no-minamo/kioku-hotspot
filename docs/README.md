@@ -23,6 +23,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 | **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
+| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) |
 
 ## 全部文档
 
@@ -50,6 +51,8 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 20 | [VIP 固定入口](20-vip.md) | VIP 是什么、DNAT + 反向 SNAT 怎么走、`.2` 偶发不通的排查 |
 | 26 | [BLE 信标（位置条件的 OR 分支）](26-beacon.md) | BEACON_* 配置、GetBeacon 扫描器（app_process + BluetoothServiceManager 补初始化）、daemon 的 check_beacon / check_location、日志与边界 |
 | 27 | **[架构审计与交接（2026-12-16）](27-architecture-audit-2026-12-16.md)** | 两天事故后的架构问题清单（P0/P1/P2）+ 建议整改顺序 + 交接（设备/IP、日志、坑、遗留项） |
+| 28 | **[网络策略所有权与单一写入者（netctl）](28-net-policy-ownership.md)** | 所有权矩阵、`tools/netctl.sh` 设计、状态 JSON/决策表、客户端探针、部署与回滚 |
+| 29 | **[架构整改记录（2026-12-17）](29-rectification-2026-12-17.md)** | 按 docs/27 逐项落地：改了什么、验证结果、未做的与下一步 |
 | 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
 | 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |

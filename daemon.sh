@@ -7,6 +7,8 @@ export PATH
 # 自动热点守护：充电+电量+温度+位置 条件满足时开启热点
 MODDIR=${0%/*}
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+# 结构化状态/事件（tools/state.sh，写 daemon.json 与 events-*.jsonl）
+[ -f "$MODDIR/tools/state.sh" ] && . "$MODDIR/tools/state.sh" 2>/dev/null
 # 防御：配置缺失/旧版没有这些键时不能让 sleep "" 变成忙循环。
 : "${POLL_INTERVAL:=30}"
 case "${POLL_INTERVAL:-30}" in ''|*[!0-9]*|0) POLL_INTERVAL=30 ;; esac
@@ -31,15 +33,8 @@ STATE_DIR=/data/local/tmp/auto_hotspot.state      # 每组上次状态键（日�
 LASTFIX=/data/local/tmp/auto_hotspot.lastfix      # "ts lat lon"
 DIEHIST=/data/local/tmp/auto_hotspot.diehist      # "ts die_temp" 滑动窗口
 TETHER_SH=/data/local/tmp/tether.sh               # TetheringManager 启停器（uid 1000）
-TUNSHARE_SH="$MODDIR/tunshare.sh"                 # 热点/USB 中转守护
-TUNSHARE_PID=/data/local/tmp/tunshare.pid
-PROXY_KA_SH="$MODDIR/tools/proxy_keepalive.sh"    # 代理应用保活（默认关闭）
-CONNLOG_SH="$MODDIR/tools/connlog.sh"             # 最近的连接记录（只读采集）
-PROXY_KA_PID=/data/local/tmp/auto_hotspot.proxyka.pid
-STABILITY_SH="$MODDIR/tools/stabilityd-guard.sh"    # 1.55/1.56 稳定性进程树父监督
 DHCPDNS_SH="$MODDIR/tools/dhcpdns.sh"             # DHCP option6 DNS 下发
 VIP_SH="$MODDIR/tools/vipmap.sh"                  # VIP 固定入口（默认关闭）
-STABILITY_PID=/data/local/tmp/stabilityd.guard.pid
 ALIAS_STATE=/data/local/tmp/auto_hotspot.alias    # 上次添加的别名地址
 ALIAS_SKIP=/data/local/tmp/auto_hotspot.alias.skip # 别名因网段冲突被跳过（日志去重）
 AP_MAC_STATE=/data/local/tmp/auto_hotspot.apmac   # 上次钉住的 AP MAC（免得每轮 dumpsys wifi）
@@ -49,15 +44,53 @@ SUSPEND_FILE=/data/local/tmp/auto_hotspot.suspend # 空闲关闭后的挂起标�
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
 
-# 按"组"去重写日志：charge / temp / geo / act 各自独立，只在变化时输出
+# 按"组"去重写日志：charge / temp / geo / act 各自独立，只在变化时输出。
+# 每个组最近一条完整日志行存到 $STATE_DIR/<grp>.msg，供 daemon.json 快照使用；
+# 六个主判定组变化时立即刷新状态（write_daemon_state 只读 .msg，不回调 log_group）。
 log_group() {
-  local grp="$1" key="$2" msg="$3" f
+  local grp="$1" key="$2" msg="$3" f line
   [ -z "$grp" ] && return 0
   mkdir -p "$STATE_DIR" 2>/dev/null
   f="$STATE_DIR/$grp"
-  [ "$(cat "$f" 2>/dev/null)" = "$key" ] && return 0
+  if [ "$(cat "$f" 2>/dev/null)" = "$key" ]; then
+    # 旧版升级后只有 key 文件没有 .msg：静默补一次状态，不重复写主日志
+    if [ ! -f "$f.msg" ]; then
+      line="[$(date '+%m-%d %H:%M:%S')] $msg"
+      printf '%s' "$line" > "$f.msg" 2>/dev/null
+      case "$grp" in
+        charge|temp|geo|act|air|beacon) write_daemon_state ;;
+      esac
+    fi
+    return 0
+  fi
   printf '%s' "$key" > "$f"
-  log "$msg"
+  line="[$(date '+%m-%d %H:%M:%S')] $msg"
+  printf '%s\n' "$line" >> "$LOG"
+  printf '%s' "$line" > "$f.msg" 2>/dev/null
+  case "$grp" in
+    charge|temp|geo|act|air|beacon) write_daemon_state ;;
+  esac
+}
+
+# 结构化结论快照：conf/schema/daemon.schema 的精确字段（state.sh 校验后原子写）。
+# 只读 $STATE_DIR/*.msg 与标记文件，不写日志、不调用 log_group（避免递归）。
+write_daemon_state() {
+  command -v state_write >/dev/null 2>&1 || return 0
+  local c t g a air b force owned ifc up now
+  c=$(cat "$STATE_DIR/charge.msg" 2>/dev/null)
+  t=$(cat "$STATE_DIR/temp.msg" 2>/dev/null)
+  g=$(cat "$STATE_DIR/geo.msg" 2>/dev/null)
+  a=$(cat "$STATE_DIR/act.msg" 2>/dev/null)
+  air=$(cat "$STATE_DIR/air.msg" 2>/dev/null)
+  b=$(cat "$STATE_DIR/beacon.msg" 2>/dev/null)
+  [ -f "$FORCE_FILE" ] && force=1 || force=0
+  [ -f "$OWNED" ] && owned=1 || owned=0
+  ifc=$(ap_iface)
+  [ -n "$ifc" ] && up=1 || up=0
+  now=$(date +%s)
+  state_write daemon charge="$c" temp="$t" geo="$g" act="$a" air="$air" beacon="$b" \
+    force="$force" owned="$owned" ap_iface="$ifc" ap_up="$up" updated="$now" >/dev/null 2>&1
+  return 0
 }
 
 # 阈值项「关掉」的约定：留空 或 0（或负数）= 这一项不参与判定。
@@ -287,74 +320,7 @@ softap_no_idle_off() {
   esac
 }
 
-# tunshare 自己也是一个守护进程，被杀/崩溃后没人拉起；规则会残留，
-# 客户端一直往死 sb0 送包。这里做最外层的存活检查：进程不在就先撤
-# 20450/2001（客户端回直连），再重新拉起。
-tunshare_guard() {
-  [ -x "$TUNSHARE_SH" ] || return 0
-  local p
-  p=$(cat "$TUNSHARE_PID" 2>/dev/null)
-  if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; then
-    return 0
-  fi
-  if case "$(ip rule 2>/dev/null)" in *"20450:"*) true;; *) false;; esac; then
-    while ip rule del pref 20450 2>/dev/null; do :; done
-    ip route flush table 2001 2>/dev/null
-    # tunshare 不在时 20500 可能还指向 tun0；Astrill 会丢弃无 uid 的转发包，
-    # 留着它就是死路。先撤掉，让客户端回系统 tethering 直连。
-    while ip rule del pref 20500 2>/dev/null; do :; done
-    log "⚠ tunshare is not running; withdrew 20450/2001/20500 (clients go direct)"
-  fi
-  rm -f "$TUNSHARE_PID"
-  setsid "$TUNSHARE_SH" </dev/null >/dev/null 2>&1 &
-  log "· tunshare daemon respawned"
-}
-
-# 代理保活是独立的 5 秒循环；daemon 只负责在开启时把它拉起来/崩溃后补拉。
-proxyka_guard() {
-  local on p
-  # 配置可能在 WebUI 保存后变化，daemon 的变量是启动时读的；这里现读文件，
-  # 让开启保活最多等一个 daemon 轮询周期即可生效（不用重启守护）。
-  on=$(sed -n 's/^PROXY_KEEPALIVE=//p' "$MODDIR/config.conf" 2>/dev/null | tail -1 | tr -d ' \r')
-  [ "$on" = "1" ] || return 0
-  [ -x "$PROXY_KA_SH" ] || return 0
-  p=$(cat "$PROXY_KA_PID" 2>/dev/null)
-  if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"proxy_keepalive"*) true;; *) false;; esac; then
-    return 0
-  fi
-  setsid "$PROXY_KA_SH" </dev/null >/dev/null 2>&1 &
-  log "· proxy keep-alive daemon started"
-}
-
-stabilityd_guard() {
-  [ -x "$STABILITY_SH" ] || return 0
-  local p
-  p=$(cat "$STABILITY_PID" 2>/dev/null)
-  if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"stabilityd-guard"*) true;; *) false;; esac; then
-    return 0
-  fi
-  setsid "$STABILITY_SH" </dev/null >/dev/null 2>&1 &
-  log "· stabilityd parent supervisor started"
-}
-
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
-
-# 连接记录采集（只读，来自 sing-box 的 Clash API）。没有中转就没有数据源，
-# 所以只是保证它在跑；采集器自己会判断 sb0 在不在。
-connlog_guard() {
-  [ -x "$CONNLOG_SH" ] || return 0
-  local p
-  p=$(cat /data/local/tmp/ah_conn/connlog.pid 2>/dev/null)
-  if [ -n "$p" ] && [ -d "/proc/$p" ] \
-     && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"connlog"*) true;; *) false;; esac; then
-    return 0
-  fi
-  setsid "$CONNLOG_SH" start </dev/null >/dev/null 2>&1 &
-  log "· connection recorder started"
-}
 
 # Android 的 SoftAP 默认是 NON_PERSISTENT 随机 MAC（MacRandomizationSetting=2）：
 # 每开一次热点 AP 接口就换一张脸，而别名地址钉在这张脸上 —— 客户端眼里就是
@@ -1234,7 +1200,7 @@ airplane_restore() {
 airplane_guard() {
   if [ "${AIRPLANE_GUARD:-1}" != "1" ] || ! airplane_on; then
     # 清掉去重状态，下次进入飞行模式能重新记一行
-    [ -f "$STATE_DIR/air" ] && rm -f "$STATE_DIR/air"
+    [ -f "$STATE_DIR/air" ] && rm -f "$STATE_DIR/air" "$STATE_DIR/air.msg"
     airplane_restore
     return 1
   fi
@@ -1302,10 +1268,9 @@ softap_no_idle_off
 # 守护自己低 oom 优先级：厂商清理/内存压力时别先被杀
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 
-proxyka_guard
-stabilityd_guard
 dhcp_dns_guard
 vip_guard
+write_daemon_state
 
 [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
 
@@ -1316,16 +1281,16 @@ while true; do
   # 日志轮转每轮都查一次：只在启动时查的话，长跑期间永远不会触发
   # （旧版按 1200 行也是启动时一次，所以那份日志里一直躺着几个月前的行）。
   log_rotate
+  # 每轮都刷新结构化结论快照；主判定组变化时 log_group 会立即写一次。
+  write_daemon_state
   # ---------- 飞行模式守护：优先级最高，连强制模式也让位 ----------
   if airplane_guard; then
     fail_count=0
+    write_daemon_state
     poll_sleep
     continue
   fi
 
-  proxyka_guard
-stabilityd_guard
-  connlog_guard
   dhcp_dns_guard
   vip_guard
 
@@ -1333,7 +1298,6 @@ stabilityd_guard
   if [ -f "$FORCE_FILE" ]; then
     fail_count=0
     softap_no_idle_off
-    tunshare_guard
     log_group act "force" "· force mode (ignoring charge/temperature/location conditions)"
     ensure_wifi_on
     if is_hotspot_on; then
@@ -1358,12 +1322,10 @@ stabilityd_guard
   stats_tick
   netmon_tick
     i=$((i+1))
+    write_daemon_state
     poll_sleep
     continue
   fi
-
-  # ---------- 非强制模式也要保证 tunshare 活着 ----------
-  tunshare_guard
 
   # ---------- 空闲自动关闭后的挂起 ----------
   # 只有"拔掉充电器"才解除：下次插上算新的一次使用，会重新尝试开热点
@@ -1377,6 +1339,7 @@ stabilityd_guard
         if is_hotspot_on && [ -f "$OWNED" ]; then disable_hotspot; fi
         log_group act "suspend" "· idle-off suspended, waiting for the charger to be removed"
         stats_tick; netmon_tick
+        write_daemon_state
         poll_sleep
         continue
         ;;
@@ -1471,5 +1434,6 @@ stabilityd_guard
     log "· heartbeat #${i}: conditions=${ok} hotspot=${hs} battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)%"
   fi
 
+  write_daemon_state
   poll_sleep
 done

@@ -99,6 +99,46 @@ if [ ! -f "$MODPATH/config.conf" ]; then
   fi
 fi
 
+# ---- 发布完整性：记录本次安装的 manifest 期望摘要（外部 witness）----------
+# buildId / manifest.id / manifest.sha256 由 package.sh 只在暂存区生成；PRESERVE 里
+# 没有它们，所以安装完成后仍在 $MODPATH，保持原样（不要在这里重写 manifest）。
+# witness 位于模块目录之外：整目录被 KernelSU 换回旧版时，旧 manifest 的摘要仍对不上
+# 这份基线；manifest.sh verify 会报 ok=0（witness_mismatch）。
+if [ -f "$MODPATH/manifest.sha256" ]; then
+  _mf_first=$(awk 'NF && $0 !~ /^[[:space:]]*#/ {print $1; exit}' "$MODPATH/manifest.sha256" 2>/dev/null | tr -d '\r')
+  _mf_cmd=""
+  case "${#_mf_first}" in
+    64) command -v sha256sum >/dev/null 2>&1 && _mf_cmd=sha256sum ;;
+    32) command -v md5sum >/dev/null 2>&1 && _mf_cmd=md5sum ;;
+  esac
+  if [ -n "$_mf_cmd" ]; then
+    _mf_sha=$($_mf_cmd "$MODPATH/manifest.sha256" 2>/dev/null | awk '{print $1}')
+    if [ -n "$_mf_sha" ]; then
+      _mf_state=${AH_STATE_DIR:-/data/local/tmp/ah_state}
+      mkdir -p "$_mf_state" 2>/dev/null
+      if printf '%s\n' "$_mf_sha" > "$_mf_state/manifest.expected.$$" 2>/dev/null \
+         && mv -f "$_mf_state/manifest.expected.$$" "$_mf_state/manifest.expected" 2>/dev/null; then
+        chmod 644 "$_mf_state/manifest.expected" 2>/dev/null
+        ui_print "- 已记录发布指纹 buildId=$(sed -n 's/^buildId=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
+      else
+        rm -f "$_mf_state/manifest.expected.$$" 2>/dev/null
+        ui_print "! 记录 manifest witness 失败；启动校验首次通过后会自行建立基线"
+      fi
+      if [ -f "$MODPATH/tools/manifest.sh" ] && [ -f "$MODPATH/tools/state.sh" ]; then
+        if sh "$MODPATH/tools/manifest.sh" verify --root "$MODPATH" >/dev/null 2>&1; then
+          ui_print "- manifest 校验通过"
+        else
+          ui_print "! manifest 校验未通过（详见 $_mf_state/integrity.json）"
+        fi
+      fi
+    else
+      ui_print "! manifest.sha256 摘要计算失败，跳过安装期校验"
+    fi
+  else
+    ui_print "! 没有 sha256sum/md5sum，跳过安装期 manifest 校验"
+  fi
+fi
+
 APK="$MODPATH/companion/AutoHotspot.apk"
 PKG=com.m.autohotspot
 

@@ -1,0 +1,171 @@
+#!/bin/sh
+# tests/mockbin/ip —— 离线测试用的有状态假 ip（只实现 netlib/netctl/vpnshare 用到的子集）
+# 状态放在 $MOCK_ROOT：links / addrs / routes_all / routes_kernel / rules4 / rules6 /
+#                     route_2001 / rt_tables / neigh / calls.log
+R="${MOCK_ROOT:?MOCK_ROOT not set}"
+[ -d "$R" ] || { echo "mock ip: MOCK_ROOT missing" >&2; exit 1; }
+echo "ip $*" >> "$R/calls.log" 2>/dev/null
+
+# 全局选项
+FAM=4
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -4) FAM=4; shift ;;
+    -6) FAM=6; shift ;;
+    -o|-n) shift ;;
+    -w) shift 2 ;;
+    *) break ;;
+  esac
+done
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+
+# rt_tables 映射：数字→名字
+id2name() {
+  [ -f "$R/rt_tables" ] || return 0
+  awk -v id="$1" '$1 == id { print $2; exit }' "$R/rt_tables"
+}
+name2id() {
+  [ -f "$R/rt_tables" ] || return 0
+  awk -v n="$1" '$2 == n { print $1; exit }' "$R/rt_tables"
+}
+
+# 把 lookup 的数字表号还原成 rt_tables 里的名字（真实 ip 的显示行为）
+display_spec() {
+  awk -v rt="$R/rt_tables" '
+    BEGIN { while ((getline l < rt) > 0) { n = split(l, a, /[ \t]+/); if (n >= 2) nm[a[1]] = a[2] } }
+    {
+      out = ""
+      for (i = 1; i <= NF; i++) {
+        v = $i
+        if (i > 1 && $(i - 1) == "lookup" && (v in nm)) v = nm[v]
+        out = out (out == "" ? "" : " ") v
+      }
+      print out
+    }' 
+}
+
+case "$cmd" in
+  link)
+    if [ "${1:-}" = "show" ] && [ -n "${2:-}" ]; then
+      grep -qE "^[0-9]+: $2[@:>]" "$R/links" 2>/dev/null
+      exit $?
+    fi
+    cat "$R/links" 2>/dev/null
+    ;;
+  addr)
+    # ip -4 addr show [dev X]
+    if [ "${1:-}" = "show" ] && [ "${2:-}" = "dev" ] && [ -n "${3:-}" ]; then
+      grep -E " dev $3( |\$)" "$R/addrs" 2>/dev/null
+    else
+      cat "$R/addrs" 2>/dev/null
+    fi
+    ;;
+  route)
+    case "${1:-show}" in
+      show)
+        shift || true
+        if [ "${1:-}" = "table" ] && [ -n "${2:-}" ]; then
+          t="$2"
+          if [ "$t" = "all" ]; then cat "$R/routes_all" 2>/dev/null
+          elif [ "$t" = "2001" ]; then cat "$R/route_2001" 2>/dev/null
+          elif [ -f "$R/route_$t" ]; then cat "$R/route_$t" 2>/dev/null
+          else grep -E " table $t( |\$)" "$R/routes_all" 2>/dev/null; fi
+        elif [ "${1:-}" = "dev" ] && [ -n "${2:-}" ]; then
+          grep -E " dev $2( |\$)" "$R/routes_kernel" 2>/dev/null
+        else
+          cat "$R/routes_all" 2>/dev/null
+        fi
+        ;;
+      replace)
+        # route replace table 2001 DEST dev DEV
+        shift
+        t=""; dest=""; dev=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            table) t="$2"; shift 2 ;;
+            dev) dev="$2"; shift 2 ;;
+            *) [ -z "$dest" ] && dest="$1"; shift ;;
+          esac
+        done
+        f="$R/route_${t:-main}"
+        touch "$f"
+        line="$dest dev $dev scope link"
+        if grep -qE "^$dest dev " "$f" 2>/dev/null; then
+          awk -v d="$dest" -v l="$line" '$1 == d { print l; next } { print }' "$f" > "$f.$$" && mv -f "$f.$$" "$f"
+        else
+          printf '%s\n' "$line" >> "$f"
+        fi
+        ;;
+      flush)
+        shift; shift || true
+        t="${1:-}"; [ "$t" = "table" ] && t="${2:-}"
+        : > "$R/route_${t:-main}"
+        ;;
+      get)
+        # ip route get 1.1.1.1 from SRC iif IF
+        shift
+        dst="$1"; src=""; iif=""
+        while [ $# -gt 0 ]; do
+          case "$1" in from) src="$2"; shift 2 ;; iif) iif="$2"; shift 2 ;; *) shift ;; esac
+        done
+        if [ -n "$iif" ] && grep -qE "^20450:.*iif $iif .*lookup 2001" "$R/rules4" 2>/dev/null \
+           && grep -q ' dev sb0' "$R/route_2001" 2>/dev/null; then
+          echo "$dst from ${src:-0.0.0.0} dev sb0 table 2001"
+          echo "    cache iif $iif"
+          exit 0
+        fi
+        if [ -n "$iif" ]; then
+          spec=$(grep -E "^20500:.*iif $iif " "$R/rules4" 2>/dev/null | head -1 | sed 's/.*lookup //')
+          if [ -n "$spec" ]; then
+            dev=$(awk -v t="$spec" '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i+1); exit } }' "$R/routes_all" 2>/dev/null)
+            echo "$dst from ${src:-0.0.0.0} dev ${dev:-rmnet_data1} table $spec"
+            exit 0
+          fi
+        fi
+        dev=$(awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i+1); exit } }' "$R/routes_all" 2>/dev/null)
+        echo "$dst from ${src:-0.0.0.0} dev ${dev:-rmnet_data1}"
+        ;;
+    esac
+    ;;
+  rule)
+    RF="$R/rules4"; [ "$FAM" = "6" ] && RF="$R/rules6"
+    sub="${1:-show}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+      show)
+        if [ "${1:-}" = "pref" ] && [ -n "${2:-}" ]; then grep -E "^$2:" "$RF" 2>/dev/null; else cat "$RF" 2>/dev/null; fi
+        ;;
+      add)
+        pref=""; spec=""
+        if [ "${1:-}" = "pref" ]; then pref="$2"; shift 2; fi
+        spec="$*"
+        [ -n "$pref" ] || exit 1
+        spec=$(printf '%s\n' "$spec" | display_spec)
+        # 按 pref 数字排序插入
+        {
+          cat "$RF" 2>/dev/null
+          printf '%s:\t%s \n' "$pref" "$spec"
+        } | awk -F: '
+          NF >= 2 { p = $1 + 0; line = $0; sub(/^[0-9]+:[ \t]*/, "", line); print p "\t" line }
+        ' | sort -t"$(printf '\t')" -k1,1n -s | while IFS="$(printf '\t')" read -r p s; do printf '%s:\t%s\n' "$p" "$s"; done > "$R/.rules.$$"
+        mv -f "$R/.rules.$$" "$RF"
+        ;;
+      del)
+        pref=""
+        if [ "${1:-}" = "pref" ]; then pref="$2"; shift 2; fi
+        [ -n "$pref" ] || exit 1
+        awk -v p="$pref" 'index($0, p ":") == 1 { if (!done) { done = 1; next } } { print }' "$RF" > "$R/.rules.$$"
+        # 若文件没变化，说明没有该 pref；真实 ip 会报错
+        if cmp -s "$RF" "$R/.rules.$$" 2>/dev/null; then rm -f "$R/.rules.$$"; exit 2; fi
+        mv -f "$R/.rules.$$" "$RF"
+        ;;
+    esac
+    ;;
+  neigh)
+    if [ "${1:-show}" = "show" ]; then cat "$R/neigh" 2>/dev/null; else cat "$R/neigh" 2>/dev/null; fi
+    ;;
+  *)
+    echo "mock ip: unsupported: $cmd $*" >&2
+    exit 1
+    ;;
+esac
+exit 0

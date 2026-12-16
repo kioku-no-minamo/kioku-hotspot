@@ -1,0 +1,8 @@
+# dns.json —— writer: netmon.sh（5353 本机 DNS 代理的实际状态；DNAT 由 netctl 按它计算）
+proxy_alive bool
+addr str
+port str
+upstream str
+iface str
+split_count uint
+state enum on|off|starting|stopped

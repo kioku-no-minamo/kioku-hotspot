@@ -1,6 +1,9 @@
 # 技术要点与踩坑
 
 > [← 返回 README](../README.md) [← 日常操作](03-operations.md) [重新编译组件 →](05-build.md)
+>
+> 2026-12-17：部分实现细节（`tunshare.failopen`/`vpn.health`/`auto_hotspot.vpn` 状态文件、`vs_apply`、guard 进程树）已被
+> [28 网络策略所有权](28-net-policy-ownership.md) 的 netctl + ah_state JSON + supervisor 取代。
 
 ---
 

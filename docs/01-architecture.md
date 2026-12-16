@@ -1,6 +1,9 @@
 # 工作原理与目录结构
 
 > [← 返回 README](../README.md) [配置与判定逻辑 →](02-config.md)
+>
+> **2026-12-17 整改提示**：网络策略只剩一个写入者 `tools/netctl.sh`；状态在 `/data/local/tmp/ah_state/*.json`；
+> 进程监督是 `tools/supervisor.sh` 单层。本文的 20450/规则/状态文件/guard 描述是整改前结构，**以 [28](28-net-policy-ownership.md) 为准**。
 
 ---
 

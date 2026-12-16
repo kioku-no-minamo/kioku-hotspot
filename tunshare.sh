@@ -9,41 +9,38 @@ export PATH
 # 为什么要中转：上游 VPN 的引擎按"流的归属 uid"过滤，热点转发的包没有 uid 会被丢弃。
 # 所以客户端流量先进 sb0（sing-box），由 sing-box 以本机 socket 重新发起。
 #
+# 本脚本不再写 ip rule / 路由表 / 防火墙链（20450 / 2001 等全部归 tools/netctl.sh）。
+# 它只负责 sing-box 生命周期 + 写意图 /data/local/tmp/ah_state/tun.json + 调 netctl reconcile。
+#
 # 可配置项（config.conf，WebUI 的「热点中转」页可直接改）：
 #   SB_UID=0          sing-box 运行 uid。0 = root（默认）；非 0 会用 bin/sbwrap 降权，
 #                     便于在上游 VPN 的分应用列表里勾选，但要求该 uid 在其放行列表内。
-#   SB_PATH_CHECK=1   每轮自检该 uid 的出口是否真的落在上游 VPN 接口上；不在就告警并
-#                     暂停共享（fail-closed），避免"静默直连"。
+#   SB_PATH_CHECK=1   每轮自检该 uid 的出口是否真的落在上游 VPN 接口上；不在就暂停共享
+#                     （ready=0 → netctl 撤 20450，客户端走 20500 直连兜底）。
+#                     0 = 跳过健康/路径检查，只按 sing-box 自身存活决定 ready。
+#   SB_REQUIRE_VPN=0  1 = VPN absent 时明确按"宁可断网也不直连"暂停（默认两种取值都暂停）。
 MODDIR=$(cd "$(dirname "$0")" && pwd)
 CONF="$MODDIR/conf/singbox.json"          # 基础配置（无分流时原样使用）
 TPLCONF="$MODDIR/conf/singbox.template.json"  # 有分流时用来生成运行配置
 RULES_TSV="$MODDIR/rules.tsv"             # 用户分流规则（WebUI 维护）
 RULES_SH="$MODDIR/tools/rules.sh"         # 把 rules.tsv 渲染成 sing-box 规则
-RUNCONF=/data/local/tmp/tunshare/singbox.json
-BIN="$MODDIR/bin/sing-box"
+STAGE=${TUNSHARE_STAGE:-/data/local/tmp/tunshare}
+RUNCONF="$STAGE/singbox.json"
+BIN=${TUNSHARE_BIN:-"$MODDIR/bin/sing-box"}
 WRAP="$MODDIR/bin/sbwrap"
-BAK=/data/adb/tunshare.bak
-LOG=/data/local/tmp/tunshare.log
-PIDF=/data/local/tmp/tunshare.pid
-LOCKDIR=/data/local/tmp/tunshare.lock.d
-STAGE=/data/local/tmp/tunshare
+BAK=${TUNSHARE_BAK:-/data/adb/tunshare.bak}
+LOG=${TUNSHARE_LOG:-/data/local/tmp/tunshare.log}
+PIDF=${TUNSHARE_PIDF:-/data/local/tmp/tunshare.pid}
+LOCKDIR=${TUNSHARE_LOCKDIR:-/data/local/tmp/tunshare.lock.d}
+NETCTL=${TUNSHARE_NETCTL:-"$MODDIR/tools/netctl.sh"}
 IFACES=""
+VIF=""
 ALIAS=""
-TABLE=2001
-PREF=20450
 SB_UID=0
 SB_PATH_CHECK=1
 SB_PATH_PROBE=1
+SB_REQUIRE_VPN=0
 FORCE_ROOT=0
-VIF=""
-DNS_FALLBACK=223.5.5.5
-PREF_DNS_FALLBACK=12550
-FAILOPEN=/data/local/tmp/tunshare.failopen
-HEALTH=/data/local/tmp/vpn.health
-PROBE_TS=0
-PROBE_OK=1
-PROBE_FAILS=0
-PROBE_WHY=""
 SPLIT_DIRECT=""
 SPLIT_CELL_IFACE=""
 CELL_WARNED=0
@@ -54,8 +51,17 @@ SPLIT_JSON=""
 SPLIT_COUNT=0
 SPLIT_SIG=""
 CN_DB_WARNED=0
+# 上次 publish 的意图（仅变更时 reconcile --force）
+LAST_READY=""
+LAST_PHASE=""
+LAST_SB_OK=""
+LAST_IFACES=""
+LAST_CFG=""
 
-log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"; }
+. "$MODDIR/tools/state.sh"
+. "$MODDIR/tools/netlib.sh"
+
+log() { echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG" 2>/dev/null; }
 
 # ---- 单实例守卫 ----
 # 原子目录锁；PID 文件跨重启可能被复用，不能只靠它。
@@ -68,18 +74,48 @@ tunshare_proc_running() {
   done
   return 1
 }
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-  sleep 1
-  old=$(cat "$PIDF" 2>/dev/null)
-  if tunshare_proc_running || { [ -n "$old" ] && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; }; then
-    exit 0
+
+# ---- tun.json（writer: tunshare.sh；全部字段必填，空字符串合法）----
+tun_state_write() { # ready phase sb_ok sb_uid sb_pid ifaces paused
+  state_write tun want=1 "ready=$1" "phase=$2" "sb_ok=$3" "sb_uid=$4" "sb_pid=$5" \
+    "ifaces=$6" "paused=$7" 2>/dev/null
+}
+
+tun_cfg_sig() {
+  echo "$(nl_cfgfp 2>/dev/null)|$SB_UID|$SB_PATH_CHECK|$SB_REQUIRE_VPN|$SB_PATH_PROBE|$VPN_SHARE_IFACE|$VPN_SHARE_USB|$SPLIT_DIRECT|$SPLIT_CELL_IFACE|$SPLIT_CN_LIST|$CN_LIST_FILE|$FORCE_ROOT"
+}
+
+# 写心跳（每轮都写，ts=now）；只有意图（ready/phase/sb_ok/ifaces/配置）变化才立即 reconcile --force，
+# 其余时间由 stabilityd 的周期 reconcile 兜底（不在 2s 循环里每轮 fork netctl）。
+tun_publish() { # ready phase sb_ok paused
+  local ready="$1" phase="$2" sbok="$3" paused="$4" pid="" cfg=""
+  pid=$(sb_pid 2>/dev/null) || pid=""
+  if ! tun_state_write "$ready" "$phase" "$sbok" "$SB_UID" "$pid" "$IFACES" "$paused"; then
+    log "! state_write tun.json failed (ready=$ready phase=$phase)"
   fi
-  rm -rf "$LOCKDIR"
-  mkdir "$LOCKDIR" 2>/dev/null || exit 0
-fi
-printf '%s\n' "$$" > "$PIDF.$$" 2>/dev/null && mv -f "$PIDF.$$" "$PIDF" 2>/dev/null
-trap '[ "$(cat "$PIDF" 2>/dev/null)" = "$$" ] && { rm -f "$PIDF"; rmdir "$LOCKDIR" 2>/dev/null; }' EXIT
-trap 'exit 0' INT TERM
+  cfg=$(tun_cfg_sig)
+  if [ "$ready" != "$LAST_READY" ] || [ "$phase" != "$LAST_PHASE" ] || [ "$sbok" != "$LAST_SB_OK" ] \
+     || [ "$IFACES" != "$LAST_IFACES" ] || [ "$cfg" != "$LAST_CFG" ]; then
+    LAST_READY=$ready; LAST_PHASE=$phase; LAST_SB_OK=$sbok; LAST_IFACES=$IFACES; LAST_CFG=$cfg
+    if sh "$NETCTL" reconcile --force >/dev/null 2>&1; then
+      log "· tun intent: ready=$ready phase=$phase sb_ok=$sbok sb_uid=$SB_UID ifaces=${IFACES:-none} paused=$paused"
+    else
+      log "! netctl reconcile --force failed (ready=$ready phase=$phase)"
+    fi
+  fi
+}
+
+# 退出：写 ready=0 / sb_ok=0 / phase=down 并尽力 reconcile --force
+tun_on_exit() {
+  local p=""
+  [ "$(cat "$PIDF" 2>/dev/null)" = "$$" ] || return 0
+  p=$(sb_pid 2>/dev/null) || p=""
+  tun_state_write 0 down 0 "$SB_UID" "$p" "$IFACES" "tunshare exiting"
+  sh "$NETCTL" reconcile --force >/dev/null 2>&1
+  rm -f "$PIDF"
+  rmdir "$LOCKDIR" 2>/dev/null
+  return 0
+}
 
 # ---- 读配置（每轮重读，WebUI 改完最多 10 秒生效）----
 load_cfg() {
@@ -97,8 +133,8 @@ load_cfg() {
   SPLIT_CELL_IFACE=""
   SPLIT_CN_LIST=1
   ALIAS=192.168.1.1
-  DNS_FALLBACK=223.5.5.5
   [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+  nl_defaults
   # SB_UID 三种写法：0 = root；companion = 自动取模块自带 App 的 uid；其它数字直接用
   SB_COMPANION_PKG=${SB_COMPANION_PKG:-com.m.autohotspot}
   SB_UID_RAW=${SB_UID:-0}
@@ -112,20 +148,7 @@ load_cfg() {
   SB_PATH_CHECK=${SB_PATH_CHECK:-1}
   SB_PATH_PROBE=${SB_PATH_PROBE:-1}
   SB_REQUIRE_VPN=${SB_REQUIRE_VPN:-0}
-  DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
-  case "$DNS_FALLBACK" in
-    ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
-  esac
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
-  # 空 = 自动：优先 vpnshare 记录的隧道，其次路由表里的 tun/wg/ppp/tap。
-  if [ -n "${VPN_SHARE_IFACE:-}" ]; then
-    VIF=$VPN_SHARE_IFACE
-  else
-    VIF=$(cut -d'|' -f2 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r')
-    [ -n "$VIF" ] || VIF=$(ip route show table all 2>/dev/null \
-      | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(tun|wg|ppp|tap)[0-9]*$/) { print $(i+1); exit } }')
-  fi
-  VIF=$(printf '%s' "$VIF" | tr -d ' \r')
   SPLIT_DIRECT=${SPLIT_DIRECT:-}
   SPLIT_CELL_IFACE=${SPLIT_CELL_IFACE:-}
   SPLIT_CN_LIST=${SPLIT_CN_LIST:-1}
@@ -194,68 +217,34 @@ resolve_uid() {
   esac
 }
 
-# ---- 开机钩子（service.sh 的 exec 之前插入）----
-hook_service() {
-  S="$MODDIR/service.sh"
-  [ -f "$S" ] || return 0
-  grep -q "tunshare-hook" "$S" 2>/dev/null && return 0
-  line='[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" >/dev/null 2>&1 &  # tunshare-hook'
-  awk -v L="$line" '/tunshare-hook/{next} /^exec .*daemon\.sh/ && !d {print L; d=1} {print}' "$S" > "$S.new" 2>/dev/null \
-    && mv -f "$S.new" "$S" && chmod 755 "$S" && log "service.sh start hook written"
-}
-
-# ---- 自愈：模块目录被升级覆盖后从备份恢复 ----
+# ---- 自愈：只恢复缺失的 bin/sing-box、bin/sbwrap、conf/singbox.json ----
+# 每次都用当前文件刷新备份（避免旧版本备份反过来覆盖新版本）；
+# 绝不从备份恢复 tunshare.sh（代码只信模块目录里的当前版本），也不碰 service.sh。
 heal() {
+  local _pair _rel _name
   [ -d "$MODDIR/bin" ]  || mkdir -p "$MODDIR/bin"  2>/dev/null
   [ -d "$MODDIR/conf" ] || mkdir -p "$MODDIR/conf" 2>/dev/null
-  # 备份目录可能不存在（老版本升级上来、或手工删过）：先用当前文件补一份，
-  # 否则下面的“从备份恢复”永远没东西可恢复。
   [ -d "$BAK" ] || mkdir -p "$BAK" 2>/dev/null
   for _pair in "bin/sing-box:sing-box" "bin/sbwrap:sbwrap" \
                "conf/singbox.json:singbox.json" "tunshare.sh:tunshare.sh"; do
     _rel=${_pair%%:*}; _name=${_pair##*:}
-    [ -e "$BAK/$_name" ] && continue
     [ -e "$MODDIR/$_rel" ] || continue
     ln -f "$MODDIR/$_rel" "$BAK/$_name" 2>/dev/null || cp -f "$MODDIR/$_rel" "$BAK/$_name" 2>/dev/null
   done
-  [ -e "$BAK/service.sh.orig" ] || cp -f "$MODDIR/service.sh" "$BAK/service.sh.orig" 2>/dev/null
-  if [ ! -s "$BIN" ]; then
-    ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null && {
-      chmod 755 "$BIN"; log "sing-box binary restored"; }
+  if [ ! -s "$BIN" ] && [ -s "$BAK/sing-box" ]; then
+    ln -f "$BAK/sing-box" "$BIN" 2>/dev/null || cp -f "$BAK/sing-box" "$BIN" 2>/dev/null
+    if [ -s "$BIN" ]; then chmod 755 "$BIN" 2>/dev/null; log "sing-box binary restored"; fi
   fi
-  [ -s "$WRAP" ] || { ln -f "$BAK/sbwrap" "$WRAP" 2>/dev/null || cp -f "$BAK/sbwrap" "$WRAP" 2>/dev/null; chmod 755 "$WRAP" 2>/dev/null; }
-  [ -s "$CONF" ] || cp -f "$BAK/singbox.json" "$CONF" 2>/dev/null
-  [ -s "$MODDIR/tunshare.sh" ] || { cp -f "$BAK/tunshare.sh" "$MODDIR/tunshare.sh" 2>/dev/null; chmod 755 "$MODDIR/tunshare.sh"; log "script restored"; }
-  hook_service
+  if [ ! -s "$WRAP" ] && [ -s "$BAK/sbwrap" ]; then
+    ln -f "$BAK/sbwrap" "$WRAP" 2>/dev/null || cp -f "$BAK/sbwrap" "$WRAP" 2>/dev/null
+    chmod 755 "$WRAP" 2>/dev/null
+  fi
+  if [ ! -s "$CONF" ] && [ -s "$BAK/singbox.json" ]; then
+    cp -f "$BAK/singbox.json" "$CONF" 2>/dev/null
+  fi
 }
 
-# 共享接口：Wi-Fi 热点 + USB 网络共享（与 vpnshare 的检测规则一致）
-# 用 IFF_UP 标志判断，不看 operstate：Android 的 rndis0 常见是 state UNKNOWN。
-ap_iface() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
-    | head -1 | cut -d: -f2 | tr -d ' '
-}
-usb_ifaces() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
-    | cut -d: -f2 | tr -d ' ' \
-    | while read -r i; do
-        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
-      done
-}
-share_ifaces() {
-  local list="" i a
-  a=$(ap_iface); [ -n "$a" ] && list="$a"
-  if [ "${VPN_SHARE_USB:-1}" = "1" ]; then
-    for i in $(usb_ifaces); do
-      case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
-    done
-  fi
-  echo $list
-}
 # 只要还有任一共享接口（哪怕热点关了、只剩 USB）就继续中转。
-# 以前要求热点别名存在，AP 一消失就把 USB 也一起停掉了。
 share_up() {
   [ -n "$IFACES" ]
 }
@@ -356,198 +345,120 @@ stage_for_uid() {
 }
 
 start_sb() {
-  sb_up && return 0
+  sb_up && ip link show sb0 >/dev/null 2>&1 && return 0
   if [ "$SB_UID" != 0 ]; then
     [ -x "$WRAP" ] || { log "! bin/sbwrap missing; falling back to root"; SB_UID=0; }
   fi
   if [ "$SB_UID" != 0 ]; then
     if ! stage_for_uid; then log "! failed to stage for the run uid; falling back to root"; SB_UID=0; fi
   fi
+  # 启动前先写 starting 心跳，别让上一轮的 ready=1 在启动等待期间继续作数
+  tun_state_write 0 starting 0 "$SB_UID" "" "$IFACES" "sing-box starting"
   if [ "$SB_UID" != 0 ]; then
     setsid "$STAGE/sbwrap" "$SB_UID" "$STAGE/sing-box" run -c "$RUNCONF" >/dev/null 2>&1 &
   else
     setsid "$BIN" run -c "$RUNCONF" >/dev/null 2>&1 &
   fi
   echo "$SB_UID" > "$STAGE/sb.uid" 2>/dev/null
-  local i=0
+  local i=0 p=""
   while [ $i -lt 15 ]; do
     sleep 1; i=$((i+1))
-    ip link show sb0 >/dev/null 2>&1 && sb_up && { log "sing-box started (uid $SB_UID, pid $(sb_pid))"; return 0; }
+    if ip link show sb0 >/dev/null 2>&1 && sb_up; then
+      log "sing-box started (uid $SB_UID, pid $(sb_pid))"
+      return 0
+    fi
+    # 最长 15s 的启动等待里也要保持 tun.json 心跳（<=10s 一轮）
+    case "$i" in
+      3|6|9|12)
+        p=$(sb_pid 2>/dev/null) || p=""
+        tun_state_write 0 starting 0 "$SB_UID" "$p" "$IFACES" "sing-box starting"
+        ;;
+    esac
   done
   log "sing-box failed to start (uid $SB_UID)"
   return 1
 }
 
-apply_rules() {
-  [ -n "$IFACES" ] || return 1
-  ip link show sb0 >/dev/null 2>&1 || return 1
-  ip route replace table $TABLE 0.0.0.0/1   dev sb0 2>/dev/null
-  ip route replace table $TABLE 128.0.0.0/1 dev sb0 2>/dev/null
-  local i
-  for i in $IFACES; do
-case "$(ip rule 2>/dev/null)" in *"iif $i lookup $TABLE"*) true;; *) false;; esac \
-      || { ip rule add pref $PREF from all iif "$i" lookup $TABLE; log "ip rule $PREF installed (iif $i)"; }
-    iptables -w 5 -C FORWARD -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT 2>/dev/null \
-      || iptables -w 5 -I FORWARD 1 -i "$i" -o sb0 -m comment --comment tunshare -j ACCEPT
-    iptables -w 5 -C FORWARD -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT 2>/dev/null \
-      || iptables -w 5 -I FORWARD 1 -i sb0 -o "$i" -m comment --comment tunshare -j ACCEPT
-    # 客户端 → sb0 的 SYN 必须压 MSS：sb0 MTU 1340，客户端按 1500 发的
-    # 大 TLS 包会被丢，表现为 TCP 443 能连、TLS 卡死。
-    iptables -w 5 -t mangle -C FORWARD -i "$i" -o sb0 -p tcp \
-      --tcp-flags SYN,RST SYN -m comment --comment tunshare -j TCPMSS --set-mss 1300 2>/dev/null \
-      || iptables -w 5 -t mangle -I FORWARD 1 -i "$i" -o sb0 -p tcp \
-        --tcp-flags SYN,RST SYN -m comment --comment tunshare -j TCPMSS --set-mss 1300 2>/dev/null
-  done
-  return 0
-}
-
-clear_rules() {
-  local had=0 line i
-case "$(ip rule 2>/dev/null)" in *"$PREF:"*) true;; *) false;; esac && had=1
-  while ip rule del pref $PREF 2>/dev/null; do :; done
-  [ "$had" = 1 ] && log "ip rule $PREF removed"
-  ip route flush table $TABLE 2>/dev/null
-  # 按注释清，接口名变了/USB 拔了也能收干净
-  iptables -w 5 -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
-    | while read -r line; do iptables -w 5 $line 2>/dev/null; done
-  iptables -w 5 -t mangle -S FORWARD 2>/dev/null | grep -F -- "--comment tunshare" | sed 's/^-A /-D /' \
-    | while read -r line; do iptables -w 5 -t mangle $line 2>/dev/null; done
-  # 兼容 1.45 及以前的无注释规则（只在升级/接口变化时命中，失败无所谓）
-  for i in $IFACES wlan2 rndis0 usb0 ncm0; do
-    [ -n "$i" ] || continue
-    iptables -w 5 -D FORWARD -i "$i" -o sb0 -j ACCEPT 2>/dev/null
-    iptables -w 5 -D FORWARD -i sb0 -o "$i" -j ACCEPT 2>/dev/null
-  done
-}
-
-set_failopen() {
-  local cell
-  [ -f "$FAILOPEN" ] && return 0
-  cell=$(cell_iface)
-  if [ -n "$cell" ] && case "$(ip route show table "$cell" 2>/dev/null)" in *"default"*) true;; *) false;; esac; then
-    ip rule del pref $PREF_DNS_FALLBACK 2>/dev/null
-    if ip rule add pref $PREF_DNS_FALLBACK to "$DNS_FALLBACK" lookup "$cell" 2>/dev/null; then
-      printf 'dns=%s cell=%s\n' "$DNS_FALLBACK" "$cell" > "$FAILOPEN.$$" 2>/dev/null && mv -f "$FAILOPEN.$$" "$FAILOPEN" 2>/dev/null
-      log "⚠ VPN data plane unhealthy: DNS fallback $DNS_FALLBACK via $cell (pref $PREF_DNS_FALLBACK)"
-      FAILOPEN_WARNED=0
-      return 0
-    fi
-  fi
-  [ "${FAILOPEN_WARNED:-0}" = "1" ] || {
-    log "! VPN unhealthy but no usable cellular table; DNS fallback not enabled"
-    FAILOPEN_WARNED=1
-  }
-  return 1
-}
-
-clear_failopen() {
-  [ -f "$FAILOPEN" ] || return 0
-  # 12550 现在由 stabilityd 常驻维护，供 5354 备用 DNS 实例使用；这里只撤标记，
-  # 不删规则，避免把备用 DNS 的蜂窝出口一起拆掉。
-  rm -f "$FAILOPEN"
-  FAILOPEN_WARNED=0
-  log "VPN data plane recovered: fail-open marker cleared"
-}
-
-# 真实数据面探测：只验路由不够，Astrill 这类隧道可能“tun0 在、包全丢”。
-# 连续两次失败才判死，避免一次抖动就切直连。
-vpn_probe() {
-  local now code url why
-  [ "${SB_PATH_PROBE:-1}" = "1" ] || { PROBE_OK=1; return 0; }
-  command -v curl >/dev/null 2>&1 || { PROBE_OK=1; return 0; }
-  now=$(date +%s)
-  if [ $((now - PROBE_TS)) -lt 20 ]; then
-    [ "$PROBE_OK" = "1" ]
-    return $?
-  fi
-  PROBE_TS=$now
-  code=""
-  why=""
-  for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
-    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)
-    why="$why ${url##*/}=${code:-timeout}"
-    case "$code" in
-      2??|3??|401|403|404) PROBE_OK=1; PROBE_FAILS=0; PROBE_WHY=""; return 0 ;;
-    esac
-  done
-  PROBE_FAILS=$((PROBE_FAILS + 1))
-  PROBE_WHY="probe failed:$why"
-  [ "$PROBE_FAILS" -ge 2 ] && PROBE_OK=0
-  [ "$PROBE_OK" = "1" ]
-}
-
-# 出口自检：该 uid 的默认路由是否真的落在上游 VPN 接口上
-#   返回 0 = 正常；返回 1 = 需要暂停共享，原因写在 PAUSE_WHY
+# 中继准入门（原 path_gate，改读 net.json / vpn.json）：
+#   返回 0 = 可以 ready=1；1 = 暂停，原因写在 PAUSE_WHY。
+#   SB_PATH_CHECK=0 → 跳过健康/路径检查，只按 sing-box 自身存活决定 ready。
 path_gate() {
   PAUSE_WHY=""
   if [ "${SB_PATH_CHECK:-1}" != "1" ]; then
-    clear_failopen
     return 0
   fi
-  if [ -z "$VIF" ] || ! ip link show "$VIF" >/dev/null 2>&1; then
-    set_failopen
-    if [ "${SB_REQUIRE_VPN:-0}" = 1 ]; then
-      PAUSE_WHY="上游 VPN $VIF 未连接（SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
+  local f="$AH_STATE_DIR/net.json" nv nts nfail nwhy now age out
+  if [ ! -f "$f" ]; then
+    PAUSE_WHY="VPN 健康状态缺失（net.json 未写）→ 先走直连兜底"
+    return 1
+  fi
+  nv=$(state_get "$f" vpn 2>/dev/null)
+  nts=$(state_get "$f" ts 2>/dev/null)
+  nfail=$(state_get "$f" fail_open 2>/dev/null)
+  nwhy=$(state_get "$f" vpn_why 2>/dev/null)
+  case "$nts" in ''|*[!0-9]*) nts=0 ;; esac
+  now=$(date +%s)
+  age=$((now - nts))
+  if [ "$nts" -le 0 ] || [ "$age" -gt 15 ]; then
+    PAUSE_WHY="VPN 健康状态缺失/过期（${age:-?}s，stabilityd 未写/已停）→ 先走直连兜底"
+    return 1
+  fi
+  if [ "$nfail" = "1" ]; then
+    PAUSE_WHY="stabilityd fail-open（VPN=$nv）→ 先走直连兜底"
+    return 1
+  fi
+  case "$nv" in
+    up)
+      ;;
+    down)
+      # fail_open=0：stabilityd 还在迟滞窗口里，先保持中转（避免每几秒切断）
+      ;;
+    absent)
+      if [ "${SB_REQUIRE_VPN:-0}" = "1" ]; then
+        PAUSE_WHY="上游 VPN ${VIF:-<无>} 未连接（absent；SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
+      else
+        PAUSE_WHY="上游 VPN ${VIF:-<无>} 未连接（absent）→ 客户端走 20500 直连兜底"
+      fi
       return 1
-    fi
-    # 2026-12-16：以前这里 return 0，主循环继续 apply_rules → 20450 还挂着，
-    # 客户端仍被塞进 sb0 → sing-box → 已经不在的隧道（实测断网 30+ 秒）。
-    # 现在一律先 pause（撤 20450），客户端掉到 20500 直连兜底，VPN 回来再恢复。
-    PAUSE_WHY="上游 VPN $VIF 未连接（absent）→ 客户端走 20500 直连兜底"
+      ;;
+    unknown|'')
+      PAUSE_WHY="VPN 健康状态未知（${nv:-无}${nwhy:+：$nwhy}）→ 先走直连兜底"
+      return 1
+      ;;
+    *)
+      PAUSE_WHY="VPN 健康状态异常（$nv${nwhy:+：$nwhy}）→ 先走直连兜底"
+      return 1
+      ;;
+  esac
+  # 健康快照说 up/down（迟滞中）还不够：VIF 必须存在，且该 uid 的出口真的在 VIF 上。
+  if [ -z "$VIF" ] || ! nl_iface_up "$VIF"; then
+    PAUSE_WHY="上游 VPN 接口 ${VIF:-<无>} 不存在 → 先走直连兜底"
     return 1
   fi
   out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
   case "$out" in
-    *"dev $VIF"*)
-      # 数据面健康由 stabilityd 的 1 秒守护异步探测，tunshare 不再同步 curl，
-      # 避免一轮探测最长阻塞 4 秒。
-      hstate=$(sed -n 's/^state=//p' "$HEALTH" 2>/dev/null | tail -1)
-      hts=$(sed -n 's/^ts=//p' "$HEALTH" 2>/dev/null | tail -1)
-      hwhy=$(sed -n 's/^why=//p' "$HEALTH" 2>/dev/null | tail -1)
-      # stabilityd 可能因 sing-box/TUN 异常写了 FAILOPEN，但健康文件仍是旧 up；
-      # 只信 fail-open 标记，立即暂停，避免把客户端继续塞进死路径。
-      # 但标记必须配一个**新鲜的**健康文件才作数：stabilityd 自己卡死时没人会清它，
-      # 那会把客户端永久钉在直连上（实测：健康文件停在 21 分钟前，PC 打不开 YouTube）。
-      if [ -f "$FAILOPEN" ] && [ -n "$hstate" ] && [ "$hstate" != "absent" ]; then
-        if [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le "${FAILOPEN_MAX_AGE:-90}" ]; then
-          PAUSE_WHY="stabilityd fail-open 标记存在（$hstate）"
-          return 1
-        fi
-        rm -f "$FAILOPEN"
-        log "⚠ fail-open marker was stale ($(( $(date +%s) - ${hts:-0} ))s, stabilityd not running?); ignored"
-      fi
-      if [ -n "$hstate" ] && [ -n "$hts" ] && [ $(( $(date +%s) - hts )) -le 10 ]; then
-        case "$hstate" in
-          up) clear_failopen; return 0 ;;
-          down)
-            # 慢速隧道短暂 down 时先保留中转；stabilityd 超过延迟会写
-            # FAILOPEN，届时这里才暂停，避免 PC 被每几秒切断。
-            if [ -f "$FAILOPEN" ]; then
-              PAUSE_WHY="VPN 已持续异常（fail-open）"
-              return 1
-            fi
-            return 0
-            ;;
-          *)
-            set_failopen
-            PAUSE_WHY="VPN 健康状态=$hstate（${hwhy:-无详情}）"
-            return 1
-            ;;
-        esac
-      fi
-      # health 文件缺失或过期（>10s）：不能默认放行！开机时 stabilityd 可能还没写出第一份
-      # 健康，或它卡住（2026-12-16 18:58 的教训：health 已不新鲜却走了这里 → 20450 装回 →
-      # 客户端又被塞进没通的隧道）。保守：set_failopen + pause → 走 20500 直连兜底，
-      # 等 health 新鲜且 up 再恢复。
-      set_failopen
-      PAUSE_WHY="VPN 健康文件缺失或过期（stabilityd 未写/已停）→ 先走直连兜底"
+    *"dev $VIF"*) ;;
+    *)
+      PAUSE_WHY="uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：${out:-无路由}"
       return 1
       ;;
   esac
-  set_failopen
-  PAUSE_WHY="uid $SB_UID 的出口不在 $VIF（可能在上游 VPN 的分应用列表里被排除）：$out"
-  return 1
+  return 0
 }
+
+# ---- 启动：单实例锁 / pid / 退出落状态 ----
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  sleep 1
+  old=$(cat "$PIDF" 2>/dev/null)
+  if tunshare_proc_running || { [ -n "$old" ] && case "$(cat "/proc/$old/cmdline" 2>/dev/null | tr '\0' ' ')" in *"tunshare"*) true;; *) false;; esac; }; then
+    exit 0
+  fi
+  rm -rf "$LOCKDIR"
+  mkdir "$LOCKDIR" 2>/dev/null || exit 0
+fi
+printf '%s\n' "$$" > "$PIDF.$$" 2>/dev/null && mv -f "$PIDF.$$" "$PIDF" 2>/dev/null
+trap 'tun_on_exit' EXIT
+trap 'exit 0' INT TERM
 
 log "tunshare started (embedded mode, MODDIR=$MODDIR)"
 load_cfg
@@ -557,49 +468,61 @@ last_ifaces=""
 while true; do
   load_cfg
   heal
-  IFACES=$(share_ifaces)
+  nl_refresh
+  IFACES=$(nl_share_ifaces)
+  VIF=$(nl_tun_iface 2>/dev/null)
   conf_changed=0
   build_conf && conf_changed=1
+
   if [ "$IFACES" != "$last_ifaces" ]; then
     [ "$state" = up ] && log "shared interfaces changed: ${last_ifaces:-none} → ${IFACES:-none}"
-    clear_rules
     last_ifaces=$IFACES
     state=""
   fi
-  if share_up; then
-    # sing-box 已经不在了：先把客户端从 sb0 摘出去再尝试重启，
-    # 否则 15 秒启动等待期间客户端会一直往死 sb0 里送包（黑网）。
+
+  if [ -n "$IFACES" ]; then
+    # sing-box 已经不在了 / sb0 不见了：先把 ready 降下来，再（必要时）重启
     if ! sb_up || ! ip link show sb0 >/dev/null 2>&1; then
-      clear_rules
-      state=""
+      if sb_up; then
+        log "· sing-box running but sb0 missing; restarting"
+        p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
+        sleep 1
+      fi
+      tun_publish 0 starting 0 "sing-box starting"
     fi
     if [ "$conf_changed" = 1 ] && sb_up; then
       log "· split config changed; restarting sing-box"
-      clear_rules
+      tun_publish 0 starting 0 "sing-box restarting (split config changed)"
       p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
-    if [ "$(cur_uid)" != "$SB_UID" ]; then
+    if sb_up && [ "$(cur_uid)" != "$SB_UID" ]; then
       log "· run uid changed ($(cur_uid) → $SB_UID); restarting sing-box"
-      clear_rules
+      tun_publish 0 starting 0 "sing-box restarting (uid changed)"
       p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null; sleep 2
     fi
     if start_sb; then
-      if path_gate; then
-        if apply_rules; then
-          [ "$state" != up ] && { log "sharing active ($IFACES)"; state=up; }
+      PAUSE_WHY=""
+      if ! ip link show sb0 >/dev/null 2>&1; then
+        PAUSE_WHY="sb0 不存在（sing-box 未建立 TUN）"
+      fi
+      if [ -z "$PAUSE_WHY" ] && path_gate; then
+        tun_publish 1 up 1 ""
+        if [ "$state" != up ]; then
+          log "sharing active ($IFACES)"
+          state=up
         fi
       else
+        [ -n "$PAUSE_WHY" ] || PAUSE_WHY="VPN 路径检查失败"
+        tun_publish 0 paused 1 "$PAUSE_WHY"
         if [ "$state" != paused ]; then
-          clear_rules
           log "⚠ sharing paused: $PAUSE_WHY"
           log "  it resumes automatically once fixed"
           state=paused
         fi
       fi
     else
-      # 起不来绝不能留着 20450/2001：客户端会一直往一个没有 sing-box 的
-      # sb0 里送包，表现就是「热点连着但没有网络」。
-      clear_rules
+      # 起不来绝不能把 ready 留在 1：netctl 会撤 20450，客户端走直连兜底
+      tun_publish 0 down 0 "sing-box failed to start"
       state=""
       if [ "$SB_UID" != 0 ] && [ "$FORCE_ROOT" != 1 ]; then
         log "! start failed as uid $SB_UID: that uid lacks INTERNET or cannot create a tun; falling back to root"
@@ -608,11 +531,11 @@ while true; do
     fi
   else
     if [ "$state" != down ]; then
-      clear_rules
       p=$(sb_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
       state=down
     fi
+    tun_publish 0 down 0 ""
   fi
-  # 共享生效时 2 秒一轮，sing-box 挂掉最迟 2 秒就撤规则；空闲时 10 秒够用。
+  # 共享生效时 2 秒一轮；空闲时 10 秒（tun.json 心跳必须 <=10s，netctl TTL 20s）
   if [ "$state" = up ]; then sleep 2; else sleep 10; fi
 done

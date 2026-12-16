@@ -276,3 +276,34 @@ VIP_MAP=
 # 连续多少次查不到目标才撤销映射。ip neigh 会瞬时缺失，取 1 会让固定入口
 # 每几秒拆一次再建一次（实测 2.4 小时 36 次闪断）；3 次约等于 15 秒。
 VIP_LOST_CONFIRM=3
+
+# ============ CPU 空转看门狗（tools/cpuwatch.sh；docs/27 P1-7） ============
+# 1 = 开启。每 CPU_SAMPLE_IV 秒采样一次 /proc/<pid>/stat；连续 CPU_SAMPLES 次
+# 都超过 CPU_HIGH_PCT（单核百分比）才动作；启动不满 CPU_GRACE 秒不判；
+# 同一类/pid 在 CPU_COOLDOWN 秒内最多动作一次。
+# 动作：我们的 5353/5354 dnsmasq → 请求重启；系统 dns_tether → tether stop/start 重建；
+# tr / 模块孤儿 shell → kill；未知/受保护进程只记录日志。
+CPU_WATCH=1
+CPU_HIGH_PCT=70
+CPU_LOW_PCT=50
+CPU_SAMPLE_IV=2
+CPU_SAMPLES=5
+CPU_GRACE=20
+CPU_COOLDOWN=300
+
+# ============ VPN/DNS 决策与客户端探针（tools/stabilityd.sh + decide.sh） ============
+# VPN down 后延迟多久才撤 20450（fail-open）；DNS 故障不迟滞，立即切 5354。
+SB_FAILOPEN_DELAY=10
+# DNS 主动探针：每 DNS_PROBE_EVERY 秒问一次 192.168.1.1:5353，必须"答对"
+# （one.one.one.one → 1.1.1.1 / 1.0.0.1）；x DNS_RESTART_AFTER 次重启 5353，
+# x DNS_HINT_AFTER 次切顶层 5354（窗口约 5 秒，docs/27 P0-4）。
+DNS_PROBE_EVERY=2
+DNS_PROBE_NAME=one.one.one.one
+DNS_PROBE_EXPECT="1.1.1.1 1.0.0.1"
+DNS_RESTART_AFTER=2
+DNS_HINT_AFTER=1
+DNS_RESTART_COOLDOWN=30
+# 客户端视角路径探针 / VIP 探针 / netctl 防漂移对账间隔（秒）
+PATH_PROBE_EVERY=3
+VIP_PROBE_EVERY=15
+NETCTL_EVERY=4

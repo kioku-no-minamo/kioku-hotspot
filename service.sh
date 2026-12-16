@@ -76,6 +76,9 @@ chmod 755 /data/local/tmp/tether.sh
 # 清掉上次的状态键，保证本轮启动能正常记录首条状态
 rm -rf /data/local/tmp/auto_hotspot.state
 rm -f /data/local/tmp/auto_hotspot.diehist
+# 关机前写下的 VPN-off 标记与 supervisor 遗留的命令文件不能带到新会话
+rm -f /data/local/tmp/auto_hotspot.vpn.off
+rm -f /data/local/tmp/ah_supervisor/cmd
 # /data/local/tmp 跨重启保留：suspend/idle/airplane 快照不能带到新会话，
 # 否则旧 suspend 可能让开机后永远不开热点，旧 owned 会把用户热点误认成模块的。
 rm -f /data/local/tmp/auto_hotspot.suspend \
@@ -84,31 +87,20 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
       /data/local/tmp/auto_hotspot.owned \
       /data/local/tmp/auto_hotspot.alias \
       /data/local/tmp/auto_hotspot.alias.skip \
-      /data/local/tmp/auto_hotspot.channel 2>/dev/null
+      /data/local/tmp/auto_hotspot.channel \
+      /data/local/tmp/auto_hotspot.service.stop 2>/dev/null
 
 # 让模块卡片描述跟随系统语言（zh/ja/en）
 [ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
-[ -x "$MODDIR/tunshare.sh" ] && setsid "$MODDIR/tunshare.sh" </dev/null >/dev/null 2>&1 &  # tunshare-hook
-[ -x "$MODDIR/tools/stabilityd-guard.sh" ] && setsid "$MODDIR/tools/stabilityd-guard.sh" </dev/null >/dev/null 2>&1 &
-[ -x "$MODDIR/tools/netwatch.sh" ] && setsid "$MODDIR/tools/netwatch.sh" </dev/null >/dev/null 2>&1 &
+# 启动时校验模块文件完整性（tools/manifest.sh 由发布链路提供；缺失时直接跳过）
+[ -x "$MODDIR/tools/manifest.sh" ] && sh "$MODDIR/tools/manifest.sh" verify >/dev/null 2>&1
+
 # 尽早把 DHCP option6 指到模块 DNS；此时 Tethering 还没起也能先设置 netd forwarder
 [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
 [ -x "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" ensure >/dev/null 2>&1
 
-# daemon 自身没有 guard：service 作为父进程，daemon 被 LMK/厂商清理杀掉后 2 秒重启。
-# 原子锁保证 restart.sh 同时拉起的实例不会双开。
-rm -f /data/local/tmp/auto_hotspot.service.stop
-daemon_alive() {
-  local p
-  p=$(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null)
-  [ -n "$p" ] && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'auto_hotspot/daemon.sh'*) true;; *) false;; esac
-}
-while [ ! -f /data/local/tmp/auto_hotspot.service.stop ]; do
-  if daemon_alive; then
-    sleep 2
-  else
-    "$MODDIR/daemon.sh"
-    sleep 2
-  fi
-done
+# 唯一监督层：service.sh 直接把 PID 交给 supervisor（exec 不换 PID）。
+# supervisor 负责 daemon/tunshare/stabilityd/netwatch/connlog/proxy_keepalive/cpuwatch
+# 的启动、wait 回收、退避重启、TERM→KILL；这里不再有 daemon 轮询或额外 guard 层。
+exec "$MODDIR/tools/supervisor.sh" run

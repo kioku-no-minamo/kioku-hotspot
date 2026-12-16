@@ -1,5 +1,9 @@
 # Auto Hotspot / kioku-hotspot —— 交接文档（HANDOFF）
 
+> **2026-12-17 起**：本文是 1.74 时期的历史交接。架构已按 [docs/27](docs/27-architecture-audit-2026-12-16.md) 整改，
+> 当前架构/状态/操作以 [docs/28](docs/28-net-policy-ownership.md) 与 [docs/29](docs/29-rectification-2026-12-17.md) 为准
+> （版本 1.76；netctl 单一写入者 + ah_state JSON + supervisor + drill/manifest）。
+>
 > 更新时间：2026-12-12  
 > 当前版本：**1.74**（`versionCode=74`）  
 > 最新代码提交：`670eae8 fix(stability): 守护树显式 PATH，互拉加退避`  

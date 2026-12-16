@@ -1,0 +1,25 @@
+# net.json —— writer: stabilityd.sh（VPN/DNS 决策控制器的单一状态快照）
+# vpn: up|down|absent|unknown（health）；dns_probe: 客户端解析器 5353 是否"答对"
+vpn enum up|down|absent|unknown
+vpn_code str
+vpn_fails uint
+vpn_why str
+health_ts uint
+dns_probe enum ok|fail|unknown
+dns_fails uint
+dns_hint bool
+dns_answer str
+dns_up bool
+fail_open bool
+dns_failover bool
+fallback_dns str
+fallback_alive bool
+path_ok bool
+path_why str
+client_path enum relay|direct|weak|unknown
+client_src str
+path_fails uint
+vip_ok bool
+vip_target str
+vip_checked uint
+probe_ts uint

@@ -1,60 +1,20 @@
 #!/system/bin/sh
-# 接口事件守护（P1）：ip monitor link 一旦发现热点/USB 接口消失，
-# 立刻撤掉它对应的 20450，不等 tunshare 的 2 秒轮询。
+# tools/netwatch.sh —— 接口事件 → 触发 tools/netctl.sh reconcile --force（薄事件源）
+#
+# 只监听 `ip monitor link`，任何 link 事件都让 netctl 重新按 live 接口集合计算期望策略
+# （接口消失由 netctl 自己从 20450/20500/... 里摘掉，不再由本脚本删规则/写标记）。
+# 不写任何内核规则，不碰任何状态文件（netctl 是唯一 writer）。
+# 由 supervisor 作为受管子进程运行；保留 PID 文件与 `stop` CLI 兼容旧卸载/重启脚本。
+
+PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
+export PATH
 
 MODDIR=$(cd "$(dirname "$0")/.." && pwd)
-LOG=/data/local/tmp/auto_hotspot.log
-PIDF=/data/local/tmp/netwatch.pid
-TABLE=2001
-PREF=20450
-FALLBACK_DNS=223.5.5.5
+LOG=${NETWATCH_LOG:-${AH_LOG:-/data/local/tmp/auto_hotspot.log}}
+PIDF=${NETWATCH_PID:-/data/local/tmp/netwatch.pid}
+NETCTL="$MODDIR/tools/netctl.sh"
 
-read_cfg() {
-  [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
-  FALLBACK_DNS=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
-}
-
-log() { echo "[$(date '+%m-%d %H:%M:%S')] [netwatch] $*" >> "$LOG"; }
-
-ap_iface() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
-    | head -1 | cut -d: -f2 | tr -d ' '
-}
-usb_ifaces() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (rndis[0-9]*|usb[0-9]+|ncm[0-9]+): <[^>]*UP' \
-    | cut -d: -f2 | tr -d ' ' \
-    | while read -r i; do
-        [ -n "$i" ] && case "$(ip -4 addr show dev "$i" 2>/dev/null)" in *'inet '*) true;; *) false;; esac && echo "$i"
-      done
-}
-share_ifaces() {
-  local list="" i
-  i=$(ap_iface); [ -n "$i" ] && list="$i"
-  for i in $(usb_ifaces); do
-    case " $list " in *" $i "*) ;; *) list="$list $i" ;; esac
-  done
-  echo $list
-}
-iface_up() {
-  local o f
-  o=$(ip link show "$1" 2>/dev/null | head -1)
-  f=${o#*<}; f=${f%%>*}
-  case ",$f," in
-    *",UP,"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-clear_all() {
-case "$(ip rule 2>/dev/null)" in *"$PREF:"*) true;; *) false;; esac || return 0
-  while ip rule del pref "$PREF" 2>/dev/null; do :; done
-  ip route flush table "$TABLE" 2>/dev/null
-  [ -f /data/local/tmp/tunshare.failopen ] \
-    || printf 'dns=%s cell=%s\n' "$FALLBACK_DNS" "$(ip route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"&&$(i+1)~/^(rmnet|ccmni|wwan|pdp)/){print $(i+1);exit}}')" \
-       > /data/local/tmp/tunshare.failopen
-  log "all shared interfaces gone; withdrew $PREF/$TABLE"
-}
+log() { echo "[$(date '+%m-%d %H:%M:%S')] [netwatch] $*" >> "$LOG" 2>/dev/null; }
 
 if [ "${1:-}" = "stop" ]; then
   p=$(cat "$PIDF" 2>/dev/null)
@@ -75,17 +35,29 @@ if [ -f "$PIDF" ]; then
     exit 0
   fi
 fi
-echo $$ > "$PIDF"
+printf '%s\n' "$$" > "$PIDF.$$" 2>/dev/null && mv -f "$PIDF.$$" "$PIDF" 2>/dev/null
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
-trap 'for c in $(pgrep -P $$ 2>/dev/null); do kill "$c" 2>/dev/null; done; rm -f "$PIDF"; exit 0' TERM INT
-log "started (ip monitor link)"
+cleanup() {
+  for c in $(pgrep -P "$$" 2>/dev/null); do kill "$c" 2>/dev/null; done
+  [ "$(cat "$PIDF" 2>/dev/null)" = "$$" ] && rm -f "$PIDF"
+  return 0
+}
+trap 'cleanup' EXIT
+trap 'cleanup; exit 0' TERM INT
+log "started (ip monitor link -> netctl reconcile --force)"
 
-read_cfg
-ip monitor link 2>/dev/null | while read -r _line; do
-  for i in $(ip rule 2>/dev/null | awk '/^20450:/ { for (n=1; n<=NF; n++) if ($n == "iif") { print $(n+1); break } }' | sort -u); do
-    if ! iface_up "$i"; then
-      ip rule del pref "$PREF" iif "$i" 2>/dev/null && log "interface $i gone; withdrew $PREF alone"
-    fi
-  done
-  [ -z "$(share_ifaces)" ] && clear_all
+# 只在事件到来时 reconcile；同一秒内的连发事件合并成一次（最多 1 次/秒）。
+ip monitor link 2>/dev/null | while IFS= read -r _line; do
+  now=$(date +%s)
+  if [ -n "${last:-}" ] && [ "$now" -le "$last" ]; then
+    sleep 1
+  fi
+  if sh "$NETCTL" reconcile --force >/dev/null 2>&1; then
+    log "link event → reconcile --force"
+  else
+    log "! link event → netctl reconcile --force failed"
+  fi
+  last=$(date +%s)
 done
+log "ip monitor ended; exiting"
+exit 0

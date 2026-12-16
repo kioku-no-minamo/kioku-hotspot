@@ -31,6 +31,10 @@ warn() { printf '  ! %s\n' "$*"; }
 
 [ -n "${ROOT:-}" ] && [ -d "$ROOT" ] || { echo "!! 目录不存在: ${ROOT:-<空>}"; exit 1; }
 
+# 状态工具（--live 用 state_valid/state_get；静态检查时只 source 不执行）
+MODDIR=$ROOT
+[ -f "$ROOT/tools/state.sh" ] && STATE_SCHEMA_DIR="$ROOT/conf/schema" . "$ROOT/tools/state.sh"
+
 # ---------------------------------------------------------------- 静态检查
 echo "== 静态检查: $ROOT"
 
@@ -40,8 +44,14 @@ for f in module.prop daemon.sh service.sh post-fs-data.sh vpnshare.sh \
 done
 
 for f in webroot/index.html webroot/api.sh portal/index.html \
-         getloc/classes.dex tether/classes.dex conf/cn-domains.txt; do
+         getloc/classes.dex tether/classes.dex conf/cn-domains.txt \
+         docs/28-net-policy-ownership.md; do
   if [ -f "$ROOT/$f" ]; then ok "$f"; else bad "缺 $f"; fi
+done
+
+# 状态 schema（版本化 JSON 快照的契约；state_write 按它校验）
+for s in daemon vpn tun net dns netctl integrity; do
+  if [ -f "$ROOT/conf/schema/$s.schema" ]; then ok "conf/schema/$s.schema"; else bad "缺 conf/schema/$s.schema"; fi
 done
 
 if [ -f "$ROOT/conf/cn-domains.txt" ]; then
@@ -49,8 +59,14 @@ if [ -f "$ROOT/conf/cn-domains.txt" ]; then
   [ "${n:-0}" -ge 50 ] && ok "国内域名库 $n 条" || bad "国内域名库条目过少（$n）"
 fi
 
-for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive stabilityd stabilityd-super stabilityd-guard netwatch stability-test; do
+for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive \
+         stabilityd netwatch stability-test netctl netlib state decide supervisor cpuwatch drill manifest; do
   if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi
+done
+
+# 旧的三层 stabilityd 监督脚本已被 supervisor 取代；还留着说明升级不完整
+for t in stabilityd-super stabilityd-guard; do
+  if [ -f "$ROOT/tools/$t.sh" ]; then bad "旧监督脚本 tools/$t.sh 仍在（应由 tools/supervisor.sh 取代）"; else ok "旧监督脚本 tools/$t.sh 已移除"; fi
 done
 
 # 所有 shell 脚本过一遍语法（部署前最便宜的一关）
@@ -102,23 +118,65 @@ fi
 
 # 回归（2026-12-15）：lans 的规范形式。多接口（wlan2 + rndis0）时两个来源的顺序不同，
 # 顺序敏感比较会判成 "lans changed" → 每 30s 全量重下发 → 客户端反复断流。
-# 要求：同样一组网段（乱序/重复）规范化后结果一致，且 apply / ensure 共用 vs_lans_norm。
-lans_norm_src=$(sed -n '/^vs_lans_norm()/,/^}/p' "$ROOT/vpnshare.sh" 2>/dev/null)
+# 整改后探测/规范化统一在 tools/netlib.sh（nl_lans_norm / nl_all_lans），vpnshare/tunshare/
+# stabilityd/netctl 共用同一份；这里只验证规范形式仍稳定且确实只此一处实现。
+lans_norm_src=$(sed -n '/^nl_lans_norm()/,/^}/p' "$ROOT/tools/netlib.sh" 2>/dev/null)
 lans_norm_ok=0
 if [ -n "$lans_norm_src" ]; then
   a=$(sh -c "$lans_norm_src
-vs_lans_norm '10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
+nl_lans_norm '10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
   b=$(sh -c "$lans_norm_src
-vs_lans_norm '10.216.160.0/24 10.46.198.0/24 192.168.1.0/24'")
+nl_lans_norm '10.216.160.0/24 10.46.198.0/24 192.168.1.0/24'")
   c=$(sh -c "$lans_norm_src
-vs_lans_norm '10.46.198.0/24 10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
+nl_lans_norm '10.46.198.0/24 10.216.160.0/24 192.168.1.0/24 10.46.198.0/24'")
   [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && lans_norm_ok=1
 fi
-n_norm=$(grep -c 'vs_lans_norm' "$ROOT/vpnshare.sh" 2>/dev/null)
-if [ "$lans_norm_ok" = 1 ] && [ "${n_norm:-0}" -ge 4 ]; then
-  ok "lans 规范化回归：多接口乱序/重复 → 同一结果，且 apply/ensure 共用 vs_lans_norm"
+n_old_norm=$(grep -l 'vs_lans_norm' "$ROOT"/*.sh "$ROOT"/tools/*.sh 2>/dev/null | grep -v 'tools/smoke.sh' | wc -l | tr -d ' ')
+if [ "$lans_norm_ok" = 1 ] && [ "${n_old_norm:-0}" = 0 ]; then
+  ok "lans 规范化回归：多接口乱序/重复 → 同一结果；实现统一在 netlib（无旧 vs_lans_norm 副本）"
 else
-  bad "lans 规范化回归：多接口乱序结果不一致或没共用 vs_lans_norm（ok=$lans_norm_ok n=${n_norm:-0}）"
+  bad "lans 规范化回归：结果不一致，或仍有旧 vs_lans_norm 副本（ok=$lans_norm_ok old=$n_old_norm）"
+fi
+
+# 单一写入者门禁（docs/27 P0-1 / docs/28）：客户端网络策略只由 netctl 写。
+# 这些文件里不允许出现 iptables 的 A/I/D/F/N/X、ip rule add/del、ip route replace/flush/add/del。
+write_bad=""
+for f in vpnshare.sh tunshare.sh tools/stabilityd.sh tools/netmon.sh tools/netwatch.sh; do
+  [ -f "$ROOT/$f" ] || continue
+  code=$(sed 's/#.*$//' "$ROOT/$f" 2>/dev/null)
+  hit=$(printf '%s\n' "$code" | grep -nE '(^|[[:space:]])(iptables|ip6tables).*[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)|(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+rule[[:space:]]+(add|del)([[:space:]]|$)|(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)' | head -3)
+  [ -n "$hit" ] && write_bad="$write_bad $f($(printf '%s' "$hit" | head -1 | cut -d: -f1))"
+done
+if [ -z "$write_bad" ]; then
+  ok "网络策略单一写入者：vpnshare/tunshare/stabilityd/netmon/netwatch 无直接 iptables/ip rule/route 写入"
+else
+  bad "发现 netctl 之外的策略写入者:$write_bad（应改为写 state + netctl reconcile）"
+fi
+
+# 旧状态文件（存在即信号）不应再被核心组件读写（被删/迁移）
+legacy_bad=""
+for f in vpnshare.sh tunshare.sh tools/stabilityd.sh tools/netmon.sh tools/netwatch.sh; do
+  [ -f "$ROOT/$f" ] || continue
+  code=$(sed 's/#.*$//' "$ROOT/$f" 2>/dev/null)
+  hit=$(printf '%s\n' "$code" | grep -nE 'vpn\.health|tunshare\.failopen|auto_hotspot\.vpn([^.]|$)' | head -1)
+  [ -n "$hit" ] && legacy_bad="$legacy_bad $f($(printf '%s' "$hit" | cut -d: -f1))"
+done
+if [ -z "$legacy_bad" ]; then
+  ok "旧状态文件已退场：核心组件不读写 vpn.health / tunshare.failopen / auto_hotspot.vpn"
+else
+  bad "核心组件仍引用旧状态文件:$legacy_bad（应为 ah_state/*.json）"
+fi
+
+# 监督层收敛：service.sh 直接 exec supervisor；旧 guard/super/daemon guard 不再存在
+if grep -qE 'exec .*tools/supervisor\.sh"? run' "$ROOT/service.sh" 2>/dev/null; then
+  ok "service.sh → exec tools/supervisor.sh run（单层监督）"
+else
+  bad "service.sh 没有 exec tools/supervisor.sh run"
+fi
+if grep -qE '^[[:space:]]*(stabilityd_guard|tunshare_guard|proxyka_guard|connlog_guard)\(\)' "$ROOT/daemon.sh" 2>/dev/null; then
+  bad "daemon.sh 仍定义旧 *_guard()（应只由 supervisor 管进程）"
+else
+  ok "daemon.sh 不再包含 *_guard() 进程看护"
 fi
 
 # 宽屏适配：底栏在 ≥600px 要变成左侧导航栏，样式表里必须有这条媒体查询
@@ -151,61 +209,84 @@ if [ "$LIVE" = "1" ]; then
       bad "守护没在跑（pid 文件: ${DPID:-空}）"
     fi
 
-    # DNS 劫持目标 ↔ 实际监听
-    DNSPID=/data/local/tmp/ah_net/dns.pid
-    target=$(iptables -t nat -S PREROUTING 2>/dev/null \
-      | grep -F -- '--comment autohs-vpn' | grep 'dport 53' \
-      | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
-    if [ -z "$target" ]; then
-      warn "PREROUTING 里没有 DNS 劫持规则（VPN 共享可能没下发）"
+    # ---- 监督层：唯一 supervisor ----
+    sup=$(cat /data/local/tmp/ah_supervisor.pid 2>/dev/null)
+    if [ -n "$sup" ] && [ -d "/proc/$sup" ] \
+       && case "$(cat "/proc/$sup/cmdline" 2>/dev/null | tr '\0' ' ')" in *"supervisor.sh"*) true;; *) false;; esac; then
+      ok "supervisor 运行中 (pid=$sup)"
     else
-      ok "DNS 劫持目标 $target"
-      case "$target" in
-        *:5353)
-          # 指向本机代理时，代理必须真的活着且真的在监听
-          p=""
-          [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
-          if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
-             && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'dnsmasq'*) true;; *) false;; esac; then
-            ok "dns.pid → dnsmasq (pid=$p)"
-            port_hex=$(printf '%04X' 5353)
-            if command -v ss >/dev/null 2>&1; then
-case "$(ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac && ok "5353 正在监听" || bad "5353 没有监听（客户端 DNS 会被黑洞）"
-            elif grep -qi ":$port_hex " /proc/net/udp 2>/dev/null; then
-              ok "5353 正在监听"
-            else
-              bad "5353 没有监听（客户端 DNS 会被黑洞）"
-            fi
-            a=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
-            sleep 2
-            b=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
-            if [ -n "$a" ] && [ -n "$b" ]; then
-              d=$((b - a))
-              if [ "$d" -lt 100 ]; then ok "dnsmasq CPU ${d} ticks/2s"
-              else bad "dnsmasq CPU ${d} ticks/2s（疑似 stdin 空转）"; fi
-            fi
-          else
-            bad "DNS 指向本机代理，但 dns.pid 不是活着的 dnsmasq（${p:-空}）"
-          fi
-          ;;
-        *)
-          warn "DNS 直连模式（$target），本机代理未参与"
-          ;;
-      esac
+      warn "supervisor 未运行（pid 文件: ${sup:-空}）"
     fi
 
-    # stabilityd：1 秒守护 + 蜂窝 DNS 备用实例
-    sp=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
-    if [ -n "$sp" ] && [ -d "/proc/$sp" ] \
-       && case "$(cat "/proc/$sp/cmdline" 2>/dev/null | tr '\0' ' ')" in *"stabilityd"*) true;; *) false;; esac; then
-      ok "stabilityd 运行中 (pid=$sp)"
-    else
-      warn "stabilityd 未运行（1 秒级 fail-open 不可用）"
+    # ---- 版本化状态快照（schema 校验；state.sh 已 source）----
+    for st in vpn tun net dns netctl; do
+      if [ -f "$AH_STATE_DIR/$st.json" ]; then
+        if state_valid "$st" >/dev/null 2>&1; then ok "状态 $st.json 通过 schema 校验"
+        else bad "状态 $st.json 不符合 conf/schema/$st.schema"; fi
+      else
+        warn "缺 $st.json（$st 组件可能未运行/未写入）"
+      fi
+    done
+
+    # ---- netctl 单一写入者对账 ----
+    if [ -f "$ROOT/tools/netctl.sh" ]; then
+      if ncout=$(sh "$ROOT/tools/netctl.sh" audit 2>&1); then
+        ok "netctl audit：期望=现状"
+      else
+        bad "netctl audit 有漂移：$(printf '%s' "$ncout" | tail -1)"
+        printf '%s\n' "$ncout" | head -8 | sed 's/^/      /'
+      fi
     fi
+
+    # ---- 旧版本规则残留（迁移完整性）----
+    legacy_rules=$( { for t in filter nat mangle; do iptables -w 5 -t $t -S 2>/dev/null; done; ip6tables -w 5 -S 2>/dev/null; } \
+      | grep -E -- '--comment (autohs-vpn|tunshare|ahs-dns-fb)( |$)' | head -3)
+    if [ -z "$legacy_rules" ]; then ok "无 autohs-vpn/tunshare/ahs-dns-fb 旧规则残留"
+    else bad "仍有旧规则残留（应跑 netctl.sh cleanup-legacy）"; fi
+    untagged53=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null | grep -E -- '--dport 53 .*-j DNAT' | grep -vc -- '--comment ')
+    if [ "${untagged53:-0}" = "0" ]; then ok "无旧版无注释 53 DNAT 残留"
+    else bad "还有 $untagged53 条无注释 53 DNAT（netmon 旧规则）"; fi
+
+    # ---- DNS 劫持目标 ↔ 实际监听（netctl 的 AHCTL_DNS* 链）----
+    DNSPID=/data/local/tmp/ah_net/dns.pid
+    target=$(iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
+    top_on=0; [ -n "$target" ] && top_on=1
+    [ -z "$target" ] && target=$(iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
+    [ -n "$target" ] && { [ "$top_on" = 1 ] && ok "DNS 顶层兜底生效 → $target" || ok "DNS 劫持目标 $target"; } \
+      || warn "AHCTL_DNS 里没有 DNS 劫持目标（客户端 DNS 可能走系统解析器）"
+
+    # 5353 代理：pid 活着 + 命令行对 + 真的在 listen + 不空转
+    d53ok=0
+    p=""
+    [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
+    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
+       && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'dnsmasq'*'--port=5353'*) true;; *) false;; esac; then
+      ok "dns.pid → 5353 dnsmasq (pid=$p)"
+      if command -v ss >/dev/null 2>&1; then
+        case "$(ss -lun 2>/dev/null)" in *':5353 '*) d53ok=1; ok "5353 正在监听" ;; *) bad "5353 没有监听（客户端 DNS 会被黑洞）" ;; esac
+      elif grep -qi ':14F1 ' /proc/net/udp 2>/dev/null; then
+        d53ok=1; ok "5353 正在监听"
+      else
+        bad "5353 没有监听（客户端 DNS 会被黑洞）"
+      fi
+      a=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+      sleep 2
+      b=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+      if [ -n "$a" ] && [ -n "$b" ]; then
+        d=$((b - a))
+        if [ "$d" -lt 100 ]; then ok "5353 dnsmasq CPU ${d} ticks/2s"
+        else bad "5353 dnsmasq CPU ${d} ticks/2s（疑似 stdin 空转）"; fi
+      fi
+    else
+      warn "5353 dnsmasq 未运行（dns.pid: ${p:-空}；此时应由 5354 顶层兜底）"
+    fi
+
+    # 5354 蜂窝兜底 DNS：常驻 + 不空转
+    c54ok=0
     cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
     if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
        && case "$(cat "/proc/$cp/cmdline" 2>/dev/null | tr '\0' ' ')" in *'port=5354'*) true;; *) false;; esac; then
-      ok "DNS 备用实例 5354 运行中"
+      c54ok=1; ok "DNS 备用实例 5354 运行中 (pid=$cp)"
       a=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
       sleep 1
       b=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
@@ -215,33 +296,62 @@ case "$(ss -lun 2>/dev/null)" in *':5353 '*) true;; *) false;; esac && ok "5353 
         else bad "5354 CPU ${d} ticks/1s（疑似 stdin 空转/耗电）"; fi
       fi
     else
-      warn "DNS 备用实例 5354 未运行"
-    fi
-    if [ -f /data/local/tmp/vpn.health ]; then
-      hs=$(sed -n 's/^state=//p' /data/local/tmp/vpn.health | tail -1)
-      case "$hs" in
-        up) ok "VPN 健康探测 state=up" ;;
-        *)  warn "VPN 健康探测 state=${hs:-?}" ;;
-      esac
-    else
-      warn "缺 vpn.health（stabilityd 可能未运行）"
+      warn "DNS 备用实例 5354 未运行（DNS 故障时没有兜底）"
     fi
 
-    if case "$(iptables -t nat -S PREROUTING 2>/dev/null)" in *'--comment autohs-vpn'*) true;; *) false;; esac; then
-      ok "VPN 共享规则存在"
-case "$(ip rule 2>/dev/null)" in *"20400:"*) true;; *) false;; esac && ok "ip rule 20400（LAN 例外）" || warn "缺 ip rule 20400"
-      if [ -f /data/local/tmp/tunshare.failopen ]; then
-        warn "VPN 数据面假死：fail-open 生效（客户端直连 + DNS 兜底）"
-      fi
-case "$(ip rule 2>/dev/null)" in *"20450:"*) true;; *) false;; esac && ok "ip rule 20450（进 tunshare）" || warn "缺 ip rule 20450（fail-open 或未接管）"
-      if ip link 2>/dev/null | grep -qE ': (tun|wg|ppp|tap)[0-9a-zA-Z_]*:'; then
-case "$(ip rule 2>/dev/null)" in *"20500:"*) true;; *) false;; esac && ok "ip rule 20500（兜底/进隧道）" || bad "缺 ip rule 20500（客户端流量不进隧道）"
-      else
-        # VPN 未连接时 20500 本来就不该在；客户端由 tunshare/直连兜底
-        warn "VPN 未连接：20500 未下发（客户端走直连）"
-      fi
+    # 目标与 listener 对齐
+    case "$target" in
+      *:5353) [ "$d53ok" = 1 ] && ok "DNS 目标 5353 确实在监听" || bad "DNS 目标指向 5353，但代理没在监听" ;;
+      *:5354) [ "$c54ok" = 1 ] && ok "DNS 目标 5354 确实在运行" || bad "DNS 目标指向 5354，但兜底实例不在" ;;
+      '') ;;
+      *) ok "DNS 目标 $target（直连隧道 DNS，无本机实例可查）" ;;
+    esac
+
+    # ---- stabilityd 健康/决策/探针（结构化 net.json 为准）----
+    sp=$(cat /data/local/tmp/stabilityd.pid 2>/dev/null)
+    if [ -n "$sp" ] && [ -d "/proc/$sp" ] \
+       && case "$(cat "/proc/$sp/cmdline" 2>/dev/null | tr '\0' ' ')" in *"stabilityd"*) true;; *) false;; esac; then
+      ok "stabilityd 运行中 (pid=$sp)"
     else
-      warn "没有 autohs-vpn 规则（VPN 共享未开启或未下发）"
+      warn "stabilityd 未运行（客户端视角探针/决策器不可用）"
+    fi
+    if [ -f "$AH_STATE_DIR/net.json" ]; then
+      hs=$(state_get "$AH_STATE_DIR/net.json" vpn 2>/dev/null)
+      fo=$(state_get "$AH_STATE_DIR/net.json" fail_open 2>/dev/null)
+      dp=$(state_get "$AH_STATE_DIR/net.json" dns_probe 2>/dev/null)
+      cp=$(state_get "$AH_STATE_DIR/net.json" client_path 2>/dev/null)
+      df=$(state_get "$AH_STATE_DIR/net.json" dns_failover 2>/dev/null)
+      case "$hs" in
+        up) ok "VPN 健康探测 vpn=up" ;;
+        *)  warn "VPN 健康探测 vpn=${hs:-?}" ;;
+      esac
+      if [ "$fo" = "1" ]; then warn "fail-open 生效（客户端直连 + DNS 兜底 5354）"; else ok "fail-open 未触发"; fi
+      if [ "$dp" = "ok" ]; then ok "DNS 主动探针：5353 答对（one.one.one.one → 1.1.1.1/1.0.0.1）"; else warn "DNS 主动探针=$dp"; fi
+      [ -n "$cp" ] && { if [ "$cp" = "weak" ]; then bad "客户端路径探针：weak（客户端第一跳走错）"; else ok "客户端路径探针：$cp"; fi; }
+      [ "$df" = "1" ] && warn "dns_failover=1（DNS 当前由 5354 兜底）" || ok "dns_failover=0"
+    else
+      warn "缺 net.json（stabilityd 可能未运行）"
+    fi
+
+    # ---- ip rule 摘要（netctl audit 已逐项对账；这里只报关键状态）----
+    mode=$(state_get "$AH_STATE_DIR/netctl.json" mode 2>/dev/null)
+    case "$mode" in
+      tun)
+        case "$(ip rule 2>/dev/null)" in *"20450:"*) ok "ip rule 20450（进 tunshare）" ;; *) bad "netctl mode=tun 但缺 ip rule 20450" ;; esac
+        case "$(ip rule 2>/dev/null)" in *"20500:"*) ok "ip rule 20500（直连兜底）" ;; *) warn "缺 ip rule 20500（20450 撤除时客户端无兜底）" ;; esac
+        ;;
+      direct) warn "netctl mode=direct（fail-open/中转未 ready：20450 已撤、20500 直连）" ;;
+      *)      warn "netctl mode=${mode:-?}（没有 VPN 共享策略）" ;;
+    esac
+    case "$(ip rule 2>/dev/null)" in *"20400:"*) ok "ip rule 20400（LAN 例外）" ;; *) warn "缺 ip rule 20400" ;; esac
+
+    # ---- 事件 JSONL / 发布指纹（有则查）----
+    if ls "$AH_STATE_DIR"/events-*.jsonl >/dev/null 2>&1; then ok "事件 JSONL 存在"; else warn "还没有事件 JSONL（ah_state/events-*.jsonl）"; fi
+    if [ -f "$ROOT/manifest.sha256" ] && [ -f "$ROOT/tools/manifest.sh" ]; then
+      if sh "$ROOT/tools/manifest.sh" verify >/dev/null 2>&1; then ok "发布指纹校验通过（manifest.sha256 + buildId）"
+      else bad "发布指纹校验失败（模块文件与 manifest 不符 / 被回滚）"; fi
+    else
+      warn "无 manifest.sha256（源码/手工部署无发布指纹；打包安装才会有）"
     fi
   fi
 fi

@@ -1,6 +1,9 @@
 # 热点流量走 VPN
 
 > [← 返回 README](../README.md) [← 网络延迟 · 指纹手册](11-latency-fingerprints.md) [版本控制与提交历史 →](13-git-history.md)
+>
+> **2026-12-17 整改提示**：VPN 共享现在只写 `vpn.json` 意图，规则由 `tools/netctl.sh` 统一生成；`auto_hotspot.vpn` 8 字段
+> STATE、`vs_apply`/`vs_apply_inc`、`vpnshare` 直接写 iptables 都已删除。设计与新行为见 [28](28-net-policy-ownership.md)/[29](29-rectification-2026-12-17.md)。
 
 ---
 

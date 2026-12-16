@@ -27,6 +27,11 @@ CFG=$MOD/config.conf
 NEW=$T/ah_webui.conf.new
 
 [ -f "$CFG" ] && . "$CFG" 2>/dev/null
+# 结构化状态（docs/27 §P0-3/P0-5）：结论/健康/网络字段都读 ah_state/*.json，
+# 不再 grep 日志英文、不再 cut 竖线分隔的 STATE 文件。旧文件仅作迁移期 fallback。
+MODDIR=$MOD
+STATE_SCHEMA_DIR=${STATE_SCHEMA_DIR:-$MOD/conf/schema}
+. "$MOD/tools/state.sh"
 
 kv() { printf '%s=%s\n' "$1" "$(printf '%s' "${2-}" | tr '\n\r\t' '   ')"; }
 num() { case "${1-}" in ''|*[!0-9]*) printf '%s' "${2-}" ;; *) printf '%s' "$1" ;; esac; }
@@ -37,24 +42,33 @@ ap_iface() {
     | head -1 | cut -d: -f2 | tr -d ' '
 }
 
-# 从日志里取每个条件组"最后一次结论"，用于展示 ✓/✗
+# 每个条件组"最后一次结论"，用于展示 ✓/✗。
 #
-# 注意：daemon.sh 的日志文本是**英文**（约定见 e35f8ab），这里是两份必须同步修改的
-# 契约之一，另一份是 webroot/index.html 里的 LOG_RULES（英文 → 中文/日文）。
-# 改 daemon.sh 的结论措辞时，这两处都要跟着改，否则状态页会一直显示 ?。
+# 首选 daemon.sh 写的结构化状态 daemon.json（charge/temp/geo/act 是完整日志行，
+# 文案仍与 LOG_RULES 对齐）；daemon.json 还不存在时回退旧的日志 grep（迁移期）。
 last_verdicts() {
-  [ -f "$LOG" ] || return 0
-  awk '
-    /✓ temps:|✗ battery temp|✗ skin temp|✗ die temp/                              { t = $0 }
-    /✓ on charger|✓ fully charged|✗ no charger|✗ not charging|✗ battery too low/  { c = $0 }
-    /✓ location|✗ location/                                                       { g = $0 }
-    /· force mode|· conditions met|· hotspot state|· ✈ airplane mode/             { a = $0 }
-    END {
-      printf "last_charge=%s\n", c
-      printf "last_temp=%s\n",   t
-      printf "last_geo=%s\n",    g
-      printf "last_act=%s\n",    a
-    }' "$LOG"
+  local dv="$AH_STATE_DIR/daemon.json" c="" t="" g="" a="" old="" oc="" ot="" og="" oa=""
+  if [ -f "$dv" ]; then
+    c=$(state_get "$dv" charge 2>/dev/null)
+    t=$(state_get "$dv" temp 2>/dev/null)
+    g=$(state_get "$dv" geo 2>/dev/null)
+    a=$(state_get "$dv" act 2>/dev/null)
+  fi
+  # force 模式下 daemon 不评估充/温/位置 → daemon.json 里这几组为空；用主日志里的上一轮结论补齐
+  # （与旧行为一致：UI 仍显示最后一次判定），同时不让空状态把旧结论盖掉。
+  if { [ -z "$c" ] || [ -z "$t" ] || [ -z "$g" ] || [ -z "$a" ]; } && [ -f "$LOG" ]; then
+    old=$(awk '
+      /✓ temps:|✗ battery temp|✗ skin temp|✗ die temp/                              { t = $0 }
+      /✓ on charger|✓ fully charged|✗ no charger|✗ not charging|✗ battery too low/  { c = $0 }
+      /✓ location|✗ location/                                                       { g = $0 }
+      /· force mode|· conditions met|· hotspot state|· ✈ airplane mode/             { a = $0 }
+      END { print "c=" c; print "t=" t; print "g=" g; print "a=" a }' "$LOG")
+    [ -z "$c" ] && c=$(printf '%s\n' "$old" | sed -n 's/^c=//p')
+    [ -z "$t" ] && t=$(printf '%s\n' "$old" | sed -n 's/^t=//p')
+    [ -z "$g" ] && g=$(printf '%s\n' "$old" | sed -n 's/^g=//p')
+    [ -z "$a" ] && a=$(printf '%s\n' "$old" | sed -n 's/^a=//p')
+  fi
+  printf 'last_charge=%s\nlast_temp=%s\nlast_geo=%s\nlast_act=%s\n' "$c" "$t" "$g" "$a"
 }
 
 do_status() {
@@ -129,11 +143,18 @@ do_status() {
   kv beacon_age "$bage"
   # ---- VPN 共享（轻量信号，详细用 vpn status）----
   [ -f "$T/auto_hotspot.vpn.off" ] && kv vpn_off 1 || kv vpn_off 0
-  rules=$(ip rule 2>/dev/null | grep -cE '^(20400|20500):')
+  rules=$(ip rule 2>/dev/null | grep -cE '^(20400|20450|20500):')
   kv vpn_rules "$(num "$rules" 0)"
   tun=$(ip -o link 2>/dev/null | awk -F': ' '$2 ~ /^(tun|wg|ppp|tap)[0-9a-zA-Z_]*$/ {print $2; exit}')
   kv vpn_iface "$tun"
-  [ -f "$T/auto_hotspot.vpn" ] && kv vpn_state "$(cat "$T/auto_hotspot.vpn" 2>/dev/null)" || kv vpn_state ""
+  if [ -f "$AH_STATE_DIR/vpn.json" ]; then
+    kv vpn_state "want=$(state_get "$AH_STATE_DIR/vpn.json" want 2>/dev/null) state=$(state_get "$AH_STATE_DIR/vpn.json" state 2>/dev/null) tun=$(state_get "$AH_STATE_DIR/vpn.json" tun 2>/dev/null) dns=$(state_get "$AH_STATE_DIR/vpn.json" dns 2>/dev/null)"
+  else
+    kv vpn_state ""
+  fi
+  kv net_mode "$(state_get "$AH_STATE_DIR/netctl.json" mode 2>/dev/null)"
+  kv failopen "$(state_get "$AH_STATE_DIR/net.json" fail_open 2>/dev/null)"
+  kv dns_probe "$(state_get "$AH_STATE_DIR/net.json" dns_probe 2>/dev/null)"
 
   # ---- DHCP DNS 下发 ----
   df=$(sed -n 's/^DHCP_DNS=//p' "$CFG" 2>/dev/null | tail -1 | tr -d ' \r"')
@@ -170,6 +191,13 @@ do_status() {
   kv log_lines "$(num "$(wc -l < "$LOG" 2>/dev/null)" 0)"
   kv poll "$POLL_INTERVAL"
   kv geo_r "$GEO_RADIUS_M"
+
+  # ---- 发布指纹 / 模块完整性（manifest.sh verify 写的 integrity.json）----
+  kv integrity_ok "$(state_get "$AH_STATE_DIR/integrity.json" ok 2>/dev/null)"
+  kv integrity_missing "$(state_get "$AH_STATE_DIR/integrity.json" missing 2>/dev/null)"
+  kv integrity_changed "$(state_get "$AH_STATE_DIR/integrity.json" changed 2>/dev/null)"
+  kv integrity_checked_ts "$(state_get "$AH_STATE_DIR/integrity.json" checked_ts 2>/dev/null)"
+  kv build_id "$(sed -n 's/^buildId=//p' "$MOD/module.prop" 2>/dev/null | head -1)"
 }
 
 do_clients() {
@@ -448,10 +476,16 @@ do_avail() {
   fi
   sb=$(pidof sing-box 2>/dev/null | tr ' ' ',')
   vif=${VPN_SHARE_IFACE:-}
-  [ -n "$vif" ] || vif=$(cut -d'|' -f2 /data/local/tmp/auto_hotspot.vpn 2>/dev/null | tr -d ' \r')
+  [ -n "$vif" ] || vif=$(state_get "$AH_STATE_DIR/vpn.json" tun 2>/dev/null | tr -d ' \r')
   [ -n "$vif" ] || vif=$(/system/bin/ip route show table all 2>/dev/null \
     | awk '$1 == "default" { for (i = 1; i <= NF; i++) if ($i == "dev" && $(i+1) ~ /^(tun|wg|ppp|tap)[0-9]*$/) { print $(i+1); exit } }')
-  if [ -f /data/local/tmp/tunshare.failopen ]; then
+  # 首选 stabilityd 的结构化决策；迁移期 net.json 还不存在时才看旧 marker
+  if [ -f "$AH_STATE_DIR/net.json" ]; then
+    case "$(state_get "$AH_STATE_DIR/net.json" fail_open 2>/dev/null)" in
+      1) vpn=stale ;;
+      *) if [ -n "$vif" ] && /system/bin/ip link show "$vif" >/dev/null 2>&1; then vpn=up; else vpn=down; fi ;;
+    esac
+  elif [ -f /data/local/tmp/tunshare.failopen ]; then
     vpn=stale
   elif [ -n "$vif" ] && /system/bin/ip link show "$vif" >/dev/null 2>&1; then
     vpn=up
@@ -470,24 +504,56 @@ do_avail() {
   kv split_count "${sc:-0}"
 }
 
-# 稳定性状态/事件：供 WebUI 告警卡使用
+# 稳定性状态/事件：供 WebUI 告警卡使用（结构化 net.json 为准，旧文件仅 fallback）
 do_stability() {
-  local h ts fo last
-  h=$(sed -n 's/^state=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
-  ts=$(sed -n 's/^ts=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
-  [ -f /data/local/tmp/tunshare.failopen ] && fo=1 || fo=0
-  last=$(tail -n 1 /data/local/tmp/stability.events 2>/dev/null | cut -d'|' -f2)
+  local h ts fo last dp df cp po
+  if [ -f "$AH_STATE_DIR/net.json" ]; then
+    h=$(state_get "$AH_STATE_DIR/net.json" vpn 2>/dev/null)
+    ts=$(state_get "$AH_STATE_DIR/net.json" health_ts 2>/dev/null)
+    fo=$(state_get "$AH_STATE_DIR/net.json" fail_open 2>/dev/null)
+    dp=$(state_get "$AH_STATE_DIR/net.json" dns_probe 2>/dev/null)
+    df=$(state_get "$AH_STATE_DIR/net.json" dns_failover 2>/dev/null)
+    cp=$(state_get "$AH_STATE_DIR/net.json" client_path 2>/dev/null)
+    po=$(state_get "$AH_STATE_DIR/net.json" path_ok 2>/dev/null)
+  else
+    h=$(sed -n 's/^state=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
+    ts=$(sed -n 's/^ts=//p' /data/local/tmp/vpn.health 2>/dev/null | tail -1)
+    [ -f /data/local/tmp/tunshare.failopen ] && fo=1 || fo=0
+  fi
+  last=$(state_events_legacy 1 2>/dev/null | tail -1 | cut -d'|' -f2)
+  [ -n "$last" ] || last=$(tail -n 1 /data/local/tmp/stability.events 2>/dev/null | cut -d'|' -f2)
   kv health "${h:-unknown}"
   kv health_ts "${ts:-0}"
-  kv failopen "$fo"
+  kv failopen "${fo:-0}"
   kv last_event "${last:-}"
+  kv dns_probe "${dp:-}"
+  kv dns_failover "${df:-0}"
+  kv client_path "${cp:-}"
+  kv path_ok "${po:-}"
 }
 
 case "$1" in
   status)   do_status ;;
   avail)    do_avail ;;
   stability) do_stability ;;
-  events)   cat /data/local/tmp/stability.events 2>/dev/null ;;
+  events)
+    if ls "$AH_STATE_DIR"/events-*.jsonl >/dev/null 2>&1; then
+      state_events_legacy "${2:-200}"
+    else
+      cat /data/local/tmp/stability.events 2>/dev/null
+    fi ;;
+  statejson) state_snapshot ;;
+  integrity)
+    if [ -f "$AH_STATE_DIR/integrity.json" ]; then
+      state_get "$AH_STATE_DIR/integrity.json" ok 2>/dev/null | sed 's/^/ok=/'
+      state_get "$AH_STATE_DIR/integrity.json" checked_ts 2>/dev/null | sed 's/^/checked_ts=/'
+      state_get "$AH_STATE_DIR/integrity.json" changed 2>/dev/null | sed 's/^/changed=/'
+      state_get "$AH_STATE_DIR/integrity.json" missing 2>/dev/null | sed 's/^/missing=/'
+      state_get "$AH_STATE_DIR/integrity.json" expected 2>/dev/null | sed 's/^/expected=/'
+      state_get "$AH_STATE_DIR/integrity.json" actual 2>/dev/null | sed 's/^/actual=/'
+    else
+      echo "ok="; echo "checked_ts=0"
+    fi ;;
   config)   cat "$CFG" 2>/dev/null ;;
   save)     do_save ;;
   clients)  do_clients ;;

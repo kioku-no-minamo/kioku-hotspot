@@ -29,6 +29,7 @@
 #   netmon.sh reset           清空统计（不删 dns.tsv）
 MODDIR=$(cd "${0%/*}/.." && pwd)
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
+. "$MODDIR/tools/state.sh"
 
 : "${NETMON:=1}"
 : "${NETMON_DNS:=1}"
@@ -56,7 +57,6 @@ _aw() {
   local _f="$1"; shift
   printf '%s\n' "$*" > "$_f.$$" 2>/dev/null && mv -f "$_f.$$" "$_f" 2>/dev/null
 }
-VPNSTATE=/data/local/tmp/auto_hotspot.vpn
 LOG=/data/local/tmp/auto_hotspot.log
 
 mkdir -p "$DIR" 2>/dev/null
@@ -233,31 +233,33 @@ tick_flows() {
 }
 
 # ---------------------------------------------------------------- L1：DNS 代理
+# 53 DNAT / 5354 顶层切 DNS 现在由 tools/netctl.sh 计算并写入；netmon 只负责 5353 dnsmasq
+# 进程本身，并把实际状态写进 /data/local/tmp/ah_state/dns.json（唯一 writer）。
+
 dns_upstream() {
-  # tunshare 判定 VPN 数据面异常时会写这个标记；此时 DNS 必须走蜂窝兜底，
-  # 不能再把客户端查询送进已经死掉的 VPN DNS。
-  if [ -f /data/local/tmp/tunshare.failopen ]; then
-    local fb="${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
+  # fail-open 时 DNS 必须走蜂窝兜底，不能送进死隧道。
+  local now ts fo d fb
+  now=$(date +%s)
+  fo=$(state_get "$AH_STATE_DIR/net.json" fail_open 2>/dev/null)
+  ts=$(state_get "$AH_STATE_DIR/net.json" ts 2>/dev/null)
+  case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+  if [ "$fo" = "1" ] && [ $((now - ts)) -le 60 ]; then
+    fb="${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
     echo "$fb" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || fb=223.5.5.5
     echo "$fb"
     return 0
   fi
-  # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游
-  # 格式：ts|tun|tbl|tblid|dns|ifc|cfg|nets —— DNS 在第 5 个字段，
-  # 第 4 个是路由表号（1068 之类），拿错会把 dnsmasq 指到不存在的服务器
-  [ -f "$VPNSTATE" ] || { echo 127.0.0.1; return 0; }
-  local d
-  d=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null | tr -d ' \r\t')
+  # VPN 共享开着时，DNS 要跟着进隧道，否则会泄漏到蜂窝上游。
+  # vpnshare 已把「VPN 下发 DNS / 手动指定 / off」解析成 vpn.json 的 dns 字段。
+  d=$(state_get "$AH_STATE_DIR/vpn.json" dns 2>/dev/null)
+  d=$(printf '%s' "$d" | tr -d ' \r\t')
   case "$d" in
-    # 状态文件里没给隧道 DNS → 退回系统解析器（走默认网络，属于已知泄漏面）
-    ''|auto|off|none) echo 127.0.0.1; return 0 ;;
+    ''|auto|off|none|disabled) echo 127.0.0.1; return 0 ;;
   esac
-  # 有值就必须是合法 IPv4。写坏了宁可不代理，也不能把客户端指到不存在的服务器
-  echo "$d" | awk -F. 'NF != 4 { exit 1 }
+  printf '%s' "$d" | awk -F. 'NF != 4 { exit 1 }
     { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]{1,3}$/ || $i + 0 > 255) exit 1 }' || return 1
   echo "$d"
 }
-
 
 # 找我们自己的 dnsmasq：用「端口 + 监听地址」两个相邻参数精确匹配，
 # 再把 /proc/<pid>/cmdline 的 argv[0] 复核一遍 —— pgrep -f 会连调用它的
@@ -273,63 +275,101 @@ dns_procs() {
   done
 }
 
-# 按「目标端口」认规则，不依赖当前有没有 wlan2 —— 这正是以前删不掉的原因
-dns_rules() {
-  # 只认「自己插的、无 -m comment 的」规则。vpnshare 的 DNAT 都带
-  # `-m comment --comment autohs-vpn`，共用同一个 5353 —— 不能把它一起删掉，
-  # 否则 netmon dns off 会把 VPN 共享的 DNS 劫持规则误删（客户端 DNS 黑洞）。
-  iptables -t nat -S PREROUTING 2>/dev/null \
-    | grep -E -- "^-A PREROUTING .*--dport 53 .*-j DNAT --to-destination [^ ]+:${NETMON_DNS_PORT}$" \
-    | grep -v -- '--comment'
-}
-
-dns_flush_rules() {
-  local l
-  dns_rules | while read -r l; do
-    # -A PREROUTING ... → -D PREROUTING ...
-    iptables -t nat -D PREROUTING ${l#-A PREROUTING } 2>/dev/null
+# 强行收掉一个 dnsmasq：SIGSTOP 的进程 TERM 不生效，先 CONT 再 TERM，等 2s，再 KILL。
+# 以前 dns_stop 只发 TERM 不等 → 遇到冻结的实例会卡 ~9s 且杀不掉（审计 §4.2）。
+dns_kill() {
+  local p="$1" i=0
+  [ -n "$p" ] && [ -d "/proc/$p" ] || return 0
+  kill -CONT "$p" 2>/dev/null
+  kill -TERM "$p" 2>/dev/null
+  while [ "$i" -lt 10 ] && [ -d "/proc/$p" ]; do
+    sleep 0.2 2>/dev/null || sleep 1
+    i=$((i + 1))
   done
+  [ -d "/proc/$p" ] && kill -KILL "$p" 2>/dev/null
+  return 0
 }
 
-# pid 活着 ≠ 代理活着：/data/local/tmp 跨重启保留，dns.pid 里的号可能已被
-# 系统重用给别的进程（实测重启后 9685 变成了 com.oplus.pantanal.ums）。
-# 光 kill -0 会误判成「代理还在跑」，于是永远不启动 dnsmasq，而 vpnshare 还
-# 把客户端 DNS DNAT 到这个没人监听的端口 —— 表现就是「热点能连，但没有网」。
-# 用 /proc/<pid>/cmdline 核对它确实是我们的 dnsmasq（root 能读别人的 cmdline）。
+# 5353 只允许一个实例：优先保留「非 T 状态 + 带 --server=/ 国内分流」的 netmon 实例。
+# （旧 dns5353_dedupe 会保 SIGSTOP 冻住的旧进程、杀新的 → 审计 §4.1）
+dns_dedupe() {
+  local p list keep="" alt="" st cmd
+  list=$(dns_procs 2>/dev/null)
+  # shellcheck disable=SC2086
+  set -- $list
+  [ $# -le 1 ] && return 0
+  for p in "$@"; do
+    st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null)
+    cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
+    if [ "$st" != "T" ] && case "$cmd" in *"--server=/"*) true;; *) false;; esac; then keep=$p; break; fi
+    [ -n "$alt" ] || alt=$p
+  done
+  if [ -z "$keep" ]; then
+    for p in "$@"; do
+      st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null)
+      [ "$st" != "T" ] && { keep=$p; break; }
+    done
+  fi
+  [ -n "$keep" ] || keep=${alt:-$1}
+  for p in "$@"; do
+    [ "$p" = "$keep" ] && continue
+    dns_kill "$p"
+    log "⚠ duplicate 5353 resolver: killed $p, kept $keep"
+  done
+  _aw "$DNSPID" "$keep"
+}
+
+# pid 活着 ≠ 代理活着：/data/local/tmp 跨重启保留，dns.pid 里的号可能已被系统复用。
 dns_alive() {
-  local p cmd
+  local p cmd port_hex
   [ -f "$DNSPID" ] || return 1
   p=$(cat "$DNSPID" 2>/dev/null)
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
   cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
   case "$cmd" in *dnsmasq*"--port=$NETMON_DNS_PORT"*) ;; *) return 1 ;; esac
-  # 进程活着不等于在监听：dnsmasq 可能卡在 bind/初始化。
   if command -v ss >/dev/null 2>&1; then
-case "$(ss -lun 2>/dev/null)" in *":$NETMON_DNS_PORT "*) true;; *) false;; esac
+    case "$(ss -lun 2>/dev/null)" in *":$NETMON_DNS_PORT "*) true;; *) false;; esac
   else
     port_hex=$(printf '%04X' "$NETMON_DNS_PORT")
     grep -qi ":$port_hex " /proc/net/udp 2>/dev/null
   fi
 }
 
-dns_stop() {
-  local p killed=0
-  if [ -f "$DNSPID" ]; then
-    p=$(cat "$DNSPID" 2>/dev/null)
-    [ -n "$p" ] && kill "$p" 2>/dev/null && killed=1
-    rm -f "$DNSPID"
+# 把 5353 代理的实际状态写进 dns.json（单 writer）；变化时请 netctl 对账。
+# 心跳最多每 20s 一次；netctl 的 DNS TTL 是 120s，足够覆盖。
+DNS_LAST_SIG=""
+DNS_LAST_TS=0
+DNS_SPLIT_COUNT=""
+dns_write_state() { # alive addr port upstream iface state split_count
+  local alive="$1" addr="$2" port="$3" up="$4" ifc="$5" st="$6" sc="${7:-0}"
+  local now sig
+  now=$(date +%s)
+  sig="$alive|$addr|$port|$up|$ifc|$st|$sc"
+  if [ "$sig" = "$DNS_LAST_SIG" ] && [ $((now - DNS_LAST_TS)) -lt 20 ]; then return 0; fi
+  if state_write dns proxy_alive="$alive" addr="$addr" port="$port" upstream="$up" iface="$ifc" split_count="$sc" state="$st" 2>/dev/null; then
+    if [ "$sig" != "$DNS_LAST_SIG" ]; then
+      DNS_LAST_SIG=$sig; DNS_LAST_TS=$now
+      [ -x "$MODDIR/tools/netctl.sh" ] && ( sh "$MODDIR/tools/netctl.sh" reconcile --force >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+    else
+      DNS_LAST_TS=$now
+    fi
   fi
-  # pid 文件丢了 / 进程换了 pid，也要能收尸（按端口+监听地址认，不依赖接口名）
-  for p in $(dns_procs); do
-    kill "$p" 2>/dev/null && killed=1
-  done
-  dns_flush_rules
-  rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
-  [ "$killed" = "1" ] && log "dns proxy stopped"
-  return 0
 }
 
+dns_stop() {
+  local p
+  if [ -f "$DNSPID" ]; then
+    p=$(cat "$DNSPID" 2>/dev/null)
+    [ -n "$p" ] && dns_kill "$p"
+    rm -f "$DNSPID"
+  fi
+  # pid 文件丢了 / 进程换了 pid，也要能收尸（按端口+监听地址认）
+  for p in $(dns_procs); do dns_kill "$p"; done
+  rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
+  dns_write_state 0 "" "$NETMON_DNS_PORT" "" "" stopped 0
+  return 0
+}
 
 # 起一台 dnsmasq（stdin 用「写端常开但没数据」的 FIFO，避免 100% CPU 空转）。
 # dnsmasq 2.51 前台模式会把 stdin 放进 select 集：/dev/null 会立刻 EOF→空转。
@@ -352,6 +392,12 @@ dns_split_args() {
 dns_split_sig() {
   local f="${SPLIT_CN_LIST_FILE:-$MODDIR/conf/cn-domains.txt}"
   printf '%s|%s|%s' "$SPLIT_DIRECT" "${SPLIT_CN_LIST:-1}" "$(stat -c '%Y:%s' "$f" 2>/dev/null)"
+}
+dns_split_count() {
+  local n
+  n=$(dns_split_domains | grep -c . 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  echo "$n"
 }
 
 dns_spawn() { # $1=listen addr  $2=upstream
@@ -384,8 +430,8 @@ dns_spinning() {
 }
 
 # 启动宽限期：dnsmasq 一启动要解析 200+ 条 --server 规则，正好撞上客户端重连的
-# 查询风暴，第一秒 CPU 能冲到 100+ ticks（2026-12-15 实测开热点 5/5 次被误判，
-# 白重启一次丢 3~5 秒 DNS）。刚起不满 15 秒一律不算空转。
+# 查询风暴，第一秒 CPU 能冲到 100+ ticks（2026-12-15 实测开热点 5/5 次被误判）。
+# 刚起不满 15 秒一律不算空转。
 dns_in_grace() {
   local st now
   st=$(cat "$DNSSTART" 2>/dev/null)
@@ -394,8 +440,7 @@ dns_in_grace() {
   [ $((now - st)) -lt "${DNS_GRACE:-15}" ]
 }
 
-# 运行中空转自愈：dns_spawn 起完只查一次，个别情况下跑了很久才开始空转
-# （历史坑）。每轮 tick 采样 2 秒，>120 tick（≈ 60 tick/s）就重启代理。
+# 运行中空转自愈：每轮 tick 采样 2 秒，>120 tick（≈ 60 tick/s）就重启代理。
 # 宽限期内的尖峰不算（见 dns_in_grace）。
 dns_watchdog() {
   local p a b
@@ -408,28 +453,43 @@ dns_watchdog() {
   b=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$b" ] || return 0
   [ $((b - a)) -gt 120 ] || return 0
   log "dns proxy spinning ($((b - a)) ticks/2s), restarting"
-  dns_stop
+  dns_restart
+}
+
+# 内部重启（owner 自己用 / stabilityd 的 dns probe 请求）：只换 dnsmasq 进程，
+# 不对客户端撤 DNAT（netctl 里目标仍是 5353，重启窗口内 5354 顶层兜底）。
+dns_restart() {
+  local p
+  log "dns proxy restart requested"
+  if [ -f "$DNSPID" ]; then
+    p=$(cat "$DNSPID" 2>/dev/null)
+    [ -n "$p" ] && dns_kill "$p"
+    rm -f "$DNSPID"
+  fi
+  for p in $(dns_procs); do dns_kill "$p"; done
+  rm -f "$DNSFIFO"
+  sleep 0.2 2>/dev/null || sleep 1
   dns_start
 }
 
 dns_start() {
-  local ifc addr up want bad
-  [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || { dns_stop; return 0; }
+  local ifc addr up want bad oldaddr split_sig oldsplit p sc
+  if [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ]; then :; else dns_stop; return 0; fi
   # 注意：**不能**因为没有 VPN 就撤掉代理。Android 的 dns_tether 只监听
   # 127.0.0.1 和 AP 的主地址（每次热点重启都会变的 10.x/172.x），**不监听**
   # 模块自己加的固定别名 192.168.1.1。客户端只要拿的是别名网段（静态 IP，
   # 或热点重启后没续租的旧 DHCP 地址），它的 DNS 就只能由这个代理应答；
   # 撤掉代理 = 这些客户端 DNS 直接超时（2026-12-06 23:07 实测）。
   # 没有 VPN 时代理的上游是 127.0.0.1（dns_tether），不经过隧道但照常解析。
-  ifc=$(dns_iface)
+  ifc=$(ap_iface)
   if [ -z "$ifc" ]; then dns_stop; return 0; fi   # 没有共享接口：顺手清理
   addr=$(ap_addr "$ifc")
   if [ -z "$addr" ]; then dns_stop; return 0; fi
   if ! up=$(dns_upstream); then
-    # 状态文件写坏了：宁可不代理，也不能把客户端指到不存在的服务器。日志去重
-    bad=$(cut -d'|' -f5 "$VPNSTATE" 2>/dev/null)
+    # vpn.json 写坏了：宁可不代理，也不能把客户端指到不存在的服务器。日志去重
+    bad=$(state_get "$AH_STATE_DIR/vpn.json" dns 2>/dev/null)
     if [ "$bad" != "$(cat "$DIR/dns.err" 2>/dev/null)" ]; then
-      log "dns proxy skipped: bad dns field in $VPNSTATE (dns=[$bad])"
+      log "dns proxy skipped: bad dns in vpn.json (dns=[$bad])"
     fi
     echo "$bad" > "$DIR/dns.err"
     dns_stop
@@ -440,51 +500,51 @@ dns_start() {
   oldaddr=$(cat "$DNSADDR" 2>/dev/null)
   split_sig=$(dns_split_sig)
   oldsplit=$(cat "$DNSSPLIT" 2>/dev/null)
-  # 上游、热点地址、国内域名分流表任一变化都要重启。
+  if [ "$split_sig" != "$oldsplit" ] || [ -z "$DNS_SPLIT_COUNT" ]; then DNS_SPLIT_COUNT=$(dns_split_count); fi
+  sc=$DNS_SPLIT_COUNT
+
+  # 先清掉重复/冻结的旧实例（挑一个能用的保留），再看它是否已经满足当前配置
+  dns_dedupe
   if dns_alive; then
-    [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && [ "$oldsplit" = "$split_sig" ] && return 0
-    kill "$(cat "$DNSPID")" 2>/dev/null
-    sleep 1
+    if [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && [ "$oldsplit" = "$split_sig" ]; then
+      dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
+      return 0
+    fi
+    dns_kill "$(cat "$DNSPID" 2>/dev/null)"
+    rm -f "$DNSPID"
   fi
-  # 没有认领的 5353 进程（例如 stabilityd 的直补实例）也要收掉，
-  # 否则两个 dnsmasq 会同时 bind 5353，查询随机命中错误的 resolver。
-  for p in $(dns_procs); do kill "$p" 2>/dev/null; done
+  # 没有认领的 5353 进程（例如旧 stabilityd 直补实例）也要收掉，否则两个 dnsmasq 抢 5353。
+  for p in $(dns_procs); do dns_kill "$p"; done
   rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
   dns_spawn "$addr" "$up"; sleep 1
-  # 起不来就别插规则：规则在而代理死 = 热点里所有客户端 DNS 全挂
+  # 起不来就别宣称代理在跑：netctl 会把客户端 DNS 指向 5354/隧道 DNS
   if ! dns_alive; then
-    log "dns proxy failed to start (upstream $up), no rules installed"
+    log "dns proxy failed to start (upstream $up), DNS stays on fallback until next round"
     rm -f "$DNSPID" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
-    dns_flush_rules
+    dns_write_state 0 "" "$NETMON_DNS_PORT" "" "$ifc" stopped "$sc"
     return 0
   fi
   # 自愈：个别情况下 stdin 仍会空转（历史坑）。重建 FIFO 再起一次，别让它一直烧 CPU。
   # 刚起 15 秒内不做这项检查（启动瞬间的 CPU 冲高是正常的，见 dns_in_grace）。
   if ! dns_in_grace && dns_spinning; then
     log "dns proxy spinning on stdin, restarting"
-    kill "$(cat "$DNSPID" 2>/dev/null)" 2>/dev/null
+    dns_kill "$(cat "$DNSPID" 2>/dev/null)"
     rm -f "$DNSFIFO" "$DNSPID"
     dns_spawn "$addr" "$up"; sleep 1
     if ! dns_alive; then
-      log "dns proxy failed to restart (upstream $up), no rules installed"
+      log "dns proxy failed to restart (upstream $up), DNS stays on fallback until next round"
       rm -f "$DNSPID" "$DNSUP" "$DNSADDR" "$DNSSPLIT"
-      dns_flush_rules
+      dns_write_state 0 "" "$NETMON_DNS_PORT" "" "$ifc" stopped "$sc"
       return 0
     fi
   fi
   _aw "$DNSUP" "$up"
   _aw "$DNSADDR" "$addr"
   _aw "$DNSSPLIT" "$split_sig"
-  # 先清掉可能残留的（旧接口名 / 旧地址），再插新的
-  dns_flush_rules
-  iptables -t nat -I PREROUTING 1 -i "$ifc" -p udp --dport 53 \
-    -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
-  iptables -t nat -I PREROUTING 1 -i "$ifc" -p tcp --dport 53 \
-    -j DNAT --to "$addr:$NETMON_DNS_PORT" 2>/dev/null
+  dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
   log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, ap $ifc/$addr)"
 }
-
 
 # 解析 dnsmasq 日志里新增的「域名 → IP」
 tick_dns() {
@@ -493,7 +553,7 @@ tick_dns() {
   if [ -f "$DNSLOG" ]; then
     size=$(wc -c < "$DNSLOG" 2>/dev/null); : "${size:=0}"
     if [ "$size" -gt 4194304 ]; then
-      dns_stop; dns_start
+      dns_restart
       return 0
     fi
   fi
@@ -591,13 +651,17 @@ prune() {
 }
 
 dns_status() {
-  local n
-  n=$(dns_rules 2>/dev/null | wc -l); : "${n:=0}"
-  if dns_alive; then
-    echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=$(cat "$DNSUP" 2>/dev/null) 规则=${n} 条"
+  local alive=0 addr up ifc st
+  dns_alive && alive=1
+  addr=$(cat "$DNSADDR" 2>/dev/null); up=$(cat "$DNSUP" 2>/dev/null)
+  ifc=$(state_get "$AH_STATE_DIR/dns.json" iface 2>/dev/null)
+  st=$(state_get "$AH_STATE_DIR/dns.json" state 2>/dev/null)
+  if [ "$alive" = 1 ]; then
+    echo "DNS 代理 运行中 pid=$(cat "$DNSPID") 上游=${up:-?} 监听=${addr:-?}:$NETMON_DNS_PORT${ifc:+ on $ifc}"
   else
-    echo "DNS 代理 未运行 规则=${n} 条"
+    echo "DNS 代理 未运行（state=${st:-?}）"
   fi
+  echo "53 DNAT / 5354 顶层兜底由 netctl 管理（netctl.sh status / audit 查看）"
 }
 
 
@@ -642,6 +706,10 @@ case "${1:-tick}" in
   dns)
     case "${2:-status}" in
       on)  NETMON_DNS=1 NETMON_FORCE=1; dns_start; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
+      restart)
+        # owner 内部重启（stabilityd DNS 探针 / 手动恢复用）：绕过"AP 还在就拒绝"，
+        # 只换 5353 的 dnsmasq 进程，不动 DNAT（netctl 侧仍指向 5353）。
+        NETMON_DNS=1; dns_restart; echo "dns proxy: $(cat "$DNSPID" 2>/dev/null)" ;;
       off)
         # 热点还在时别手动停：Android 的 dns_tether 不监听模块别名 192.168.1.1，
         # 别名网段客户端（电脑）的 DNS 只能由这个代理应答，停了就超时。
@@ -674,5 +742,5 @@ case "${1:-tick}" in
     dns_status ;;
   detail)  shift; detail "$@" ;;
   reset) rm -f "$DIR"/*.tsv "$DIR"/state "$DIR"/ct.state; echo "已清空" ;;
-  *) echo "用法: netmon.sh tick|report [天]|dns on|off|status|acct on|off|status|reset" >&2; exit 2 ;;
+  *) echo "用法: netmon.sh tick|report [天]|dns on|off|restart|status|acct on|off|status|reset" >&2; exit 2 ;;
 esac

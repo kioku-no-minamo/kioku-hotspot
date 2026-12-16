@@ -1,0 +1,367 @@
+#!/system/bin/sh
+# tools/manifest.sh —— 发布指纹：buildId + manifest.sha256 的生成与校验
+#
+# 用法：
+#   sh tools/manifest.sh generate <dir>      只在打包暂存区跑：写 buildId/manifest.id/manifest.sha256
+#   sh tools/manifest.sh verify [--root DIR] 校验当前模块文件；写 integrity.json、维护 witness
+#   sh tools/manifest.sh status              打印 integrity.json 摘要（exit 0 当且仅当 ok=1）
+#
+# manifest.sha256：每行 "<hash>  <相对路径>"（两个空格），LC_ALL=C 排序。
+#   不包含运行时会变/私有/生成的文件：config.conf clients.allow portfwd.conf rules.tsv
+#   demo.conf manifest.sha256 manifest.id，以及 backups/。docs/ 会打包，所以也纳入。
+#   算法：生成时优先 sha256sum，没有就用 md5sum；verify 按 manifest 的哈希长度（64/32）
+#   选同一个算法。注意 MSYS 的 sha256sum 可能输出 "hash *path"，生成/校验统一按标准格式解析。
+#
+# buildId：BUILD_ID 环境变量优先；否则 <versionCode>-<UTC yyyymmddTHHMMSSZ>-<git短sha|nogit>。
+#   只在暂存区改 module.prop 并写 manifest.id；仓库里的 module.prop 只有占位 buildId=dev。
+#
+# 外部 witness：$AH_STATE_DIR/manifest.expected 存“期望的 manifest.sha256 自身摘要”（不是 buildId）。
+#   它在模块目录之外，整目录被换成另一版（旧版回滚）时 manifest 摘要会与 witness 不符。
+#   首次无 witness 且本次自校验通过时创建；customize.sh 安装新包时会更新它（只有安装能更新基线）。
+#   witness 不符时仍逐文件对照当前 manifest，但 ok=0，且不覆盖 witness。
+#
+# 退出码：verify/status ok=1 时 0，否则 1；用法错误 2。
+set -u
+
+case "$0" in
+  */*) SELF_DIR=$(cd "${0%/*}" 2>/dev/null && pwd) ;;
+  *)   SELF_DIR=$(pwd) ;;
+esac
+SELF_ROOT=$(cd "$SELF_DIR/.." 2>/dev/null && pwd)
+
+usage() {
+  echo "用法: manifest.sh generate <dir> | verify [--root DIR] | status" >&2
+}
+
+# 生成端/校验端共用的哈希命令探测（生成时优先 sha256sum，退而 md5sum）。
+_manifest_detect_hasher() {
+  if command -v sha256sum >/dev/null 2>&1; then printf 'sha256sum'; return 0; fi
+  if command -v md5sum >/dev/null 2>&1; then printf 'md5sum'; return 0; fi
+  return 1
+}
+
+# 从 manifest 第一行哈希长度判断算法；语法不对/命令不存在都返回 1（fail closed）。
+_manifest_pick_hasher() {
+  local __line __h __cmd
+  __line=$(awk 'NF && $0 !~ /^[[:space:]]*#/ {print; exit}' "$1" 2>/dev/null | tr -d '\r')
+  __h=${__line%% *}
+  case "${#__h}" in
+    64) __cmd=sha256sum ;;
+    32) __cmd=md5sum ;;
+    *) return 1 ;;
+  esac
+  command -v "$__cmd" >/dev/null 2>&1 || return 1
+  printf '%s' "$__cmd"
+}
+
+# 解析 manifest 行 -> MANIFEST_HASH / MANIFEST_PATH。
+# 接受 "hash  path"（标准）与 "hash *path"（MSYS sha256sum 的 binary 标记）。
+_manifest_parse() {
+  local __line="$1" __rest
+  MANIFEST_HASH=""; MANIFEST_PATH=""
+  case "$__line" in *' '*) ;; *) return 1 ;; esac
+  MANIFEST_HASH=${__line%% *}
+  __rest=${__line#* }
+  case "$__rest" in
+    ' '*|'*'*) __rest=${__rest#?} ;;
+  esac
+  MANIFEST_PATH=$__rest
+  [ -n "$MANIFEST_HASH" ] && [ -n "$MANIFEST_PATH" ]
+}
+
+# 列出应纳入 manifest 的文件（相对路径，LC_ALL=C 排序）。
+_manifest_list() {
+  ( cd "$1" 2>/dev/null || exit 1
+    find . -type f 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r _f; do
+      case "$_f" in
+        config.conf|clients.allow|portfwd.conf|rules.tsv|demo.conf|manifest.sha256|manifest.id) continue ;;
+        backups|backups/*) continue ;;
+        .git|.git/*) continue ;;
+        .manifest.sha256.*|manifest.sha256.*|.manifest.id.*|.module.prop.*) continue ;;
+      esac
+      printf '%s\n' "$_f"
+    done )
+}
+
+# 统计不在 manifest 里、也不是已知可变/生成文件的"额外文件"；仅信息性，不参与 ok。
+_manifest_extra() {
+  ( cd "$1" 2>/dev/null || exit 1
+    find . -type f 2>/dev/null | sed 's|^\./||' | awk -v mf="$2" '
+      BEGIN {
+        while ((getline line < mf) > 0) {
+          sub(/\r$/, "", line)
+          if (line == "" || line ~ /^#/) continue
+          pos = index(line, " ")
+          if (pos == 0) continue
+          rest = substr(line, pos + 1)
+          if (substr(rest, 1, 1) == " " || substr(rest, 1, 1) == "*") rest = substr(rest, 2)
+          man[rest] = 1
+        }
+        close(mf)
+      }
+      {
+        p = $0; sub(/\r$/, "", p)
+        if (p == "" || p in man) next
+        if (p == "config.conf" || p == "clients.allow" || p == "portfwd.conf" || p == "rules.tsv" || p == "demo.conf" || p == "manifest.sha256" || p == "manifest.id") next
+        if (p ~ /^backups\// || p ~ /^\.git\//) next
+        n++
+      }
+      END { print n + 0 }
+    ' )
+}
+
+manifest_generate() {
+  local __dir="$1" __hasher __build __vc __ts __sha __tmp __n
+  [ -d "$__dir" ] || { echo "manifest: 目录不存在: $__dir" >&2; return 1; }
+  [ -f "$__dir/module.prop" ] || { echo "manifest: 缺少 $__dir/module.prop" >&2; return 1; }
+  __hasher=$(_manifest_detect_hasher) || { echo "manifest: 需要 sha256sum 或 md5sum" >&2; return 1; }
+
+  # ---- buildId ----
+  __build=${BUILD_ID:-}
+  __build=$(printf '%s' "$__build" | tr -d '\r\n')
+  if [ -z "$__build" ]; then
+    __vc=$(sed -n 's/^versionCode=//p' "$__dir/module.prop" 2>/dev/null | head -n 1 | tr -d '\r')
+    [ -n "$__vc" ] || __vc=dev
+    __ts=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
+    [ -n "$__ts" ] || __ts=$(date +%Y%m%dT%H%M%SZ 2>/dev/null)
+    [ -n "$__ts" ] || __ts=unknown
+    __sha=""
+    if command -v git >/dev/null 2>&1; then
+      __sha=$(git -C "$SELF_ROOT" rev-parse --short HEAD 2>/dev/null | tr -d '\r\n')
+    fi
+    [ -n "$__sha" ] || __sha=nogit
+    __build="${__vc}-${__ts}-${__sha}"
+  fi
+  case "$__build" in
+    *[!A-Za-z0-9._+-]*) echo "manifest: 非法 buildId: [$__build]" >&2; return 1 ;;
+  esac
+
+  # ---- 1) 只改暂存区 module.prop：删掉所有旧 buildId= 再追加一行 ----
+  __tmp="$__dir/.module.prop.$$"
+  awk '!/^buildId=/' "$__dir/module.prop" > "$__tmp" 2>/dev/null || { rm -f "$__tmp"; return 1; }
+  printf 'buildId=%s\n' "$__build" >> "$__tmp" || { rm -f "$__tmp"; return 1; }
+  mv -f "$__tmp" "$__dir/module.prop" || { rm -f "$__tmp"; return 1; }
+
+  # ---- 2) manifest.id：一行 buildId（便于对照，不参与 manifest 自身的哈希）----
+  __tmp="$__dir/.manifest.id.$$"
+  printf '%s\n' "$__build" > "$__tmp" || { rm -f "$__tmp"; return 1; }
+  mv -f "$__tmp" "$__dir/manifest.id" || { rm -f "$__tmp"; return 1; }
+
+  # ---- 3) manifest.sha256：必须在 buildId 落盘之后算（module.prop 也被覆盖）----
+  __tmp="$__dir/.manifest.sha256.$$"
+  (
+    cd "$__dir" || exit 1
+    _manifest_list . | while IFS= read -r _f; do
+      _h=$("$__hasher" "$_f" 2>/dev/null) || exit 1
+      _h=${_h%% *}
+      [ -n "$_h" ] || exit 1
+      printf '%s  %s\n' "$_h" "$_f"
+    done
+  ) > "$__tmp" || { rm -f "$__tmp"; echo "manifest: 生成 manifest.sha256 失败" >&2; return 1; }
+  __n=$(wc -l < "$__tmp" 2>/dev/null | tr -d ' ')
+  case "$__n" in ''|*[!0-9]*) __n=0 ;; esac
+  if [ "$__n" -le 0 ]; then
+    rm -f "$__tmp"
+    echo "manifest: 没有可纳入 manifest 的文件" >&2
+    return 1
+  fi
+  mv -f "$__tmp" "$__dir/manifest.sha256" || { rm -f "$__tmp"; return 1; }
+  echo "manifest: buildId=$__build algo=$__hasher files=$__n -> $__dir/manifest.sha256"
+  return 0
+}
+
+# 兼容旧 build 没有 tools/state.sh 的回退：尽量用脚本自己旁边的 state.sh。
+_manifest_load_state() {
+  local __root="$1"
+  MODDIR="$__root"
+  if [ -f "$__root/tools/state.sh" ]; then
+    . "$__root/tools/state.sh"
+  else
+    . "$SELF_DIR/state.sh"
+  fi
+}
+
+manifest_verify() {
+  local __root="$1" __manifest __witness __expected __actual="" __hasher __line __tmp
+  local __missing=0 __changed=0 __extra=0 __total=0 __hash_err=0 __witness_ok=1 __ok=0
+  local __build __now __hlen __cr __changed_awk __reason=""
+
+  __root=$(cd "$__root" 2>/dev/null && pwd) || { echo "manifest: 目录不存在: $1" >&2; return 1; }
+  _manifest_load_state "$__root"
+
+  __manifest="$__root/manifest.sha256"
+  __witness="$AH_STATE_DIR/manifest.expected"
+  __expected=""
+  if [ -s "$__witness" ]; then
+    __expected=$(tr -d ' \t\r\n' < "$__witness" 2>/dev/null)
+  fi
+  __now=$(date +%s)
+  mkdir -p "$AH_STATE_DIR" 2>/dev/null
+
+  if [ -f "$__manifest" ]; then
+    __hasher=$(_manifest_pick_hasher "$__manifest" 2>/dev/null) || __hasher=""
+  else
+    __hasher=""
+  fi
+
+  if [ -z "$__hasher" ]; then
+    # 缺 manifest（旧 build）或 manifest 损坏/算法不认识：记 changed=1 作为哨兵。
+    __changed=1
+    if [ -f "$__manifest" ]; then __reason=invalid_manifest; else __reason=missing_manifest; fi
+  else
+    __actual=$("$__hasher" "$__manifest" 2>/dev/null) || __actual=""
+    __actual=${__actual%% *}
+    [ -n "$__actual" ] || __hash_err=1
+    case "$__hasher" in
+      sha256sum) __hlen=64 ;;
+      *) __hlen=32 ;;
+    esac
+    __cr=$(printf '\r')
+
+    # 一行一次 parse；存在的路径收集到位置参数，最后一次哈希批量算完。
+    set --
+    while IFS= read -r __line || [ -n "$__line" ]; do
+      __line=${__line%"$__cr"}
+      case "$__line" in ''|'#'*) continue ;; esac
+      if ! _manifest_parse "$__line"; then __changed=$((__changed + 1)); continue; fi
+      __total=$((__total + 1))
+      case "$MANIFEST_HASH" in *[!0-9a-f]*) __changed=$((__changed + 1)); continue ;; esac
+      [ "${#MANIFEST_HASH}" -eq "$__hlen" ] || { __changed=$((__changed + 1)); continue; }
+      case "$MANIFEST_PATH" in /*) __changed=$((__changed + 1)); continue ;; esac
+      case "/$MANIFEST_PATH/" in */../*) __changed=$((__changed + 1)); continue ;; esac
+      if [ -f "$__root/$MANIFEST_PATH" ]; then
+        set -- "$@" "$MANIFEST_PATH"
+      else
+        __missing=$((__missing + 1))
+      fi
+    done < "$__manifest"
+
+    __tmp="$AH_STATE_DIR/.manifest.verify.$$"
+    if : > "$__tmp" 2>/dev/null; then
+      if [ "$#" -gt 0 ]; then
+        if ! ( cd "$__root" && "$__hasher" "$@" ) > "$__tmp" 2>/dev/null; then
+          __hash_err=1
+        fi
+      fi
+      __changed_awk=$(awk '
+        function clean(s) { sub(/\r$/, "", s); return s }
+        NR == FNR {
+          line = clean($0)
+          pos = index(line, " ")
+          if (pos > 0) {
+            rest = substr(line, pos + 1)
+            if (substr(rest, 1, 1) == " " || substr(rest, 1, 1) == "*") rest = substr(rest, 2)
+            act[rest] = substr(line, 1, pos - 1)
+          }
+          next
+        }
+        {
+          line = clean($0)
+          if (line == "" || line ~ /^#/) next
+          pos = index(line, " ")
+          if (pos == 0) next
+          rest = substr(line, pos + 1)
+          if (substr(rest, 1, 1) == " " || substr(rest, 1, 1) == "*") rest = substr(rest, 2)
+          e = substr(line, 1, pos - 1)
+          if ((rest in act) && act[rest] != e) bad++
+        }
+        END { print bad + 0 }
+      ' "$__tmp" "$__manifest" 2>/dev/null)
+      rm -f "$__tmp"
+    else
+      __changed_awk=0
+      __hash_err=1
+    fi
+    case "$__changed_awk" in ''|*[!0-9]*) __changed_awk=0; __hash_err=1 ;; esac
+    __changed=$((__changed + __changed_awk))
+
+    __extra=$(_manifest_extra "$__root" "$__manifest" 2>/dev/null)
+    case "$__extra" in ''|*[!0-9]*) __extra=0 ;; esac
+  fi
+
+  __witness_ok=1
+  if [ -n "$__expected" ] && [ "$__expected" != "$__actual" ]; then __witness_ok=0; fi
+  __ok=1
+  [ -n "$__actual" ] || __ok=0
+  [ "$__hash_err" -eq 0 ] || __ok=0
+  [ "$__missing" -eq 0 ] || __ok=0
+  [ "$__changed" -eq 0 ] || __ok=0
+  [ "$__witness_ok" -eq 1 ] || __ok=0
+
+  if [ "$__ok" -eq 1 ] && [ -z "$__expected" ]; then
+    # 首次运行且自校验通过：才把当前 manifest 摘要记为期望基线。
+    if printf '%s\n' "$__actual" > "$__witness.$$" 2>/dev/null && mv -f "$__witness.$$" "$__witness" 2>/dev/null; then
+      __expected="$__actual"
+    else
+      rm -f "$__witness.$$" 2>/dev/null
+      __reason=witness_write_failed
+    fi
+  fi
+
+  __build=$(sed -n 's/^buildId=//p' "$__root/module.prop" 2>/dev/null | head -n 1 | tr -d '\r')
+  [ -n "$__build" ] || __build=unknown
+
+  if [ "$__ok" -ne 1 ] && [ -z "$__reason" ]; then
+    if [ "$__witness_ok" -ne 1 ]; then
+      __reason=witness_mismatch
+    elif [ "$__missing" -gt 0 ]; then
+      __reason=files_missing
+    elif [ "$__changed" -gt 0 ]; then
+      __reason=files_changed
+    elif [ "$__hash_err" -ne 0 ]; then
+      __reason=hash_error
+    else
+      __reason=verify_failed
+    fi
+  fi
+
+  state_write integrity "ok=$__ok" "expected=$__expected" "actual=$__actual" \
+    "missing=$__missing" "changed=$__changed" "extra=$__extra" "checked_ts=$__now" >/dev/null 2>&1
+
+  if [ "$__ok" -eq 1 ]; then
+    printf 'manifest verify: ok=1 buildId=%s expected=%s actual=%s missing=0 changed=0 extra=%s total=%s\n' \
+      "$__build" "$__expected" "$__actual" "$__extra" "$__total"
+    return 0
+  fi
+  printf 'manifest verify: ok=0 buildId=%s expected=%s actual=%s missing=%s changed=%s extra=%s reason=%s\n' \
+    "$__build" "$__expected" "$__actual" "$__missing" "$__changed" "$__extra" "$__reason"
+  return 1
+}
+
+manifest_status() {
+  local __f __ok
+  _manifest_load_state "$SELF_ROOT"
+  __f="$AH_STATE_DIR/integrity.json"
+  [ -f "$__f" ] || { echo "integrity: 无状态文件 $__f（先运行 manifest.sh verify）" >&2; return 1; }
+  __ok=$(state_get "$__f" ok)
+  printf 'integrity: ok=%s expected=%s actual=%s missing=%s changed=%s extra=%s checked_ts=%s\n' \
+    "$__ok" "$(state_get "$__f" expected)" "$(state_get "$__f" actual)" \
+    "$(state_get "$__f" missing)" "$(state_get "$__f" changed)" \
+    "$(state_get "$__f" extra)" "$(state_get "$__f" checked_ts)"
+  [ "$__ok" = "1" ]
+}
+
+case "${1:-}" in
+  generate)
+    [ "$#" -eq 2 ] || { usage; exit 2; }
+    manifest_generate "$2"; exit $? ;;
+  verify)
+    shift
+    __root="$SELF_ROOT"
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --root)
+          [ "$#" -ge 2 ] || { usage; exit 2; }
+          __root="$2"; shift 2 ;;
+        --root=*) __root=${1#--root=}; shift ;;
+        *) echo "manifest: 未知参数 $1" >&2; usage; exit 2 ;;
+      esac
+    done
+    manifest_verify "$__root"; exit $? ;;
+  status)
+    manifest_status; exit $? ;;
+  -h|--help|help)
+    usage; exit 0 ;;
+  *)
+    usage; exit 2 ;;
+esac

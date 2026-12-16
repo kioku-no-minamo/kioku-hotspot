@@ -1,0 +1,8 @@
+# integrity.json —— writer: tools/manifest.sh（启动/定期校验模块文件与 manifest 是否一致）
+ok bool
+expected str
+actual str
+missing uint
+changed uint
+extra uint
+checked_ts uint

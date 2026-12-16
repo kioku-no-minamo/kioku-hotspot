@@ -1,0 +1,9 @@
+# tun.json —— writer: tunshare.sh（sing-box 中转是否 ready；20450 是否该生效由 netctl 决定）
+want bool
+ready bool
+phase enum up|paused|down|starting
+sb_ok bool
+sb_uid str
+sb_pid str
+ifaces str
+paused str

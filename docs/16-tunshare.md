@@ -1,6 +1,10 @@
 # 热点流量经 sing-box 中转（绕开 VPN 的 uid 过滤）
 
 > [← 返回 README](../README.md) [← 热点流量走 VPN](12-vpn-share.md)
+>
+> **2026-12-17 整改提示**：tunshare 只负责 sing-box 生命周期 + 写 `tun.json` 意图；20450/table 2001/AHCTL_* 链由
+> `tools/netctl.sh` 统一生成（`tunshare.sh` 里已无 `apply_rules`/`clear_rules`/`set_failopen`/`hook_service`）。
+> 新行为见 [28](28-net-policy-ownership.md)。
 
 ---
 
