@@ -405,3 +405,24 @@ dnsmasq 重启要几秒 → 每开一次热点丢 3~5 秒 DNS（2026-12-15 当�
 
 **修复**：`alias_conflict()` 忽略 /32 主机地址（daemon.sh 与 tools/forceap.sh 两处）。
 **验证**：给 rndis0 临时加 192.168.1.2/32 再调 alias_conflict wlan2 → rc=1（无冲突）。
+
+## 11.22 2026-12-16 10:04 VPN 短暂断开 → 33 秒无网（tunshare 「VIF 不在」分支没 pause）
+
+**现象**：10:04:04 `vpn_absent（no tun0）` → 10:04:37 tunshare 才 paused → 10:04:48 active → 10:05:23 第一条新连接。
+断网约 1 分钟；期间 VPN 的 tun0 消失（Astrill 重连，时间上紧跟 10:03:56 rds0 出现）。
+
+**原因**：`tunshare.sh` 的 `path_gate` 在「VIF 不存在」分支里 `set_failopen` 后 `return 0`
+（注释写「默认：VPN 不在时客户端照旧走蜂窝」）→ 主循环继续 `apply_rules`，20450 还在，
+客户端仍被送进 sb0 → sing-box → 已不存在的隧道；要等到健康文件变成 absent 走 `*)`
+分支才 paused。这条「照旧走蜂窝」的假设没验证过，实际就是黑网。
+
+**修复**：VIF 缺失分支不再 return 0：`PAUSE_WHY=...; return 1` → pause → 撤 20450 →
+客户端掉到 20500 直连蜂窝；VPN 回来再恢复。SB_REQUIRE_VPN=1 的行为不变。
+
+**演练（2026-12-16 10:12–10:16）**：
+- 第一次 `ip link set tun0 down`：2 秒内 paused、20450=0、fail-open marker → PC 在窗口内
+  ping ✓ / DNS ✓ / HTTP 200。Astrill 自建 tun1（table 1162）→ 10:13:06 sharing active。
+- 第二次 `ip link set tun1 down`：连续 45 次 PC ping **全 True，0 失败**；1 秒内 paused。
+- 注：第二次演练后 Astrill 没自愈（tun1 变 DOWN、table tun1 被清空）→
+  `ip route add default dev tun1 table tun1` 补回后 health 回 up、10:15:59 sharing active。
+  （演练手段本身会让 VPN 状态表被清，属预期副作用。）

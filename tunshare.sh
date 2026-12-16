@@ -490,7 +490,11 @@ path_gate() {
       PAUSE_WHY="上游 VPN $VIF 未连接（SB_REQUIRE_VPN=1，宁可断网也不静默直连）"
       return 1
     fi
-    return 0          # 默认：VPN 不在时客户端照旧走蜂窝
+    # 2026-12-16：以前这里 return 0，主循环继续 apply_rules → 20450 还挂着，
+    # 客户端仍被塞进 sb0 → sing-box → 已经不在的隧道（实测断网 30+ 秒）。
+    # 现在一律先 pause（撤 20450），客户端掉到 20500 直连兜底，VPN 回来再恢复。
+    PAUSE_WHY="上游 VPN $VIF 未连接（absent）→ 客户端走 20500 直连兜底"
+    return 1
   fi
   out=$(ip route get 1.1.1.1 uid "$SB_UID" 2>/dev/null | head -1)
   case "$out" in
