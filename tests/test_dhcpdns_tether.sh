@@ -24,6 +24,21 @@ exit 0
 EOF
 chmod +x "$WORK/ndc"
 
+# 1.83：假 tether.sh（native 恢复用）。start 在假 /proc 里放一个 tether dnsmasq；stop 移除它。
+cat > "$WORK/tether.sh" <<EOF
+#!/bin/sh
+echo "\$1" >> "$WORK/tether.log"
+case "\${1:-}" in
+  start)
+    mkdir -p "\$DHCPDNS_PROC/900001"
+    printf '%s\n' '/system/bin/dnsmasq --keep-in-foreground --listen-mark 0xf0063 --user dns_tether ' > "\$DHCPDNS_PROC/900001/cmdline"
+    ;;
+  stop) rm -rf "\$DHCPDNS_PROC/900001" ;;
+esac
+exit 0
+EOF
+chmod +x "$WORK/tether.sh"
+
 mkproc() { # pid cmdline
   mkdir -p "$WORK/proc/$1"
   printf '%s\n' "$2" > "$WORK/proc/$1/cmdline"
@@ -37,6 +52,8 @@ mkproc 900004 '/system/bin/sleep 1000 '
 run_dns() { # env prefix + args
   NDC_LOG="$NDC_LOG" DHCPDNS_LOG="$WORK/log" DHCPDNS_MARK="$WORK/mark" DHCPDNS_NDC="$WORK/ndc" \
   DHCPDNS_PROC="$WORK/proc" DHCPDNS_KILL_WAIT=1 DHCPDNS_SCAN=1 \
+  DHCPDNS_TETHER_SH="$WORK/tether.sh" DHCPDNS_TETHER_RUNNER="sh -c" DHCPDNS_TETHER_START_WAIT=20 \
+  DHCPDNS_NATIVE_MARK="$WORK/native" \
   NETMON="${T_NETMON:-1}" NETMON_DNS="${T_NETMON_DNS:-1}" DHCP_DNS="${T_DHCP_DNS:-1}" \
   DHCP_DNS_ADDR=192.168.1.1 DHCP_DNS_EXTRA=223.5.5.5 \
     sh "$D" "$@"
@@ -116,5 +133,62 @@ t_zero "$RC" "假 pid（kill 不到）ensure 仍 rc=0"
 
 echo "== 9. tether_pids 源级：匹配 --user dns_tether 或 --listen-mark =="
 t_contains "--user dns_tether" "$TETHER_CMD" "测试 fixture 带 --user dns_tether"
+
+echo "== 10. 1.83 native 恢复 / NETMON_DNS=0 自动拉回 tether =="
+rm -rf "$WORK/proc/900001"
+printf 'addr=192.168.1.1\ndns=218.104.78.2 58.242.2.2 \n' > "$WORK/mark"
+: > "$WORK/tether.log"
+OUT=$(run_dns native 2>&1); RC=$?
+t_zero "$RC" "native rc=0"
+t_eq "$(cat "$WORK/tether.log" 2>/dev/null)" "start" "native 调 tether.sh start"
+t_contains 'tether=running:900001' "$(run_dns status)" "native 后系统 tether running"
+t_contains 'native=on' "$(run_dns status)" "native 写抑制标记（native=on）"
+t_contains 'tether dns set 0 218.104.78.2 58.242.2.2' "$(cat "$NDC_LOG")" "native 用 ndc 恢复保存的 upstream DNS"
+t_not_contains 'dns=218' "$(cat "$WORK/mark" 2>/dev/null)" "native 后 MARK 移除"
+BEFORE_NDC=$(wc -l < "$NDC_LOG" | tr -d ' ')
+OUT=$(run_dns ensure 2>&1); RC=$?
+t_zero "$RC" "native 模式 ensure rc=0"
+t_contains 'tether=running:900001' "$(run_dns status)" "native 模式 ensure 不杀 tether（抑制生效）"
+t_eq "$(wc -l < "$NDC_LOG" | tr -d ' ')" "$BEFORE_NDC" "native 模式 ensure 不调 ndc"
+OUT=$(run_dns start 2>&1); RC=$?
+t_zero "$RC" "start 退出 native rc=0"
+t_eq "$(run_dns status | sed -n 's/^native=//p')" "off" "start 清除 native 标记"
+t_contains 'tether dns set 0 192.168.1.1 223.5.5.5' "$(cat "$NDC_LOG")" "start：ensure 先写模块 DHCP DNS"
+t_contains 'system dns_tether stopped (pid 900001' "$(cat "$WORK/log")" "start：ensure 走 set→kill"
+# 单测假 pid 无法真被 kill：手动移除假 /proc 项，模拟 tether 已停止
+rm -rf "$WORK/proc/900001"
+t_eq "$(run_dns status | sed -n 's/^tether=//p')" "stopped" "start 后 tether 已停（回到模块 DNS）"
+
+# NETMON_DNS=0 + DHCP_DNS=0：tether 已被停 → ensure 自动拉回原生 tether + 恢复 upstream
+rm -rf "$WORK/proc/900001"
+printf 'addr=192.168.1.1\ndns=218.104.78.2 58.242.2.2 \n' > "$WORK/mark"
+OUT=$(T_NETMON_DNS=0 T_DHCP_DNS=0 run_dns ensure 2>&1); RC=$?
+t_zero "$RC" "NETMON_DNS=0/DHCP_DNS=0 ensure rc=0"
+t_contains 'tether=running:900001' "$(run_dns status)" "NETMON_DNS=0+DHCP_DNS=0：自动拉回系统 tether"
+t_contains 'tether dns set 0 218.104.78.2 58.242.2.2' "$(cat "$NDC_LOG")" "…并恢复 upstream DNS"
+t_eq "$(run_dns status | sed -n 's/^native=//p')" "off" "自动 native 不写抑制标记（之后仍可自动回模块模式）"
+
+# NETMON_DNS=0 + DHCP_DNS=1：tether 被停 → ensure 拉回，下发模块 DHCP DNS，但保留 tether（不 kill）
+rm -rf "$WORK/proc/900001"
+printf 'addr=192.168.1.1\ndns=218.104.78.2 58.242.2.2 \n' > "$WORK/mark"
+OUT=$(T_NETMON_DNS=0 run_dns ensure 2>&1); RC=$?
+t_zero "$RC" "NETMON_DNS=0/DHCP_DNS=1 ensure rc=0"
+t_contains 'tether=running:900001' "$(run_dns status)" "NETMON_DNS=0+DHCP_DNS=1：tether 保留运行（不 kill）"
+t_contains 'tether dns set 0 192.168.1.1 223.5.5.5' "$(cat "$NDC_LOG")" "…DHCP DNS 仍下发模块地址（由原生 tether 应答）"
+
+# 1.83：_native-worker（tethering 已 on、tether 被停时 stop→start 重建）；单测用假 tether
+rm -rf "$WORK/proc/900001"
+printf 'addr=192.168.1.1\ndns=218.104.78.2 58.242.2.2 \n' > "$WORK/mark"
+: > "$WORK/tether.log"
+OUT=$(run_dns _native-worker 2>&1); RC=$?
+t_zero "$RC" "_native-worker rc=0"
+t_eq "$(cat "$WORK/tether.log" 2>/dev/null)" "stop
+start" "_native-worker 先 stop 再 start（重建 dns_tether）"
+t_contains 'tether=running:900001' "$(run_dns status)" "_native-worker 后 tether running"
+t_contains 'native=on' "$(run_dns status)" "_native-worker 写 native 抑制标记"
+t_contains 'tether dns set 0 218.104.78.2 58.242.2.2' "$(cat "$NDC_LOG")" "_native-worker 恢复 upstream"
+OUT=$(run_dns start 2>&1); RC=$?
+t_zero "$RC" "worker 后 start 退出 native rc=0"
+rm -rf "$WORK/proc/900001"
 
 t_summary

@@ -52,6 +52,9 @@ if [ -z "$DNSMASQ_BIN" ]; then
   if [ -x "$MODDIR/bin/dnsmasq" ]; then DNSMASQ_BIN="$MODDIR/bin/dnsmasq"; else DNSMASQ_BIN=/system/bin/dnsmasq; fi
 fi
 DNSMASQ_MULTI=${DNSMASQ_MULTI:-auto}
+# 1.83 DNS 可观测性：近 1h 的 dns_proxy_start 次数达到阈值 → dns_restart_storm 事件 + 日志。
+# 只写事件/日志（state_event），不调外部通知；env 可覆盖（测试用）。
+DNS_RESTART_ALERT_PER_HOUR=${DNS_RESTART_ALERT_PER_HOUR:-6}
 
 DIR=/data/local/tmp/ah_net
 ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
@@ -551,6 +554,52 @@ dns_wake() {
   return 0
 }
 
+# 1.83 DNS 可观测性：每次 dns_start 成功启动/重启 5353 后恰好记一条 dns_proxy_start；
+# 再数最近 1h（含当前这条）的 dns_proxy_start，达到阈值且近 1h 没有 dns_restart_storm
+# 时补一条风暴事件 + 日志。失败启动（dns_wait_ready 失败 / 二进制缺失）不会调用这里。
+dns_restart_alert_threshold() {
+  local t="${DNS_RESTART_ALERT_PER_HOUR:-6}"
+  case "$t" in ''|*[!0-9]*) t=6 ;; esac
+  [ "$t" -ge 1 ] 2>/dev/null || t=6
+  printf '%s\n' "$t"
+}
+
+# 最近 $3 秒内（$2=now，边界含）某事件条数；读所有 events-*.jsonl，缺失/无匹配 → 0。
+dns_recent_event_count() { # $1=event $2=now $3=window_sec
+  local ev="$1" now="$2" win="$3" since f
+  case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  case "$win" in ''|*[!0-9]*) win=3600 ;; esac
+  since=$((now - win))
+  for f in "$AH_STATE_DIR"/events-*.jsonl; do
+    [ -f "$f" ] || continue
+    cat "$f" 2>/dev/null
+  done | awk -v ev="$ev" -v since="$since" -v now="$now" '
+    {
+      ts = 0
+      if (match($0, /"ts":[0-9]+/)) ts = substr($0, RSTART + 5, RLENGTH - 5) + 0
+      if (ts < since || ts > now) next
+      if (index($0, "\"event\":\"" ev "\"") > 0) n++
+    }
+    END { print n + 0 }' 2>/dev/null
+}
+
+dns_note_proxy_start() { # $1=pid $2=upstream $3=fallback
+  local pid="$1" up="$2" fb="$3" now n thr storm
+  state_event dns_proxy_start "pid=$pid engine=$(dns_engine_label) upstream=$up fallback=$fb"
+  now=$(date +%s)
+  n=$(dns_recent_event_count dns_proxy_start "$now" 3600)
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  thr=$(dns_restart_alert_threshold)
+  if [ "$n" -ge "$thr" ]; then
+    storm=$(dns_recent_event_count dns_restart_storm "$now" 3600)
+    case "$storm" in ''|*[!0-9]*) storm=0 ;; esac
+    if [ "$storm" -eq 0 ]; then
+      state_event dns_restart_storm "count_1h=$n threshold=$thr"
+      log "⚠ DNS restart storm: $n restarts in 1h (threshold=$thr); check upstream/probe/force_fb"
+    fi
+  fi
+}
+
 dns_spawn() { # $1=listen addr  $2=upstream
   : > "$DNSLOG"
   _aw "$DNSOFF" 0
@@ -742,6 +791,8 @@ dns_start() {
   dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
   dns_wake   # 重启完成立刻唤醒 stabilityd 复探（≤5s 恢复）
   log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, fallback $fb, engine $(dns_engine_label) [$DNSMASQ_BIN], ap $ifc/$addr)"
+  # 1.83：成功启动/重启 5353 恰好一条事件（失败路径在上面已 return，不会到这里）。
+  dns_note_proxy_start "$(cat "$DNSPID" 2>/dev/null)" "$up" "$fb"
 }
 
 # 解析 dnsmasq 日志里新增的「域名 → IP」

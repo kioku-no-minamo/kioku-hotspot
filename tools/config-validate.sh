@@ -6,6 +6,8 @@
 #   - 值里的 $ / 反引号 / # / 引号按字面量处理；不展开变量、不执行命令。
 #   - 未知键默认 warning（--strict 才 error）；重复键默认 warning（--strict error）；
 #     缺失文档键仅 --strict 报 error；语法/类型/范围/枚举错误始终 error。
+#   - --missing 额外报告 schema 中缺失的键（只报告，不改 error/warning 逻辑；缺键本身
+#     在非 strict 下仍不是 error）。默认目标不存在时仍沿用跳过语义，不列缺键。
 #   - 秘密值（schema secret=1，如 HOTSPOT_PASSWORD）在诊断里只显示 value=***。
 #   - 空值 = 未设置（沿用脚本回退/默认；与 WebUI 留空约定一致），不参与类型检查。
 #   - 仅解析单行赋值；行尾续行 \、裸 export KEY、数组/函数/if 等 shell 结构按语法错误拒绝。
@@ -16,9 +18,20 @@
 #   sh tools/config-validate.sh PATH           # 同上（位置参数）
 #   sh tools/config-validate.sh --example      # 校验 $MODDIR/config.conf.example
 #   sh tools/config-validate.sh --strict       # 未知键 / 重复键 / 缺失文档键也按 error
+#   sh tools/config-validate.sh --missing      # 追加报告 schema 缺失键（每行 MISSING<TAB>...；末尾 missing=N）
+#   sh tools/config-validate.sh --missing --summary  # 计数行追加 missing=N
+#   sh tools/config-validate.sh --missing --json     # JSON 顶层加 "missing":N 与 "missing_keys":[...]
 #   sh tools/config-validate.sh --quiet        # 只输出 error（抑制 warning）
 #   sh tools/config-validate.sh --summary      # 追加计数行
 #   sh tools/config-validate.sh --json         # 输出 JSON（全部 issue；值已脱敏/截断）
+#
+# --missing 输出契约（稳定、可脚本消费）：
+#   文本: 按 schema 顺序每个缺失键一行 "MISSING\t<key>\t<type>\t<default>\t<desc>"；
+#         default 是 schema 原值（"-" 表示空），desc 不含 TAB（可能含空格）；最后一行
+#         "missing=N"（与 --summary 同用时改为在 summary 行末尾追加 " missing=N"）。
+#         缺键为 0 且无 --summary 时只输出 "missing=0"；--quiet 不抑制缺键报告。
+#   JSON: 顶层追加 "missing":N 与 "missing_keys":[{key,type,rule,default,allow_empty,secret,desc},...]。
+#   缺键本身不改变 error/warning 与退出码；--strict 仍按原逻辑把缺键记 error（exit 1）。
 #
 # 退出码：0 = 通过（非 strict 时 warning 允许）；1 = 有 error；2 = 用法/文件/schema 错。
 set -u
@@ -43,14 +56,21 @@ usage() {
   (无目标)                 校验 $MODDIR/config.conf；文件不存在则跳过并 exit 0
   --file PATH, PATH        校验指定配置文件
   --example                校验 $MODDIR/config.conf.example
+  --missing                追加报告 schema 中缺失的键（缺键本身不算 error；不改 error/warning 逻辑）
   --strict                 未知键 / 重复键 / 缺失文档键也按 error（默认仅 warning）
-  --quiet, -q              只输出 error（抑制 warning）
-  --summary                追加计数行：keys=N errors=N warnings=N
-  --json                   输出 JSON（含全部 issue；与 --quiet 同用只含 error；secret 始终为 ***）
+  --quiet, -q              只输出 error（抑制 warning；不抑制 --missing 报告）
+  --summary                追加计数行：keys=N errors=N warnings=N（--missing 时再追加 missing=N）
+  --json                   输出 JSON（含全部 issue；--missing 时加 missing/missing_keys；secret 始终为 ***）
   -h, --help               显示本帮助
 
 输出: FILE:LINE: KEY: problem (value=...; expected=...)；缺失键没有行号。
-退出码: 0 通过（非 strict 允许 warning）；1 有 error；2 用法/文件/schema 错误。
+--missing（文本）: 按 schema 顺序每个缺失键一行
+  MISSING<TAB><key><TAB><type><TAB><default><TAB><说明>
+  default 为 schema 原值（"-" 表示空）；末尾输出 missing=N；与 --summary 同用时改为在
+  summary 行追加 missing=N。缺键为 0 且无 --summary 时只输出 missing=0。
+--missing --json: 顶层追加 "missing":N 与 "missing_keys":[{key,type,rule,default,allow_empty,secret,desc},...]。
+默认目标不存在时沿用原跳过语义（exit 0；--summary 显示 not found (skipped)；--missing 不列缺键）。
+退出码: 0 通过（非 strict 允许 warning/缺键）；1 有 error；2 用法/文件/schema 错误。
 不 source、不执行 config.conf；$ / 反引号 / # 在值里按字面量处理。
 USAGE
 }
@@ -62,6 +82,7 @@ STRICT=0
 QUIET=0
 SUMMARY=0
 JSON=0
+MISSING=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -82,6 +103,7 @@ while [ $# -gt 0 ]; do
     --quiet|-q) QUIET=1; shift ;;
     --summary) SUMMARY=1; shift ;;
     --json) JSON=1; shift ;;
+    --missing) MISSING=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --)
       shift
@@ -120,7 +142,7 @@ if [ ! -f "$FILE" ]; then
 fi
 
 awk -v schema="$SCHEMA" -v fname="$FILE" -v strict="$STRICT" -v quiet="$QUIET" \
-    -v summary="$SUMMARY" -v jsonout="$JSON" -F '\t' '
+    -v summary="$SUMMARY" -v jsonout="$JSON" -v missing="$MISSING" -F '\t' '
 # ------------------------------------------------------------------ 通用工具
 function trim(s,    c) {
   while (length(s) > 0 && (substr(s, 1, 1) == " " || substr(s, 1, 1) == "\t")) s = substr(s, 2)
@@ -668,6 +690,13 @@ END {
     }
   }
 
+  # --missing: 按 schema 顺序收集缺失键（缺键本身不是 error；只是报告）。
+  nmiss = 0
+  for (i = 1; i <= nschema; i++) {
+    k = order[i]
+    if (!(k in seen)) { nmiss++; missorder[nmiss] = k }
+  }
+
   if (jsonout == "1") {
     jwarn = (quiet == "1") ? 0 : nwarn
     printf "{\"file\":\"%s\",\"strict\":%s,\"ok\":%s,\"keys\":%d,\"errors\":%d,\"warnings\":%d,\"issues\":[", jesc(fname), (strict == "1" ? "true" : "false"), (nerr == 0 ? "true" : "false"), ndistinct, nerr, jwarn
@@ -680,7 +709,17 @@ END {
       else lval = "null"
       printf "{\"line\":%s,\"key\":\"%s\",\"severity\":\"%s\",\"problem\":\"%s\",\"value\":\"%s\",\"expected\":\"%s\"}", lval, jesc(R_key[i]), R_sev[i], jesc(R_prob[i]), jesc(R_val[i]), jesc(R_exp[i])
     }
-    printf "]}\n"
+    printf "]"
+    if (missing == "1") {
+      printf ",\"missing\":%d,\"missing_keys\":[", nmiss
+      for (i = 1; i <= nmiss; i++) {
+        k = missorder[i]
+        if (i > 1) printf ","
+        printf "{\"key\":\"%s\",\"type\":\"%s\",\"rule\":\"%s\",\"default\":\"%s\",\"allow_empty\":\"%s\",\"secret\":\"%s\",\"desc\":\"%s\"}", jesc(k), jesc(stype[k]), jesc(srule[k]), jesc(sdef[k]), sallow[k], ssecret[k], jesc(sdesc[k])
+      }
+      printf "]"
+    }
+    printf "}\n"
     exit (nerr > 0 ? 1 : 0)
   }
 
@@ -695,7 +734,18 @@ END {
     if (R_sev[i] == "error") body = body " [error]"
     printf "%s%s\n", head, body
   }
-  if (summary == "1") printf "%s: keys=%d errors=%d warnings=%d\n", fname, ndistinct, nerr, nwarn
+  if (missing == "1") {
+    for (i = 1; i <= nmiss; i++) {
+      k = missorder[i]
+      printf "MISSING\t%s\t%s\t%s\t%s\n", k, stype[k], sdef[k], sdesc[k]
+    }
+  }
+  if (summary == "1") {
+    if (missing == "1") printf "%s: keys=%d errors=%d warnings=%d missing=%d\n", fname, ndistinct, nerr, nwarn, nmiss
+    else printf "%s: keys=%d errors=%d warnings=%d\n", fname, ndistinct, nerr, nwarn
+  } else if (missing == "1") {
+    printf "missing=%d\n", nmiss
+  }
   exit (nerr > 0 ? 1 : 0)
 }
 ' "$FILE"

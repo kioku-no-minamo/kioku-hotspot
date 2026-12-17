@@ -202,6 +202,8 @@ t_not_contains '/data/local/tmp/tether.sh stop' "$CPUW_SRC" "不再调用 tether
 t_not_contains 'tether_record_attempt' "$CPUW_SRC" "旧 tether 重建计数/锁已移除"
 t_contains 'action=tether_stop' "$CPUW_SRC" "cpu_recover_start 事件 action=tether_stop"
 t_contains 'no tether restart' "$CPUW_SRC" "日志明确不再 tether 重启"
+t_contains 'ah_dhcpdns.native' "$CPUW_SRC" "1.83：native DNS 模式（ah_dhcpdns.native）下不杀系统 tether"
+t_contains 'reason=native_mode' "$CPUW_SRC" "1.83：native 模式跳过事件"
 OUT=$(CPU_COOLDOWN=1200 sh "$CPUWATCH" decide dns_tether)
 t_contains "cooldown=1200" "$OUT" "CPU_COOLDOWN 更大时 dns_tether 用更大的值"
 OUT=$(sh "$CPUWATCH" decide dns5354)

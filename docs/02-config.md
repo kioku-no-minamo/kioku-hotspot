@@ -33,8 +33,8 @@
 | `HOTSPOT_PASSWORD` | — | 热点密码（**仅回退路径使用**）；留空 = 无密码，此时 `HOTSPOT_SECURITY` 应为 `open` |
 | `HOTSPOT_BAND` | `5` | 仅回退路径使用；正常路径的频段由系统保存配置决定 |
 | `HOTSPOT_CHANNEL_FREQ` | 空 | 强制 SoftAP 信道频率（MHz）；空 = 不强制 |
-| `HOTSPOT_CHANNEL_WIDTH` | 空 | 强制信道宽度（如 20/40/80）；空 = 由系统决定 |
-| `PHONE_ALIAS_IP` | `192.168.1.1` | 热点开启后加到 AP 接口的固定地址（留空则不改；改地址会自动移除旧别名） |
+| `HOTSPOT_CHANNEL_WIDTH` | 空 | 强制信道宽度（枚举 20/40/80/160）；空 = 由系统决定 |
+| `PHONE_ALIAS_IP` | 空（脚本缺省按 `192.168.1.1`） | 热点开启后加到 AP 接口的固定地址（留空时脚本仍按 `192.168.1.1`；改地址会自动移除旧别名） |
 | `PHONE_ALIAS_PREFIX` | `24` | 上面的前缀长度 |
 | `PHONE_AP_MAC_STABLE` | `1` | 固定热点 AP 的 MAC（详见 [11.16](07-troubleshooting.md)）；`0` = 交给系统每次随机 |
 | `PHONE_AP_MAC` | 空 | 手动指定 AP 的 MAC；留空 = 用系统记住的持久随机 MAC |
@@ -150,7 +150,7 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | `DHCP_DNS_ADDR` | `192.168.1.1` | 下发的 DNS 地址；必须是客户端可达、且模块在监听的地址 |
 | `DHCP_DNS_EXTRA` | `223.5.5.5` | DHCP 备用 DNS；模块 DNS 不可用时客户端仍可解析国内站点 |
 | `VPN_SHARE_BLOCK_V6` | `1` | 阻断热点侧 IPv6 转发。热点会给客户端下发公网 v6，不拦就绕开 VPN 直出 |
-| `VPN_SHARE_IDLE_TEARDOWN` | `120` | VPN 消失后保留规则等待重连的秒数，超时撤销、客户端回落蜂窝 |
+| `VPN_SHARE_IDLE_TEARDOWN` | `120` | **保留键（当前脚本无消费者，改它不生效）**；示例/WebUI 仅为兼容旧配置保留 |
 | `NOTIFY` | `1` | 用模块自带 App 发原生常驻通知（状态 / 速率 / 客户端数） |
 | `NOTIFY_HIDE_SYSTEM` | `1` | 每轮把系统那条「个人热点」通知 `snooze` 掉，避免两条并存 |
 

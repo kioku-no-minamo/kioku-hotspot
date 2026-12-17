@@ -539,6 +539,7 @@ has "$STAB_SRC" 'DNS_TETHER_GUARD_EVERY=${DNS_TETHER_GUARD_EVERY:-8}' "tether gu
 has "$STAB_SRC" 'DNS_TETHER_SCAN' "tether 检测：pgrep 可用且无匹配时直接返回，不再全扫 /proc（1.81 修 load 飙升）"
 has "$STAB_SRC" 'timeout 15 sh "$MODDIR/tools/dhcpdns.sh" ensure' "tether guard 调 dhcpdns ensure（先写 DHCP DNS 再停）"
 has "$STAB_SRC" '[ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ]' "tether guard 仅在 NETMON_DNS=1 时生效（关闭代理不碰 tether）"
+has "$STAB_SRC" '[ ! -f /data/local/tmp/ah_dhcpdns.native ]' "tether guard 在 native DNS 模式（抑制文件）下跳过"
 has "$STAB_SRC" 'if [ "$DNS_PROC_STOPPED" = 1 ]; then' "主循环在 VPN 探针前处理 T 冻结（避免 curl 拖延重启）"
 has "$STAB_SRC" '      PROBE_TS=$now' "T 冻结时把本轮 VPN 探针推迟（不挡立即重启）"
 has "$STAB_SRC" 'if [ "$DNS_PROBE_FAILS" -ge "$DNS_FALLBACK_AFTER" ] && [ "$_stopped" != 1 ]; then' "T 冻结不触发 force_fb"

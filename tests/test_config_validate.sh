@@ -5,6 +5,7 @@
 #       --example --strict；默认目标/--file/位置参数；退出码 0/1/2；bool/int/range/enum/ip/mac/list；
 #       未知键 warning（--strict error、--quiet 静默）；缺失键仅 --strict error；重复键 warning→strict error；
 #       引号/转义/行内注释/空格/空值/逗号列表/export/CRLF；secret 不回显；不 source 不执行配置。
+#       --missing（example=0 / subset 行数/键名/默认值 / --summary / --json / --strict / --quiet / 默认目标跳过）。
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -150,6 +151,11 @@ cp "$EXAMPLE" "$M/config.conf.example" || { echo "!! 拷贝 example 失败"; exi
 run_cv_at "$M/tools/config-validate.sh" --quiet
 t_zero "$RC" "默认目标 config.conf 不存在时跳过并 exit 0"
 t_eq "$OUT" "" "默认目标不存在时 --quiet 无输出"
+
+run_cv_at "$M/tools/config-validate.sh" --missing --summary
+t_zero "$RC" "默认目标不存在时 --missing 仍跳过 exit 0（不列缺键）"
+t_contains "not found (skipped)" "$OUT" "--missing + 默认目标缺失：summary 显示 skipped"
+t_not_contains "MISSING" "$OUT" "--missing + 默认目标缺失：不输出 MISSING 行"
 
 cp "$EXAMPLE" "$M/config.conf"
 run_cv_at "$M/tools/config-validate.sh" --quiet
@@ -375,5 +381,70 @@ if command -v node >/dev/null 2>&1; then
 else
   t_ok "跳过 node JSON 语法校验（无 node）"
 fi
+
+# ---------------------------------------------------------------- --missing 报告
+run_cv --example --missing
+t_zero "$RC" "--example --missing 退出 0（缺键本身不算 error）"
+t_eq "$OUT" "missing=0" "--missing 在 113 键 example 上输出 missing=0（无 MISSING 行）"
+
+run_cv --example --missing --summary
+t_zero "$RC" "--example --missing --summary 退出 0"
+t_contains "keys=113 errors=0 warnings=0 missing=0" "$OUT" "--missing --summary 在 summary 行追加 missing=0"
+
+run_cv --example --missing --json
+t_zero "$RC" "--example --missing --json 退出 0"
+t_contains '"missing":0' "$OUT" "--missing --json 顶层含 missing=0"
+t_contains '"missing_keys":[]' "$OUT" "--missing --json 无缺键时 missing_keys 为空数组"
+if command -v node >/dev/null 2>&1; then
+  printf '%s' "$OUT" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' 2>/dev/null
+  t_zero $? "--missing --json（无缺键）是合法 JSON（node 校验）"
+else
+  t_ok "跳过 node JSON 语法校验（无 node）"
+fi
+
+# 只含 3 键的临时文件：缺 110 键；列出键名/类型/默认值，已有键不列。
+cat > "$WORK/few.conf" <<'EOF'
+HOTSPOT_SSID="My WiFi"
+POLL_INTERVAL=30
+VPN_SHARE=auto
+EOF
+run_cv --file "$WORK/few.conf" --missing --summary
+t_zero "$RC" "subset 缺 110 键非 strict 仍 exit 0（--missing --summary）"
+t_contains "keys=3 errors=0 warnings=0 missing=110" "$OUT" "--missing --summary: keys=3 / missing=110"
+t_eq "$(printf '%s\n' "$OUT" | grep -c '^MISSING')" "110" "--missing 每行一个缺失键（110 行）"
+t_eq "$(printf '%s\n' "$OUT" | grep '^MISSING' | sed -n '1p' | cut -f1-4)" \
+     "$(printf 'MISSING\tMIN_BATTERY_LEVEL\tint\t50')" \
+     "MISSING 首行按 schema 顺序且 key/type/default 列正确"
+t_contains "$(printf 'MISSING\tBEACON_MAC\tmaclist\t-\t')" "$OUT" "空默认值在 MISSING 行显示为 -"
+t_contains "$(printf 'MISSING\tDNS_PROBE_EXPECT\tipv4list\t1.1.1.1 1.0.0.1\t')" "$OUT" "含空格默认值按 TAB 列原样输出"
+t_not_contains "$(printf 'MISSING\tPOLL_INTERVAL\t')" "$OUT" "已有键不列入 MISSING"
+
+run_cv --file "$WORK/few.conf" --missing --json
+t_zero "$RC" "subset --missing --json 退出 0"
+t_contains '"missing":110' "$OUT" "--missing --json 含 missing=110"
+t_contains '"key":"MIN_BATTERY_LEVEL"' "$OUT" "--missing --json missing_keys 含键名"
+if command -v node >/dev/null 2>&1; then
+  printf '%s' "$OUT" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' 2>/dev/null
+  t_zero $? "--missing --json（110 缺键）是合法 JSON（node 校验）"
+else
+  t_ok "跳过 node JSON 语法校验（无 node）"
+fi
+
+# --strict 兼容原行为：缺键仍是 error（exit 1），同时 --missing 仍给出报告。
+run_cv --file "$WORK/few.conf" --missing --strict --summary
+t_nonzero "$RC" "--missing --strict：缺键仍按 error 处理（exit 1）"
+t_contains "NETMON_SNIFF: missing documented key" "$OUT" "--strict 缺键诊断保持原样"
+t_contains "errors=110" "$OUT" "--strict 下 errors=110"
+t_contains "missing=110" "$OUT" "--strict 与 --missing 同用：summary 仍含 missing=110"
+
+# --quiet 只抑制 warning，不抑制显式请求的 --missing 报告。
+run_cv --file "$WORK/few.conf" --missing --quiet
+t_zero "$RC" "--missing --quiet 退出 0"
+t_contains "$(printf 'MISSING\tMIN_BATTERY_LEVEL\tint\t50\t')" "$OUT" "--quiet 不抑制 --missing 报告"
+
+# --missing 不吞掉原有 error，也不改退出码：bad_bool 仍是 113 键 → missing=0。
+run_cv --file "$WORK/bad_bool.conf" --missing --summary
+t_nonzero "$RC" "--missing 不改原有 error 的退出码（bad_bool 仍 exit 1）"
+t_contains "keys=113 errors=1 warnings=0 missing=0" "$OUT" "--missing + error：summary 仍 errors=1 / missing=0"
 
 t_summary

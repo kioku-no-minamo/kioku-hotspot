@@ -264,8 +264,24 @@ async function refreshStatus() {
   if (!inManager || A.isDemo()) {
     S.st = parseKV(demoStatus());
     S.avail = parseKV('relay=up\nsb=1234\nvpn=up\nifaces=wlan2 rndis0\nsplit=deepseek.com');
-    S.stab = parseKV('health=up\nhealth_ts=0\nfailopen=0');
-    S.events = `${Math.floor(Date.now() / 1000) - 120}|stability_start|\n${Math.floor(Date.now() / 1000)}|vpn_up|`;
+    const dn = Math.floor(Date.now() / 1000);
+    S.stab = parseKV([
+      'health=up', 'health_ts=' + dn, 'failopen=0', 'dns_probe=ok', 'dns_failover=0',
+      'dns_engine=bundled-2.93-failover',
+      'dns_engine_path=/data/adb/modules/auto_hotspot/bin/dnsmasq',
+      'dns_upstream=198.19.255.254', 'dns_fallback=223.5.5.5#53',
+      'dns_uptime=3600', 'dns_restarts_today=2', 'dns_restarts_1h=1',
+      'dns_last_restart_ts=' + (dn - 180),
+      'dns_last_restart_reason=dns_stopped_watch:state=T pid=22886',
+      'dns_force_fb_left=0', 'dns_tether=stopped', 'dns_alert=0', 'dns_alert_reason=',
+      'dns_strict_order=1', 'dns_user_mode=empty',
+    ].join('\n'));
+    S.events = [
+      `${dn - 180}|dns_stopped_watch|state=T pid=22886`,
+      `${dn - 178}|dns_proxy_start|pid=23500 engine=bundled-2.93-failover`,
+      `${dn - 120}|stability_start|`,
+      `${dn}|vpn_up|`,
+    ].join('\n');
     paint();
     return;
   }
@@ -783,18 +799,67 @@ function availCard() {
     </div>`;
 }
 
+// 1.83 DNS 可观测性：把 dns-report/API 的告警原因翻成人话（原始 reason 仍在告警条里显示）。
+function dnsAlertText(reason) {
+  const r = String(reason || '').trim();
+  let m = r.match(/^restarts_1h=(\d+)>=(\d+)$/);
+  if (m) return `${t('近 1 小时重启次数达到阈值')}: ${m[1]} / ${m[2]}`;
+  m = r.match(/^force_fb=(\d+)s$/);
+  if (m) return `${t('force_fb 生效中：已切到备用上游，剩余')} ${m[1]}s`;
+  if (r === 'tether=running') return t('系统 dns_tether 正在运行');
+  return r ? `${t('DNS 状态异常')}: ${r}` : t('DNS 状态异常');
+}
+
+function dnsTetherText(tether) {
+  if (tether === 'stopped') return t('已停止');
+  if (String(tether).indexOf('running:') === 0) return `${t('运行中')} · pid ${String(tether).slice(8)}`;
+  return t('未知');
+}
+
 function stabilityCard() {
   const s = S.stab;
   if (!s || !s.health) return nothing;
   const health = s.health;
-  const ok = health === 'up' && s.failopen !== '1';
+  const dnsAlert = s.dns_alert === '1';
+  const ok = health === 'up' && s.failopen !== '1' && !dnsAlert;
   const label = ok ? t('正常')
-    : (health === 'down' ? t('数据面异常') : health === 'absent' ? t('未连接') : t('未知'));
-  const evs = String(S.events || '').trim().split('\n').filter(Boolean).slice(-6).reverse();
+    : (dnsAlert ? t('DNS 告警')
+      : (health === 'down' ? t('数据面异常') : health === 'absent' ? t('未连接') : t('未知')));
+  // dns_proxy_start 单独计数（重启统计），不挤占最近事件里的关键触发事件。
+  const evs = String(S.events || '').trim().split('\n').filter(Boolean)
+    .filter((ln) => ln.split('|')[1] !== 'dns_proxy_start')
+    .slice(-6).reverse();
+  // 旧后端没有 dns_* 字段时不渲染 DNS 块（向后兼容）。
+  const hasDns = ['dns_engine', 'dns_restarts_1h', 'dns_alert', 'dns_upstream'].some((k) => k in s);
+  const engine = s.dns_engine || 'unknown';
+  const enginePath = s.dns_engine_path || '';
+  const upstream = s.dns_upstream || '—';
+  const fbRaw = s.dns_fallback || '';
+  const fallback = (!fbRaw || fbRaw === 'none' || fbRaw === 'single') ? t('无') : fbRaw;
+  const today = num(s.dns_restarts_today, 0);
+  const h1 = num(s.dns_restarts_1h, 0);
+  const lastTs = num(s.dns_last_restart_ts, 0);
+  const lastReason = s.dns_last_restart_reason || '';
+  const fbLeft = num(s.dns_force_fb_left, 0);
+  const tether = s.dns_tether || 'unknown';
+  const uptime = num(s.dns_uptime, 0);
+  const strict = s.dns_strict_order === '1';
+  const userMode = s.dns_user_mode || 'unknown';
+  const alertReason = s.dns_alert_reason || '';
   return html`
     <div class="card">
       <div class="card-head"><h2>${ic('shield', 20)}${t('稳定性')}</h2>${badge(ok ? 'ok' : 'bad', label)}</div>
       ${kvRow(t('健康状态'), html`${badge(ok ? 'ok' : 'bad', label)} <span class="small muted">${s.failopen === '1' ? t('fail-open 生效') : t('未触发 fail-open')}</span>`)}
+      ${hasDns ? html`
+        ${sect(t('DNS 可观测性'))}
+        ${dnsAlert ? html`<div class="note warn">${ic('warn', 20)}<div><b>${t('DNS 告警')}</b>: ${dnsAlertText(alertReason)}${alertReason ? html`<div class="small mono" style="margin-top:2px">${alertReason}</div>` : nothing}</div></div>` : nothing}
+        ${kvRow(t('引擎'), html`<span class="mono">${engine}</span>${enginePath ? html`<div class="small muted mono" style="word-break:break-all">${enginePath}</div>` : nothing}<div class="small muted">${t('已运行')} ${fmtDur(uptime)} · ${t('严格顺序')} ${strict ? '1' : '0'} · ${t('运行用户')} ${userMode}</div>`)}
+        ${kvRow(t('主上游 / 备上游'), html`<span class="mono">${upstream} / ${fallback}</span>`)}
+        ${kvRow(t('重启统计'), html`<span class="mono">${t('今日')} ${today} · ${t('近 1 小时')} ${h1}</span>`)}
+        ${kvRow(t('最近重启'), lastTs > 0 ? html`<span class="mono">${fmtClock(lastTs)}</span>${lastReason ? html`<div class="small muted mono" style="word-break:break-word">${lastReason}</div>` : nothing}` : html`<span class="small muted">${t('暂无重启记录')}</span>`)}
+        ${kvRow(t('force_fb 剩余'), fbLeft > 0 ? html`<span class="mono">${fbLeft}s</span>` : html`<span class="small muted">${t('未生效')}</span>`)}
+        ${kvRow(t('系统 dns_tether'), html`${badge(tether === 'stopped' ? 'ok' : (String(tether).indexOf('running:') === 0 ? 'bad' : 'info'), dnsTetherText(tether))}`)}
+      ` : nothing}
       ${kvRow(t('最近事件'), evs.length ? html`<div class="small mono">${evs.map((ln) => {
         const p = ln.split('|');
         const time = p[0] ? new Date(Number(p[0]) * 1000).toLocaleTimeString() : '';

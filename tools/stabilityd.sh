@@ -841,6 +841,7 @@ dns_stop_watch_loop() {
     # 系统 dns_tether 若重生：~2s 内交给 dhcpdns ensure（先写 DHCP DNS，再停）。
     # NETMON_DNS!=1（模块 DNS 代理关闭）时不碰 dns_tether（dhcpdns ensure 也只 set 不 kill）。
     if [ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ] \
+       && [ ! -f /data/local/tmp/ah_dhcpdns.native ] \
        && [ $((i % ${DNS_TETHER_GUARD_EVERY:-8})) -eq 0 ] && [ $((now - tether_last)) -ge 5 ] && dns_tether_running; then
       tether_last=$now
       log "⚠ dnsstop-watch: system dns_tether reappeared → dhcpdns ensure (write DHCP DNS then stop)"

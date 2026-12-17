@@ -18,6 +18,7 @@
 #   sh api.sh pcip [MAC]      # 按 MAC 查 IP（转 tools/pcip.sh）
 #   sh api.sh net [天]        # 流量统计（转 tools/netmon.sh report）
 #   sh api.sh netreset        # 清空流量统计
+#   sh api.sh dnshealth       # DNS 可观测性 KV（tools/dns-report.sh 原样输出）
 
 MOD=$(cd "${0%/*}/.." 2>/dev/null && pwd)
 [ -d "$MOD" ] || MOD=/data/adb/modules/auto_hotspot
@@ -504,6 +505,14 @@ do_avail() {
   kv split_count "${sc:-0}"
 }
 
+# 1.83 DNS 可观测性：tools/dns-report.sh 是唯一实现。
+#   - dnshealth：原样输出全部 KV（CLI/测试）。
+#   - do_stability：只追加约定字段（旧键保持不变；dns_probe/dns_failover 已有旧键，
+#     不再重复；dns_pid 不进 stability，由 dnshealth/status.sh 提供）。
+DNS_REPORT_KEYS='dns_engine|dns_engine_path|dns_upstream|dns_fallback|dns_uptime|dns_restarts_today|dns_restarts_1h|dns_last_restart_ts|dns_last_restart_reason|dns_force_fb_left|dns_tether|dns_log_bytes|dns_alert|dns_alert_reason|dns_strict_order|dns_user_mode|dns_watchdog_last'
+do_dns_report() { sh "$MOD/tools/dns-report.sh" 2>/dev/null; }
+do_dnshealth() { do_dns_report; }
+
 # 稳定性状态/事件：供 WebUI 告警卡使用（结构化 net.json 为准，旧文件仅 fallback）
 do_stability() {
   local h ts fo last dp df cp po
@@ -530,6 +539,7 @@ do_stability() {
   kv dns_failover "${df:-0}"
   kv client_path "${cp:-}"
   kv path_ok "${po:-}"
+  do_dns_report | grep -E "^(${DNS_REPORT_KEYS})=" || true
 }
 
 case "$1" in
@@ -580,6 +590,7 @@ ruletoggle) shift; sh "$MOD/tools/rules.sh" toggle "$@" ;;
   about)    do_about ;;
   netreset) sh "$MOD/tools/netmon.sh" reset ;;
   netdns)   shift; sh "$MOD/tools/netmon.sh" dns "${1:-status}" ;;
+  dnshealth) do_dnshealth ;;
   open)
     shift; _u="$1"
     case "$_u" in

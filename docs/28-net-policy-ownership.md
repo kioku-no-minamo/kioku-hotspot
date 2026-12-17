@@ -15,6 +15,10 @@
 > **2026-12-17 第五轮（1.80）**：DNS 非 T 探针 2-strike + 0.3s 复检（T 仍立即）；看门狗加 Recv-Q ≥512B×4 的 S 挂死检测；
 > cpuwatch 的 dns_tether 旧 stop/start 退役（改 dhcpdns ensure；看门狗 2s tether guard）；CI 三 job。详见 [docs/33](33-round5-2026-12-17.md)。
 >
+> **2026-12-17 第八轮（1.83）**：DNS 可观测性（`dns_proxy_start`/`dns_restart_storm`、`tools/dns-report.sh`、WebUI DNS 卡/告警、
+> `status.sh` DNS/监督段）；`config-validate --missing` + `tools/config-migrate.sh`；`dhcpdns native`（抑制文件 + detached
+> tether stop→start 重建；`NETMON_DNS=0` 自动拉回 tether）；`tools/soak.sh` 24h 采样。详见 [docs/36](36-round8-2026-12-17.md)。
+>
 > **2026-12-17 第七轮（1.82）**：supervisor 采用既有 tunshare（`adopt_tunshare`，结束 60s rc=0 重启循环）；
 > T 冻结主循环/看门狗共享 `dns.restart_req` 3s 占位（`set -C`，只发一次 netmon restart）。详见 [docs/35](35-round7-2026-12-17.md)。
 >

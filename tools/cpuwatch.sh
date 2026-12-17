@@ -487,6 +487,11 @@ act_dns_tether() {
   proc_fields_cw "$pid" 2>/dev/null || return 1
   [ "$P_START" = "$start" ] || return 1
   [ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = dnsmasq ] || return 1
+  if [ -f /data/local/tmp/ah_dhcpdns.native ]; then
+    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_stop reason=native_mode"
+    log_cw "skip tether recovery: native DNS mode active (pid=$pid; clear with dhcpdns.sh start|stop)"
+    return 1
+  fi
   cw_event cpu_recover_start "class=dns_tether pid=$pid action=tether_stop"
   log_cw "dns_tether spin pid=$pid → dhcpdns ensure (write DHCP DNS then stop system dns_tether; no tether restart)"
   if [ -f "$MODDIR/tools/dhcpdns.sh" ]; then

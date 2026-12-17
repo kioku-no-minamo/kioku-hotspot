@@ -23,7 +23,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 | **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
-| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) · [33 第五轮（DNS 稳定性/CI）](33-round5-2026-12-17.md) · [34 第六轮（内置 dnsmasq 2.93）](34-round6-2026-12-17.md) · [35 第七轮（tunshare 采用 / T 双触发去重）](35-round7-2026-12-17.md) |
+| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) · [33 第五轮（DNS 稳定性/CI）](33-round5-2026-12-17.md) · [34 第六轮（内置 dnsmasq 2.93）](34-round6-2026-12-17.md) · [35 第七轮（tunshare 采用 / T 双触发去重）](35-round7-2026-12-17.md) · [36 第八轮（可观测性/配置迁移/native/soak）](36-round8-2026-12-17.md) |
 
 ## 全部文档
 
@@ -59,6 +59,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 33 | **[第五轮：DNS 稳定性收口 + CI 补齐（2026-12-17）](33-round5-2026-12-17.md)** | 1.80：非 T 2-strike + 0.3s 复检（T 仍立即）、看门狗 Recv-Q S 挂死快检、退役 cpuwatch tether 旧路径 + 2s tether guard、CI 三 job（shell/go/webui） |
 | 34 | **[第六轮：内置新版 dnsmasq 2.93（静态 arm64）+ 多上游 failover（2026-12-17）](34-round6-2026-12-17.md)** | 1.81：`bin/dnsmasq` 2.93（Zig 0.17.1 静态交叉编译，可复现）、`--strict-order` 主→直连 223.5.5.5 fallback、`--user=`（Android 特例）、tick_dns 兼容、修 1.80 tether /proc 全扫性能 bug（dns-freeze 回 1.0/0.7s） |
 | 35 | **[第七轮：supervisor 采用既有 tunshare / T 冻结只发一次重启（2026-12-17）](35-round7-2026-12-17.md)** | 1.82：`adopt_tunshare`（结束每 60s 的 rc=0 重启循环，采用 pid 9477→restart 正常）、`dns.restart_req` + `set -C` 3s 占位（22:51 dns-freeze delta=1，1.0s）、`test_supervisor` 19/0、`test_dns_single` 219/0 |
+| 36 | **[第八轮：可观测性 / 配置迁移 / native DNS / 24h 采样（2026-12-17）](36-round8-2026-12-17.md)** | 1.83：`dns-report.sh` + `dns_proxy_start`/`dns_restart_storm` 事件 + WebUI DNS 卡/告警 + `status.sh`；`config-validate --missing` + `config-migrate`；`dhcpdns native` + detached tether 重建演练；`soak.sh` 已启动；旧备份清 122MB；仍未做 Go 迁移等（§7） |
 | 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
 | 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |

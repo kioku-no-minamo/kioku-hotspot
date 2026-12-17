@@ -13,16 +13,23 @@
 #           DHCP 继续下发 192.168.1.1/223.5.5.5；实测 lease renew 仍生效）→ 立刻 TERM/KILL
 #           dns_tether；之后它已停就不再调 ndc（否则返回 400）。
 #   tether 若被系统重建，daemon/cpuwatch 的 ensure 会再执行同一流程（set → kill）。
-#   NETMON_DNS!=1（模块 DNS 代理关闭）时不碰系统 dns_tether，保留原生解析路径。
+#   NETMON_DNS!=1（模块 DNS 代理关闭）时不碰系统 dns_tether，保留原生解析路径；
+#   1.83：若 tether 之前被模块停过 → ensure 会把它拉回（native_restore）并恢复 upstream；
+#   `dhcpdns.sh native` 显式恢复原生 DNS（重启系统 dns_tether + 恢复 saved upstream），
+#   并写 ah_dhcpdns.native 抑制文件，使 daemon/cpuwatch/看门狗 ensure 不再把它停掉，直到
+#   `dhcpdns.sh start`（回到模块 DNS）或 `stop|off`（退出原生模式）。
 #
-# 用法：dhcpdns.sh ensure|start|stop|status
+# 用法：dhcpdns.sh ensure|start|stop|off|native|status
 MODDIR=$(cd "${0%/*}/.." && pwd)
 CONF="$MODDIR/config.conf"
 LOG=${DHCPDNS_LOG:-/data/local/tmp/auto_hotspot.log}
 MARK=${DHCPDNS_MARK:-/data/local/tmp/ah_dhcpdns.on}
+NATIVE_MARK=${DHCPDNS_NATIVE_MARK:-/data/local/tmp/ah_dhcpdns.native}
 NDC=${DHCPDNS_NDC:-/system/bin/ndc}
 PROC=${DHCPDNS_PROC:-/proc}              # 测试可指向假 /proc
 TETHER_KILL_WAIT=${DHCPDNS_KILL_WAIT:-20} # 0.1s 步数（默认最多 2s）
+TETHER_SH=${DHCPDNS_TETHER_SH:-/data/local/tmp/tether.sh}
+TETHER_START_WAIT=${DHCPDNS_TETHER_START_WAIT:-100} # 0.2s 步数（默认最多 20s）
 
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
 : "${DHCP_DNS:=1}"
@@ -124,6 +131,107 @@ dns_set() {
   esac
 }
 
+# 拉起系统 dns_tether（优先用 /data/local/tmp/tether.sh start，uid 1000；旧 cpuwatch 同路径）。
+# 只拉起；不写 NATIVE_MARK（自动 native 恢复不抑制之后的 ensure）。测试可用
+# DHCPDNS_TETHER_RUNNER="sh -c" + DHCPDNS_TETHER_SH=<fake>。
+tether_start() {
+  local _i=0
+  [ -n "$(tether_pids)" ] && return 0
+  [ -x "$TETHER_SH" ] || { log "! native: tether helper missing: $TETHER_SH"; return 1; }
+  log "native: starting system dns_tether ($TETHER_SH start)"
+  if [ -n "${DHCPDNS_TETHER_RUNNER:-}" ]; then
+    # shellcheck disable=SC2086
+    timeout 30 $DHCPDNS_TETHER_RUNNER "$TETHER_SH start" >/dev/null 2>&1
+    while [ "$_i" -lt "$TETHER_START_WAIT" ]; do
+      [ -n "$(tether_pids)" ] && return 0
+      sleep 0.2 2>/dev/null || sleep 1
+      _i=$((_i + 1))
+    done
+    log "! native: system dns_tether did not start within $((TETHER_START_WAIT * 2 / 10))s (helper=$TETHER_SH)"
+    return 1
+  fi
+  # 1) 旧路径 uid 1000（部分 ROM 的 StartTether 只有 system uid 能改 tethering）。可能返回
+  #    ERR:onTetheringFailed(18) 但 tether 已在起来；只以是否出现 dns_tether 进程为准，最多等 3s。
+  timeout 8 su 1000 -c "$TETHER_SH start" >/dev/null 2>&1
+  while [ "$_i" -lt 15 ]; do
+    [ -n "$(tether_pids)" ] && return 0
+    sleep 0.2 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  # 2) 2026-12-17 设备实测：uid 1000 只回 ERR:onTetheringFailed(18) 且无 dnsmasq；改以 root 调
+  #    tether.sh start 后 dns_tether 出现（同样回 ERR 18，但 tether 实际已起）。所以 fallback 到 root。
+  log "native: uid 1000 start gave no tether; retrying as root"
+  timeout 20 sh "$TETHER_SH start" >/dev/null 2>&1
+  _i=0
+  while [ "$_i" -lt "$TETHER_START_WAIT" ]; do
+    [ -n "$(tether_pids)" ] && return 0
+    sleep 0.2 2>/dev/null || sleep 1
+    _i=$((_i + 1))
+  done
+  log "! native: system dns_tether did not start within $((TETHER_START_WAIT * 2 / 10))s (helper=$TETHER_SH)"
+  return 1
+}
+
+# 恢复原生 DNS 路径：确保系统 dns_tether 在跑；若 MARK 有保存的 upstream，用 ndc set 恢复
+# （tether 活着时才成功），否则 clear；移除 MARK。不写 NATIVE_MARK、不碰模块 5353/5354。
+native_restore() {
+  local saved
+  if [ -z "$(tether_pids)" ]; then
+    tether_start || return 1
+  fi
+  saved=$(sed -n 's/^dns=//p' "$MARK" 2>/dev/null)
+  if [ -f "$MARK" ]; then
+    if [ -n "$saved" ]; then
+      if dns_set $saved; then
+        log "native: upstream DNS restored: $saved"
+      else
+        $NDC tether dns clear >/dev/null 2>&1
+        log "! native: restore upstream failed; tether DNS cleared"
+      fi
+    else
+      $NDC tether dns clear >/dev/null 2>&1
+      log "native: tether DNS cleared"
+    fi
+    rm -f "$MARK"
+  else
+    log "native: no saved MARK; tether DNS left as-is"
+  fi
+  log "native: system dns_tether running (pid $(tether_pids | tr '\n' ' ')); native DNS path restored"
+  return 0
+}
+
+# 停掉 tethering（重建 dns_tether 用；会短暂断 AP/客户端）。uid 1000 优先，失败再 root。
+tether_off() {
+  if [ -n "${DHCPDNS_TETHER_RUNNER:-}" ]; then
+    # shellcheck disable=SC2086
+    timeout 20 $DHCPDNS_TETHER_RUNNER "$TETHER_SH stop" >/dev/null 2>&1
+    return 0
+  fi
+  timeout 15 su 1000 -c "$TETHER_SH stop" >/dev/null 2>&1 || :
+  sleep 1
+  if [ -n "$(tether_pids)" ]; then
+    timeout 15 sh "$TETHER_SH stop" >/dev/null 2>&1 || :
+  fi
+  return 0
+}
+
+# 内部模式（detached）：tether stop → 等 AP 停 → tether start → 确认 dns_tether 起来 →
+# 恢复 saved upstream → 写抑制文件。仅当 tethering 已 on 但 dns_tether 被模块停掉时用
+# （StartTether start 在已 tethering 状态下只回 ERR:onTetheringFailed(18)，不会重造 dnsmasq）。
+native_worker() {
+  log "native worker: rebuilding system dns_tether (tether stop → start; AP will blip)"
+  tether_off
+  sleep 3
+  if tether_start && native_restore; then
+    printf '%s\n' "$(date +%s)" > "$NATIVE_MARK" 2>/dev/null
+    log "native worker: system dns_tether rebuilt and upstream restored (inhibit=$NATIVE_MARK)"
+    return 0
+  fi
+  rm -f "$NATIVE_MARK" 2>/dev/null
+  log "! native worker: failed to rebuild system dns_tether (manual hotspot toggle may be needed)"
+  return 1
+}
+
 restore() {
   local saved
   [ -f "$MARK" ] || return 0
@@ -152,13 +260,29 @@ status() {
   echo "saved=$(sed -n 's/^dns=//p' "$MARK" 2>/dev/null)"
   echo "tether=$( [ -n "$(tether_pids)" ] && echo "running:$(printf '%s' "$(tether_pids)" | tr '\n' ',')" || echo stopped )"
   echo "hijack=$(dns_hijack_active && echo on || echo off)"
+  echo "native=$( [ -f "$NATIVE_MARK" ] && echo on || echo off )"
 }
 
 ensure() {
   local saved
+  if [ -f "$NATIVE_MARK" ] && [ "${DHCPDNS_FORCE_ENSURE:-0}" != 1 ]; then
+    return 0
+  fi
+  [ "${DHCPDNS_FORCE_ENSURE:-0}" = 1 ] && rm -f "$NATIVE_MARK"
   if [ "$DHCP_DNS" != "1" ]; then
-    restore
-    dns_hijack_active && tether_stop
+    if dns_hijack_active; then
+      # 单解析器仍要停 tether；tether 停着时 ndc set 会 400 → upstream 无法恢复（只提示显式 native）。
+      [ -f "$MARK" ] && log "DHCP_DNS=0 with hijack active: upstream restore needs tether running; run 'dhcpdns.sh native' to restart dns_tether"
+      restore
+      tether_stop
+    else
+      # NETMON_DNS=0：保留/拉回系统 dns_tether 作原生解析器，并恢复 saved upstream。
+      if [ -z "$(tether_pids)" ]; then
+        native_restore || { log "! DHCP_DNS=0 & NETMON_DNS=0: could not start native dns_tether; DNS clients may fail until tether returns"; return 1; }
+      else
+        restore
+      fi
+    fi
     return 0
   fi
   echo "$DHCP_DNS_ADDR" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || {
@@ -184,6 +308,10 @@ ensure() {
     return 0
   fi
   # NETMON_DNS 关闭：保留系统 dns_tether 作原生解析器，只做原来的 DHCP DNS 下发。
+  # 1.83：若 tether 之前被停过（旧 NETMON_DNS=1 状态遗留）→ 拉回，否则没有解析器可用。
+  if [ -z "$(tether_pids)" ]; then
+    native_restore || log "! NETMON_DNS=0: system dns_tether not running; cannot advertise native DHCP DNS"
+  fi
   if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
     dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA && return 0
   fi
@@ -198,8 +326,43 @@ ensure() {
 
 case "${1:-ensure}" in
   ensure) ensure ;;
-  start) DHCP_DNS=1; ensure ;;
-  stop|off) DHCP_DNS=0; restore; if dns_hijack_active; then tether_stop; fi ;;
+  start) rm -f "$NATIVE_MARK"; DHCP_DNS=1; DHCPDNS_FORCE_ENSURE=1; ensure ;;
+  stop|off) rm -f "$NATIVE_MARK"; DHCP_DNS=0; DHCPDNS_FORCE_ENSURE=1; ensure ;;
+  native|restore-native|native-dns)
+    # 先写抑制文件：daemon/cpuwatch/看门狗 ensure 不再把 tether 停掉（即使 rebuild 期间短暂掉线）
+    printf '%s\n' "$(date +%s)" > "$NATIVE_MARK" 2>/dev/null
+    if [ -n "$(tether_pids)" ]; then
+      if native_restore; then
+        log "native mode enabled: system dns_tether kept running; ensure will NOT stop it until 'dhcpdns.sh start' or 'stop'. NETMON_DNS=1 时模块 5353/DNAT 仍会接管客户端 DNS；要完全走原生请同时把 NETMON_DNS=0。"
+        echo "native=on tether=running"
+        exit 0
+      fi
+      rm -f "$NATIVE_MARK" 2>/dev/null
+      echo "native restore failed (see log)" >&2
+      exit 1
+    fi
+    # tether 不在：若 tethering 已经是 on，单靠 tether.sh start 不会重造 dns_tether（设备实测 ERR 18）→
+    # 只能 stop→start 重建（AP 会短暂消失/重连）；用 detached worker，避免 SSH/WebUI 调用随断线被杀。
+    # 不用 grep -q：dumpsys 输出很大，早退的读端会卡住写端（smoke 管道卫生会报）；-c 读完整流。
+    if dumpsys tethering 2>/dev/null | grep -c 'TetheredState' >/dev/null 2>&1; then
+      log "native: tethering already on but dns_tether absent → scheduling detached rebuild (stop→start; AP blip ~5-15s)"
+      if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
+      else
+        sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
+      fi
+      echo "native=rebuilding (tether stop→start; AP blip ~5-15s; see log; poll: dhcpdns.sh status)"
+      exit 0
+    fi
+    if tether_start && native_restore; then
+      log "native mode enabled: system dns_tether started; ensure will NOT stop it until 'dhcpdns.sh start' or 'stop'."
+      echo "native=on tether=running"
+    else
+      rm -f "$NATIVE_MARK" 2>/dev/null
+      echo "native restore failed (see log)" >&2
+      exit 1
+    fi ;;
+  _native-worker) native_worker ;;
   status) status ;;
-  *) echo "用法: dhcpdns.sh ensure|start|stop|status" >&2; exit 2 ;;
+  *) echo "用法: dhcpdns.sh ensure|start|stop|off|native|status" >&2; exit 2 ;;
 esac
