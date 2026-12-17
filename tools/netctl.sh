@@ -3,35 +3,41 @@
 #
 # 它持有一张「期望状态」表，并把期望翻译成内核里的三条东西：
 #   1. 我们自己的 iptables / ip6tables 链 + 固定跳转（只写这些链，不再直接往系统链里塞规则）
-#        filter FORWARD              → AHCTL_FWD
+#        filter FORWARD              → AHCTL_FWD（端口转发 ACCEPT 在最前，随后 sb0 放行 / DoH）
 #        filter FORWARD (IPv6)       → AHCTL_FWD6
-#        nat PREROUTING              → AHCTL_DNS_TOP（最高优先，DNS 兜底）、AHCTL_DNS（常规 53 劫持）
+#        nat PREROUTING              → AHCTL_VIP_PRE（VIP DNAT，最优先）、AHCTL_DNS_TOP（DNS 兜底）、
+#                                      AHCTL_DNS（常规 53 劫持）、AHCTL_PFWD（端口转发）
+#        nat OUTPUT                  → AHCTL_VIP_OUT（本机发往 VIP 的 DNAT）
+#        nat POSTROUTING             → AHCTL_VIP_POST（VIP 反向 SNAT）
 #        mangle FORWARD              → AHCTL_MANGLE（MSS clamp）
 #   2. 我们自己拥有的 ip rule 优先级：12500（LAN self）、12550（DNS 兜底走蜂窝）、
 #      20400（LAN 例外）、20450（进 sb0 / table 2001）、20500（直连兜底 / VPN 表）
 #   3. 路由表 2001（0.0.0.0/1 + 128.0.0.0/1 → sb0）
 #
-# 其他脚本（vpnshare / tunshare / stabilityd / netmon / netwatch）只写「意图」到
-# /data/local/tmp/ah_state/{vpn,tun,net,dns}.json，然后调用 `netctl.sh reconcile`；
-# 它们不再直接写 iptables / ip rule。这样：
+# 其他脚本（vpnshare / tunshare / stabilityd / netmon / netwatch / portfwd / vipmap）
+# 只写「意图」到 /data/local/tmp/ah_state/{vpn,tun,net,dns,portfwd,vip}.json，然后调用
+# `netctl.sh reconcile`；它们不再直接写 iptables / ip rule。这样：
 #   - 期望规则只有这一处生成（原 vs_apply / vs_apply_inc 两套代码消失）；
 #   - 变更用 `iptables-restore --noflush` 整链原子替换（不再逐条 -I/-D 抢顺序）；
 #   - ip rule 按 pref 集合 diff（先删该 pref 的旧条目，再按期望重建）；
 #   - 同一时刻只有一个 reconcile 在跑（flock；无 flock 时 mkdir 锁兜底）。
 #
-# 功能模块（clients.sh 的 AH_CLIENTS/AH_PAUSE/AH_PORTAL、vipmap.sh 的 ah-vip、
-# portfwd.sh、daemon/forceap 的 TERMUX_SSHD）仍各自写自己的独立链/规则；详见
-# docs/28-net-policy-ownership.md 的 ownership matrix。netctl 不会碰它们的链和规则。
+# 功能模块里 portfwd.sh / vipmap.sh 的规则已收进 netctl（portfwd.json / vip.json 意图；
+# 规则注释 ahctl-pfwd / ahctl-vip）。clients.sh 的 AH_CLIENTS/AH_PAUSE/AH_PORTAL 与
+# daemon/forceap 的 TERMUX_SSHD 仍是外部 owner，netctl 不会碰它们的链和规则；详见
+# docs/28-net-policy-ownership.md 的 ownership matrix。
 #
 # 用法：
 #   netctl.sh reconcile [--force]   # 让内核等于期望状态（幂等；默认 digest 未变且 5s 内验过就跳过）
 #   netctl.sh plan                  # 只打印期望规则（不碰内核；测试/排障用）
 #   netctl.sh audit                 # 对比期望与现状；有漂移则 exit 1
 #   netctl.sh status                # 人读摘要
-#   netctl.sh cleanup-legacy        # 清掉旧版本（autohs-vpn/tunshare/ahs-dns-fb/无注释 53）写入的规则
+#   netctl.sh cleanup-legacy        # 清掉旧版本（autohs-vpn/tunshare/ahs-dns-fb/无注释 53/
+#                                    #   ah-vip/旧 portfwd + ah_portfwd.applied）写入的规则
 #   netctl.sh flush                 # 撤掉 netctl 自己的全部链/钩子/ip rule/路由（卸载用）
 #
-# 环境变量（离线测试用）：AH_STATE_DIR、STATE_SCHEMA_DIR、AH_LOG、NETCTL_VERIFY_EVERY。
+# 环境变量（离线测试用）：AH_STATE_DIR、STATE_SCHEMA_DIR、AH_LOG、NETCTL_VERIFY_EVERY、
+#   AH_LEGACY_PORTFWD_STATE（旧 portfwd 状态文件，默认 /data/local/tmp/ah_portfwd.applied）。
 
 PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
 export PATH
@@ -55,7 +61,7 @@ IPT6_RESTORE="ip6tables-restore --noflush -w 5"
 
 # netctl 自己的链（顺序即 restore 时的重建顺序）
 NC_CHAINS_4_FILTER="AHCTL_FWD"
-NC_CHAINS_4_NAT="AHCTL_DNS_TOP AHCTL_DNS"
+NC_CHAINS_4_NAT="AHCTL_VIP_PRE AHCTL_DNS_TOP AHCTL_DNS AHCTL_PFWD AHCTL_VIP_OUT AHCTL_VIP_POST"
 NC_CHAINS_4_MANGLE="AHCTL_MANGLE"
 NC_CHAINS_6_FILTER="AHCTL_FWD6"
 
@@ -67,6 +73,24 @@ nc_log() { echo "[$(date '+%m-%d %H:%M:%S')] [netctl] $*" >> "$AH_LOG" 2>/dev/nu
 #   ROUTE4|<table>|<dest>|<dev>
 #   CHAIN|<4|6>|<table>|<chain>|<iptables 规则参数...>
 # 固定钩子不在这里（见 nc_hook_defs / nc_ensure_hooks）。
+
+# 功能组意图（portfwd / vip）：缺文件 = 无规则；字段由 state_write 按 schema 校验。
+# 这里再按各字段类型/格式做一层防御（state 文件可能被手工/旧版本写坏）。
+nc_load_features() {
+  NC_PFWD_WANT=0; NC_PFWD_IFACE=""; NC_PFWD_RULES=""
+  NC_VIP_WANT=0; NC_VIP_MAP=""
+  if [ -f "$AH_STATE_DIR/portfwd.json" ]; then
+    NC_PFWD_WANT=$(state_get "$AH_STATE_DIR/portfwd.json" want 2>/dev/null)
+    NC_PFWD_IFACE=$(state_get "$AH_STATE_DIR/portfwd.json" iface 2>/dev/null)
+    NC_PFWD_RULES=$(state_get "$AH_STATE_DIR/portfwd.json" rules 2>/dev/null)
+  fi
+  [ "$NC_PFWD_WANT" = "1" ] || NC_PFWD_WANT=0
+  if [ -f "$AH_STATE_DIR/vip.json" ]; then
+    NC_VIP_WANT=$(state_get "$AH_STATE_DIR/vip.json" want 2>/dev/null)
+    NC_VIP_MAP=$(state_get "$AH_STATE_DIR/vip.json" mappings 2>/dev/null)
+  fi
+  [ "$NC_VIP_WANT" = "1" ] || NC_VIP_WANT=0
+}
 
 nc_compute() {
   nl_refresh
@@ -169,6 +193,51 @@ nc_compute() {
   if [ "$NC_DNSFO" = 1 ] && [ -n "$NC_IFACES" ]; then NC_DNS_TOP="$NC_DNS_ADDR:$NC_FBPORT"; fi
   # 兜底目标与常规目标相同的时候没必要叠两层
   if [ -n "$NC_DNS_TOP" ] && [ "$NC_DNS_TOP" = "$NC_DNS_BASE" ]; then NC_DNS_TOP=""; fi
+
+  # ---- 功能组意图（端口转发 / VIP）----
+  nc_load_features
+}
+
+# 功能组规则（portfwd + VIP）：只从意图 JSON 生成，注释 ahctl-pfwd / ahctl-vip。
+# 输出与 nc_desired 相同的 CHAIN| 行。
+#   - VIP：nat PREROUTING/OUTPUT/POSTROUTING 三处（AHCTL_VIP_PRE/OUT/POST）；PREROUTING
+#     的 `! -s <target> -d <vip> -i <ifc>` 保持旧版形状（VIP:53 仍先于 DNS 劫持命中）。
+#   - portfwd：nat PREROUTING（AHCTL_PFWD）+ filter FORWARD（AHCTL_FWD 最前）。调用方必须
+#     在 tun 段之前调用本函数，保证 FORWARD ACCEPT 排在 sb0/DoH 之前；但 FORWARD 钩子仍在
+#     AH_PAUSE/AH_CLIENTS 锚点之后（不像旧版插在 FORWARD 1，会绕过客户端管控）。
+# 参数顺序按 iptables -S 规范输出：`[!] -s` → `-d` → `-i` → `-o` → `-p` → `-m` → comment → target。
+nc_emit_feature_rules() {
+  [ "$NC_VIP_WANT" = "1" ] && [ -n "$NC_VIP_MAP" ] && \
+    printf '%s\n' "$NC_VIP_MAP" | tr ';' '\n' | awk -F'|' '
+      function ipv4(s) { return s ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/ }
+      NF == 3 {
+        gsub(/[ \t\r]/, "", $1); gsub(/[ \t\r]/, "", $2); gsub(/[ \t\r]/, "", $3)
+        ifc = $1; vip = $2; tg = $3
+        if (ifc !~ /^[A-Za-z0-9_.-]+$/) next
+        if (!ipv4(vip) || !ipv4(tg)) next
+        if (vip == tg || vip == "192.168.1.1") next
+        if (seen[vip]++) next
+        print "CHAIN|4|nat|AHCTL_VIP_PRE|! -s " tg "/32 -d " vip "/32 -i " ifc " -m comment --comment ahctl-vip -j DNAT --to-destination " tg
+        print "CHAIN|4|nat|AHCTL_VIP_OUT|-d " vip "/32 -m comment --comment ahctl-vip -j DNAT --to-destination " tg
+        print "CHAIN|4|nat|AHCTL_VIP_POST|-s " tg "/32 -o " ifc " -m conntrack --ctstate DNAT -m comment --comment ahctl-vip -j SNAT --to-source " vip
+      }'
+  [ "$NC_PFWD_WANT" = "1" ] && [ -n "$NC_PFWD_IFACE" ] && [ -n "$NC_PFWD_RULES" ] && \
+    printf '%s\n' "$NC_PFWD_RULES" | tr ';' '\n' | awk -v ifc="$NC_PFWD_IFACE" -F'[:>]' '
+      function ipv4(s) { return s ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/ }
+      function port(s) { return s ~ /^[0-9]+$/ && (s + 0) >= 1 && (s + 0) <= 65535 }
+      BEGIN { gsub(/[ \t\r]/, "", ifc); if (ifc !~ /^[A-Za-z0-9_.-]+$/) exit }
+      {
+        for (i = 1; i <= NF; i++) gsub(/[ \t\r]/, "", $i)
+        if (NF != 4) next
+        proto = $1; lp = $2; dip = $3; dp = $4
+        if (proto != "tcp" && proto != "udp") next
+        if (!port(lp) || !port(dp) || !ipv4(dip)) next
+        key = proto ":" lp ">" dip ":" dp
+        if (seen[key]++) next
+        print "CHAIN|4|nat|AHCTL_PFWD|-i " ifc " -p " proto " -m " proto " --dport " lp " -m comment --comment ahctl-pfwd -j DNAT --to-destination " dip ":" dp
+        print "CHAIN|4|filter|AHCTL_FWD|-d " dip "/32 -i " ifc " -o " ifc " -p " proto " -m " proto " --dport " dp " -m comment --comment ahctl-pfwd -j ACCEPT"
+      }'
+  return 0
 }
 
 nc_desired() {
@@ -201,6 +270,10 @@ nc_desired() {
       done
     fi
   fi
+
+  # ②b 功能组（portfwd + VIP）：portfwd 的 FORWARD ACCEPT 必须在 AHCTL_FWD 最前，
+  #     所以要在下面的 tun 段（sb0 放行 / DoH）之前输出。
+  nc_emit_feature_rules
 
   if [ "$NC_MODE" = "tun" ]; then
     # 20450 + table 2001 → sb0
@@ -371,10 +444,16 @@ nc_chain_desired() { # fam table chain < desired file
 # ---------------- 钩子 ----------------
 # 输出行：fam|table|builtin|chain|anchors|after
 #   anchors: 允许排在这些客户端管控链之后的锚点（空格分隔）；after: 必须排在该 netctl 钩子之后（@name）
+# nat PREROUTING 顺序契约（VIP 必须先于 DNS，DNS 必须先于端口转发）：
+#   AHCTL_VIP_PRE(1) → AHCTL_DNS_TOP → AHCTL_DNS → AHCTL_PFWD
 nc_hook_defs() {
   echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
-  echo "4|nat|PREROUTING|AHCTL_DNS_TOP||"
+  echo "4|nat|PREROUTING|AHCTL_VIP_PRE||"
+  echo "4|nat|PREROUTING|AHCTL_DNS_TOP||@AHCTL_VIP_PRE"
   echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_DNS_TOP"
+  echo "4|nat|PREROUTING|AHCTL_PFWD||@AHCTL_DNS"
+  echo "4|nat|OUTPUT|AHCTL_VIP_OUT||"
+  echo "4|nat|POSTROUTING|AHCTL_VIP_POST||"
   echo "4|mangle|FORWARD|AHCTL_MANGLE||"
   if [ "${NC_HAVE_IP6:-0}" = "1" ]; then
     echo "6|filter|FORWARD|AHCTL_FWD6|AH_PAUSE AH_CLIENTS|"
@@ -782,7 +861,56 @@ nc_status() {
   ip -4 rule show 2>/dev/null | grep -E '^(12500|12550|20400|20450|20500):' | sed 's/^/  /'
 }
 
-# 旧版本写过的规则（autohs-vpn / tunshare / ahs-dns-fb / netmon 无注释 53 DNAT / 旧 ip rule）
+# 旧版 portfwd.sh 留下的无注释规则：从旧状态文件（默认 /data/local/tmp/ah_portfwd.applied，
+# 格式 ifc|proto|lp|dip|dp）逐条按旧命令形状删除，然后删除该状态文件。
+nc_cleanup_legacy_portfwd() {
+  local f="${AH_LEGACY_PORTFWD_STATE:-/data/local/tmp/ah_portfwd.applied}" ifc proto lp dip dp
+  [ -f "$f" ] || return 0
+  while IFS='|' read -r ifc proto lp dip dp; do
+    [ -n "$ifc" ] && [ -n "$proto" ] && [ -n "$lp" ] && [ -n "$dip" ] && [ -n "$dp" ] || continue
+    case "$proto" in tcp|udp) ;; *) continue ;; esac
+    case "$ifc" in *[!A-Za-z0-9_.-]*) continue ;; esac
+    case "$lp" in ''|*[!0-9]*) continue ;; esac
+    case "$dp" in ''|*[!0-9]*) continue ;; esac
+    case "$dip" in ''|*[!0-9.]*) continue ;; esac
+    # 旧版 apply：nat PREROUTING -i ifc -p proto --dport lp -j DNAT --to-destination dip:dp
+    #             filter FORWARD -i ifc -o ifc -p proto -d dip --dport dp -j ACCEPT
+    # 不能拿"简写参数"直接 -D：真实 iptables 会把 `-p tcp --dport` 规范成 `-m tcp --dport`，
+    # 而离线 mock 是逐字比较；统一按当前 `-S` 输出挑出匹配行再 `sed s/^-A /-D /`（与 ah-vip 同法），
+    # 同时跳过带 --comment 的新规则，绝不误删 netctl 自己生成的 ahctl-pfwd 规则。
+    $IPT -t nat -S PREROUTING 2>/dev/null | awk -v ifc="$ifc" -v proto="$proto" -v lp="$lp" -v dip="$dip" -v dp="$dp" '
+      $1 == "-A" && $2 == "PREROUTING" {
+        hi = hp = hl = hd = hc = 0
+        for (i = 1; i <= NF; i++) {
+          if ($i == "-i" && $(i + 1) == ifc) hi = 1
+          if ($i == "-p" && $(i + 1) == proto) hp = 1
+          if ($i == "--dport" && $(i + 1) == lp) hl = 1
+          if ($i == "--to-destination" && $(i + 1) == dip ":" dp) hd = 1
+          if ($i == "--comment") hc = 1
+        }
+        if (hi && hp && hl && hd && !hc) { sub(/^-A /, "-D "); print }
+      }' | while IFS= read -r line; do $IPT -t nat $line 2>/dev/null; done
+    $IPT -S FORWARD 2>/dev/null | awk -v ifc="$ifc" -v proto="$proto" -v dip="$dip" -v dp="$dp" '
+      $1 == "-A" && $2 == "FORWARD" {
+        hi = ho = hp = hl = hd = hc = hj = 0
+        for (i = 1; i <= NF; i++) {
+          if ($i == "-i" && $(i + 1) == ifc) hi = 1
+          if ($i == "-o" && $(i + 1) == ifc) ho = 1
+          if ($i == "-p" && $(i + 1) == proto) hp = 1
+          if ($i == "-d" && ($(i + 1) == dip || $(i + 1) == dip "/32")) hd = 1
+          if ($i == "--dport" && $(i + 1) == dp) hl = 1
+          if ($i == "-j" && $(i + 1) == "ACCEPT") hj = 1
+          if ($i == "--comment") hc = 1
+        }
+        if (hi && ho && hp && hl && hd && hj && !hc) { sub(/^-A /, "-D "); print }
+      }' | while IFS= read -r line; do $IPT $line 2>/dev/null; done
+  done < "$f"
+  rm -f "$f"
+  nc_log "· legacy portfwd rules cleaned ($f)"
+}
+
+# 旧版本写过的规则（autohs-vpn / tunshare / ahs-dns-fb / netmon 无注释 53 DNAT /
+# 旧 ah-vip / 旧 portfwd / 旧 ip rule）
 nc_cleanup_legacy() {
   local spec t c line alias="${PHONE_ALIAS_IP:-192.168.1.1}" ifc p
   for spec in "filter tetherctrl_FORWARD" "filter FORWARD" "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING" "mangle FORWARD"; do
@@ -806,24 +934,37 @@ nc_cleanup_legacy() {
     $IPT -D FORWARD -i "$ifc" -o sb0 -j ACCEPT 2>/dev/null
     $IPT -D FORWARD -i sb0 -o "$ifc" -j ACCEPT 2>/dev/null
   done
+  # 旧 VIP：nat PREROUTING/OUTPUT/POSTROUTING 的 --comment ah-vip（含重复 OUTPUT 规则）。
+  # 只按 comment 匹配（不假设 -i/-d 顺序）；新链注释是 ahctl-vip，不会误伤。
+  for c in PREROUTING OUTPUT POSTROUTING; do
+    $IPT -t nat -S "$c" 2>/dev/null \
+      | grep -E -- '--comment ah-vip( |$)' \
+      | sed 's/^-A /-D /' \
+      | while IFS= read -r line; do $IPT -t nat $line 2>/dev/null; done
+  done
+  # 旧 portfwd（无 comment，只能按旧状态文件精确删）
+  nc_cleanup_legacy_portfwd
   # 旧 ip rule（新 netctl 会按期望重建）
   for p in 12500 12550 20400 20450 20500; do
     while ip rule del pref "$p" 2>/dev/null; do :; done
     while ip -6 rule del pref "$p" 2>/dev/null; do :; done
   done
   ip route flush table 2001 2>/dev/null
-  nc_log "· legacy rules cleaned (autohs-vpn/tunshare/ahs-dns-fb/netmon-53/old ip rules)"
+  nc_log "· legacy rules cleaned (autohs-vpn/tunshare/ahs-dns-fb/netmon-53/ah-vip/portfwd/old ip rules)"
 }
 
 nc_flush() {
-  local tbl chain line fam defs
+  local tbl chain line fam defs ipt
   nc_cleanup_legacy
+  NC_HAVE_IP6=0
+  $IPT6 -t filter -S FORWARD >/dev/null 2>&1 && NC_HAVE_IP6=1
   defs=$(nc_hook_defs 2>/dev/null)
   printf '%s\n' "$defs" | while IFS='|' read -r fam tbl builtin chain anchors after; do
     [ -n "$chain" ] || continue
-    while line=$($IPT -t "$tbl" -S "$builtin" 2>/dev/null | grep -F -- "-j $chain" | head -1 | sed 's/^-A //'); do
+    case "$fam" in 6) ipt="$IPT6" ;; *) ipt="$IPT" ;; esac
+    while line=$($ipt -t "$tbl" -S "$builtin" 2>/dev/null | grep -F -- "-j $chain" | head -1 | sed 's/^-A //'); do
       [ -n "$line" ] || break
-      $IPT -t "$tbl" -D $line 2>/dev/null || break
+      $ipt -t "$tbl" -D $line 2>/dev/null || break
     done
   done
   for tbl in 4:filter 4:nat 4:mangle 6:filter; do

@@ -197,6 +197,9 @@ t_contains "action=tether_restart" "$OUT" "dns_tether 动作是 tether 重建（
 t_contains "cooldown=900" "$OUT" "dns_tether 默认冷却 900s"
 OUT=$(CPU_COOLDOWN=1200 sh "$CPUWATCH" decide dns_tether)
 t_contains "cooldown=1200" "$OUT" "CPU_COOLDOWN 更大时 dns_tether 用更大的值"
+OUT=$(sh "$CPUWATCH" decide dns5354)
+t_contains "action=stabilityd_cell_restart" "$OUT" "dns5354 动作是请求 stabilityd 重启"
+t_contains "cooldown=300" "$OUT" "dns5354 默认冷却 300s（≥180）"
 OUT=$(sh "$CPUWATCH" decide unknown)
 t_contains "action=log_only" "$OUT" "unknown 只记日志"
 OUT=$(sh "$CPUWATCH" decide protected)
@@ -228,5 +231,116 @@ OUT=$($C key3 5 104); RC=$?
 t_eq "$OUT" "block" "未到冷却值被拦"
 OUT=$($C key3 5 105); RC=$?
 t_eq "$OUT" "allow" "到点允许"
+
+# ---------- 8. dns5354 处置路径：stabilityd 请求优先；仅旧版无处理器才 kill 回退 ----------
+ACT_NET="$WORK/act_net"
+ACT_PROC="$WORK/act_proc"
+ACT_STATE="$WORK/act_state"
+ACT_LOG="$WORK/act.log"
+export CPUWATCH_PROC="$ACT_PROC"
+export CPUWATCH_STATE_DIR="$WORK/act_cool"
+export CPUWATCH_LOG="$ACT_LOG"
+export AH_STATE_DIR="$ACT_STATE"
+export CPUWATCH_HZ=100
+
+cat > "$WORK/stab_handler.sh" <<'EOF'
+#!/system/bin/sh
+# 形状同 tools/stabilityd.sh：有 cell_cpu_request() 处理器 + 请求文件路径
+CELL_CPU_REQ="$NETMON_DIR/dns-cell.cpu-restart"
+cell_cpu_request() {
+  : consumed
+}
+EOF
+cat > "$WORK/stab_legacy.sh" <<'EOF'
+#!/system/bin/sh
+# 旧版 stabilityd：注释里有 cpu-restart / dns-cell.cpu-restart 字样，但没有 cell_cpu_request() 处理器。
+# 旧 cpuwatch 的 grep -q 'cpu-restart' 会被这种注释误判成“支持请求”。
+EOF
+
+act_seed() { # $1=pidfile内容 $2=candidate pid $3=starttime $4=cmdline
+  rm -rf "$ACT_PROC" "$ACT_NET" "$ACT_STATE" "$WORK/act_cool" "$ACT_LOG"
+  mkdir -p "$ACT_PROC" "$ACT_NET" "$ACT_STATE"
+  : > "$ACT_LOG"
+  [ -n "${1:-}" ] && printf '%s\n' "$1" > "$ACT_NET/dns-cell.pid"
+  set_stat "$2" dnsmasq R 1 "$3" 1000 0
+  printf '%s\n' "$4" > "$ACT_PROC/$2/cmdline"
+}
+act_events() { cat "$ACT_STATE"/events-*.jsonl 2>/dev/null; }
+run_act() { # $1=pid $2=start $3=cmdline $4=stabilityd 文件
+  CPUWATCH_STABILITYD="$4" CPUWATCH_NET_DIR="$ACT_NET" sh "$CPUWATCH" act-dns5354 "$1" "$2" "$3" 2>&1
+}
+CMDLINE_5354='dnsmasq --no-daemon --port=5354 --listen-address=192.168.1.1'
+
+# a) 真 stabilityd 带 handler → 写原子请求文件，不杀进程
+sleep 30 &
+VICTIM=$!
+act_seed "$VICTIM" "$VICTIM" 100 "$CMDLINE_5354"
+OUT=$(CPUWATCH_NET_DIR="$ACT_NET" sh "$CPUWATCH" act-dns5354 "$VICTIM" 100 "$CMDLINE_5354" 2>&1); RC=$?
+t_zero "$RC" "dns5354 请求路径：真 stabilityd（有 cell_cpu_request）退出码 0"
+t_eq "$(cat "$ACT_NET/dns-cell.cpu-restart" 2>/dev/null)" "$VICTIM" "dns5354 请求路径：写请求文件（内容=候选 pid）"
+if [ -z "$(ls "$ACT_NET"/dns-cell.cpu-restart.* 2>/dev/null)" ]; then
+  t_ok "dns5354 请求路径：原子写后无临时文件残留"
+else
+  t_bad "dns5354 请求路径：残留请求临时文件"
+fi
+if kill -0 "$VICTIM" 2>/dev/null; then
+  t_ok "dns5354 请求路径：请求优先，不 kill 5354 进程"
+else
+  t_bad "dns5354 请求路径：不应 kill 5354 进程"
+fi
+kill -TERM "$VICTIM" 2>/dev/null; wait "$VICTIM" 2>/dev/null
+t_contains '"event":"cpu_restart"' "$(act_events)" "dns5354 请求路径：发 cpu_restart 事件"
+t_contains "class=dns5354 pid=$VICTIM action=stabilityd_restart_request" "$(act_events)" "dns5354 请求路径：事件 action=stabilityd_restart_request"
+t_contains "requested 5354 restart via stabilityd request file (pid=$VICTIM)" "$(cat "$ACT_LOG")" "dns5354 请求路径：日志记录请求文件"
+t_not_contains "action=kill_cell_dns" "$(act_events)" "dns5354 请求路径：不出现 kill 回退事件"
+
+# b) 请求路径也校验 pidfile：候选 != dns-cell.pid → 忽略不写请求、不杀
+act_seed 9999 1234 100 "$CMDLINE_5354"
+OUT=$(run_act 1234 100 "$CMDLINE_5354" "$WORK/stab_handler.sh"); RC=$?
+t_nonzero "$RC" "dns5354 请求校验：pidfile 不符返回非 0"
+if [ ! -e "$ACT_NET/dns-cell.cpu-restart" ]; then t_ok "dns5354 请求校验：pidfile 不符不写请求文件"; else t_bad "dns5354 请求校验：pidfile 不符仍写了请求文件"; fi
+t_contains "class=dns5354 pid=1234 action=stabilityd_restart_request reason=pidfile_mismatch" "$(act_events)" "dns5354 请求校验：pidfile 不符发 cpu_action_fail"
+t_contains "skip 5354 stabilityd_restart_request: pidfile=[9999]" "$(cat "$ACT_LOG")" "dns5354 请求校验：pidfile 不符有日志"
+
+# c) 请求路径也校验 cmdline：不是 :5354 dnsmasq → 忽略
+act_seed 1234 1234 100 'dnsmasq --no-daemon --port=5353 --listen-address=192.168.1.1'
+OUT=$(run_act 1234 100 'dnsmasq --no-daemon --port=5353 --listen-address=192.168.1.1' "$WORK/stab_handler.sh"); RC=$?
+t_nonzero "$RC" "dns5354 请求校验：cmdline 非 :5354 返回非 0"
+if [ ! -e "$ACT_NET/dns-cell.cpu-restart" ]; then t_ok "dns5354 请求校验：cmdline 不符不写请求文件"; else t_bad "dns5354 请求校验：cmdline 不符仍写了请求文件"; fi
+t_contains "reason=cmdline_mismatch" "$(act_events)" "dns5354 请求校验：cmdline 不符发 cpu_action_fail"
+
+# d) handler 在但请求写失败 → 绝不回退 kill（杀回退只属于无 handler 的旧版）
+act_seed 1234 1234 100 "$CMDLINE_5354"
+mkdir -p "$ACT_NET/dns-cell.cpu-restart"   # 目标路径是目录 → mv 失败
+OUT=$(run_act 1234 100 "$CMDLINE_5354" "$WORK/stab_handler.sh"); RC=$?
+t_nonzero "$RC" "dns5354 请求路径：请求文件写失败返回非 0"
+t_contains "reason=request_write_failed" "$(act_events)" "dns5354 请求路径：写失败发 cpu_action_fail"
+t_contains "handler present, not killing" "$(cat "$ACT_LOG")" "dns5354 请求路径：写失败也不回退 kill"
+t_not_contains "action=kill_cell_dns" "$(act_events)" "dns5354 请求路径：写失败事件里没有 kill 回退"
+
+# e) 旧版 stabilityd（注释含 cpu-restart 字样，但无 cell_cpu_request()）→ 才走 TERM→KILL
+sleep 30 &
+VICTIM=$!
+act_seed "$VICTIM" "$VICTIM" 100 "$CMDLINE_5354"
+OUT=$(run_act "$VICTIM" 100 "$CMDLINE_5354" "$WORK/stab_legacy.sh"); RC=$?
+t_zero "$RC" "dns5354 回退路径：旧版 stabilityd 退出码 0"
+if [ ! -e "$ACT_NET/dns-cell.cpu-restart" ]; then t_ok "dns5354 回退路径：旧版不写请求文件"; else t_bad "dns5354 回退路径：旧版不应写请求文件"; fi
+t_contains "class=dns5354 pid=$VICTIM action=kill_cell_dns" "$(act_events)" "dns5354 回退路径：事件 action=kill_cell_dns"
+t_contains "killed spinning 5354 dnsmasq pid=$VICTIM" "$(cat "$ACT_LOG")" "dns5354 回退路径：日志记录已 kill"
+i=0
+while kill -0 "$VICTIM" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$VICTIM" 2>/dev/null; then
+  t_bad "dns5354 回退路径：旧版应 TERM→KILL 该 5354 进程"
+  kill -KILL "$VICTIM" 2>/dev/null
+else
+  t_ok "dns5354 回退路径：旧版下 TERM→KILL 该 5354 进程"
+fi
+wait "$VICTIM" 2>/dev/null
+
+# f) stabilityd 文件不存在 → 同样按旧版回退（仅 kill）
+act_seed 1234 1234 100 "$CMDLINE_5354"
+OUT=$(run_act 1234 100 "$CMDLINE_5354" "$WORK/no-such-stabilityd.sh"); RC=$?
+t_zero "$RC" "dns5354 回退路径：stabilityd 文件不存在时走 kill 分支"
+t_contains "action=kill_cell_dns" "$(act_events)" "dns5354 回退路径：文件不存在也发 kill 事件"
 
 t_summary

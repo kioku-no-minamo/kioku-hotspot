@@ -1,0 +1,5 @@
+# portfwd.json —— writer: tools/portfwd.sh（端口转发意图；规则由 netctl 在 AHCTL_PFWD / AHCTL_FWD 生成）
+# rules: `proto:listen>ip:port;...`（空 = 无规则）；iface 为空 = 无可用 AP 接口
+want bool
+iface str
+rules str

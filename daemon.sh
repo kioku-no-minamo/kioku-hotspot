@@ -470,10 +470,13 @@ vpn_ensure()   { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" ensure   >/dev/nul
 vpn_teardown() { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" teardown >/dev/null 2>&1; }
 dhcp_dns_guard() { [ -x "$DHCPDNS_SH" ] && sh "$DHCPDNS_SH" ensure >/dev/null 2>&1; }
 vip_guard() {
-  local c="$MODDIR/config.conf"
+  local c="$MODDIR/config.conf" vipjson="${AH_STATE_DIR:-/data/local/tmp/ah_state}/vip.json"
   [ -x "$VIP_SH" ] || return 0
-  # 关闭且从未启用时完全不碰 iptables；启用中或还留有状态时才 reconcile。
-  if grep -q '^VIP_FORWARD=1' "$c" 2>/dev/null || [ -f /data/local/tmp/ah_vip.state ]; then
+  # 关闭且从未启用时完全不碰；启用中（config）或还留有状态/意图时才 reconcile。
+  # 不能只看 /data/local/tmp/ah_vip.state：VIP_FORWARD=1 但首次还没解析到目标时
+  # 状态文件不存在，也必须跑 ensure 去写 vip.json/清理旧映射。
+  if grep -q '^VIP_FORWARD=1' "$c" 2>/dev/null || [ -f /data/local/tmp/ah_vip.state ] \
+     || { [ -f "$vipjson" ] && grep -q '"want":"1"' "$vipjson" 2>/dev/null; }; then
     sh "$VIP_SH" ensure >/dev/null 2>&1
   fi
 }

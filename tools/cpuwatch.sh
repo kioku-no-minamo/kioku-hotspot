@@ -9,8 +9,10 @@
 #
 # 处置（按身份分类，先于阈值/保护名单）：
 #   dns5353   我们的 5353 dnsmasq        → 请求 owner: tools/netmon.sh dns restart（若已支持）
-#   dns5354   我们的 5354 dnsmasq        → 写 ah_net/dns-cell.cpu-restart（若 stabilityd 支持），
-#                                          否则 TERM→KILL 这个已校验的 dnsmasq，让 stabilityd 重新拉起
+#   dns5354   我们的 5354 dnsmasq        → 写 ah_net/dns-cell.cpu-restart 请 stabilityd 重启
+#                                          （stabilityd 有 cell_cpu_request 处理器时）；
+#                                          仅当 stabilityd 无该处理器才回退 TERM→KILL 这个
+#                                          已校验的 dnsmasq，让 stabilityd 重新拉起
 #   dns_tether 系统 netd 的 dns_tether   → 绝不 kill；tether stop→等 AP 消失→start→等 AP 上线→dhcpdns ensure
 #   tr        模块父链下的 tr            → 只 TERM→KILL 这个 tr
 #   module_shell 模块路径的 shell        → supervisor 的已跟踪子进程就写 cmd `restart <slot>`；
@@ -30,11 +32,12 @@
 #   cpuwatch.sh classify COMM CMDLINE PPID_COMM MODULE_OWNED DIY
 #   cpuwatch.sh decide CLASS                     打印 action=… cooldown=…
 #   cpuwatch.sh cool KEY COOLDOWN NOW            冷却门：allow(0)/block(1)，allow 时写入 NOW
+#   cpuwatch.sh act-dns5354 PID START CMDLINE    执行一次 dns5354 处置（离线测试用）
 #
 # 环境覆盖（离线测试用；设备上不要设置）：
 #   CPUWATCH_PROC / CPUWATCH_UPTIME_FILE / CPUWATCH_TMP / CPUWATCH_STATE_DIR /
 #   CPUWATCH_LOG / CPUWATCH_SUP_STATE / CPUWATCH_SUP_DIR / CPUWATCH_SUP_PIDFILE /
-#   CPUWATCH_HZ / AH_STATE_DIR / STATE_SCHEMA_DIR
+#   CPUWATCH_STABILITYD / CPUWATCH_NET_DIR / CPUWATCH_HZ / AH_STATE_DIR / STATE_SCHEMA_DIR
 
 PATH=/system/bin:/system/xbin:/odm/bin:/vendor/bin:/product/bin${PATH:+:$PATH}
 export PATH
@@ -58,6 +61,10 @@ LOG=${CPUWATCH_LOG:-/data/local/tmp/auto_hotspot.log}
 SUP_STATE=${CPUWATCH_SUP_STATE:-/data/local/tmp/ah_supervisor/state}
 SUP_DIR=${CPUWATCH_SUP_DIR:-/data/local/tmp/ah_supervisor}
 SUP_PIDFILE=${CPUWATCH_SUP_PIDFILE:-/data/local/tmp/ah_supervisor.pid}
+STABILITYD=${CPUWATCH_STABILITYD:-$MODDIR/tools/stabilityd.sh}
+CELL_NET_DIR=${CPUWATCH_NET_DIR:-/data/local/tmp/ah_net}
+CELL_PIDFILE="$CELL_NET_DIR/dns-cell.pid"
+CELL_CPU_REQ="$CELL_NET_DIR/dns-cell.cpu-restart"
 
 # state.sh 默认目录/ schema 目录（先设好，state.sh 会尊重已有值）
 : "${AH_STATE_DIR:=/data/local/tmp/ah_state}"
@@ -361,6 +368,15 @@ netmon_has_restart() {
   return 1
 }
 
+# stabilityd 是否带 5354 CPU 重启请求处理器。只认 cell_cpu_request() 函数定义：
+# 旧写法只 grep 'cpu-restart' 会被注释/日志字面量误判为"已支持请求"。
+stabilityd_has_cell_restart() {
+  [ -f "$STABILITYD" ] || return 1
+  grep -Eq '^[[:space:]]*cell_cpu_request[[:space:]]*\(\)' "$STABILITYD" 2>/dev/null || return 1
+  grep -q 'dns-cell.cpu-restart' "$STABILITYD" 2>/dev/null || return 1
+  return 0
+}
+
 supervisor_slot_for_pid() {
   local _target="$1" _line _name _spid _kv
   [ -f "$SUP_STATE" ] || return 1
@@ -415,24 +431,45 @@ act_dns5353() {
 }
 
 act_dns5354() {
-  local pid="$1" start="$2" cmd="$3" cp
-  if grep -q 'cpu-restart' "$MODDIR/tools/stabilityd.sh" 2>/dev/null; then
-    same_live_cw "$pid" "$start" || return 1
-    mkdir -p /data/local/tmp/ah_net 2>/dev/null
-    printf '%s\n' "$pid" > /data/local/tmp/ah_net/dns-cell.cpu-restart.$$ 2>/dev/null \
-      && mv -f /data/local/tmp/ah_net/dns-cell.cpu-restart.$$ /data/local/tmp/ah_net/dns-cell.cpu-restart 2>/dev/null
-    cw_event cpu_restart "class=dns5354 pid=$pid action=stabilityd_restart_request"
-    log_cw "requested 5354 restart via stabilityd request file (pid=$pid)"
-    return 0
-  fi
-  cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
+  local pid="$1" start="$2" cmd="$3" cp tmp act
+  if stabilityd_has_cell_restart; then act=stabilityd_restart_request; else act=kill_cell_dns; fi
+  # 请求与回退走同一套校验：候选 == 当前 dns-cell.pid，且 cmdline 是 5354 dnsmasq。
+  cp=$(cat "$CELL_PIDFILE" 2>/dev/null)
   if [ "$cp" != "$pid" ]; then
-    cw_event cpu_action_fail "class=dns5354 pid=$pid action=kill_cell_dns reason=pidfile_mismatch"
-    log_cw "skip 5354 kill: pidfile=[$cp] != candidate pid=$pid"
+    cw_event cpu_action_fail "class=dns5354 pid=$pid action=$act reason=pidfile_mismatch"
+    log_cw "skip 5354 $act: pidfile=[$cp] != candidate pid=$pid"
     return 1
   fi
-  case "$cmd" in *"--port=5354"*) ;; *) return 1 ;; esac
+  case "$cmd" in *dnsmasq*) ;; *)
+    cw_event cpu_action_fail "class=dns5354 pid=$pid action=$act reason=cmdline_mismatch"
+    log_cw "skip 5354 $act: candidate cmdline is not dnsmasq (pid=$pid)"
+    return 1 ;;
+  esac
+  case "$cmd" in *"--port=5354"*) ;; *)
+    cw_event cpu_action_fail "class=dns5354 pid=$pid action=$act reason=cmdline_mismatch"
+    log_cw "skip 5354 $act: candidate cmdline has no --port=5354 (pid=$pid)"
+    return 1 ;;
+  esac
   same_live_cw "$pid" "$start" || return 1
+
+  if [ "$act" = stabilityd_restart_request ]; then
+    mkdir -p "$CELL_NET_DIR" 2>/dev/null
+    tmp="$CELL_CPU_REQ.$$"
+    # 目标路径若被目录占用，mv 会把临时文件挪进目录且仍返回 0 → 必须提前拒绝。
+    if [ ! -d "$CELL_CPU_REQ" ] \
+       && printf '%s\n' "$pid" > "$tmp" 2>/dev/null \
+       && mv -f "$tmp" "$CELL_CPU_REQ" 2>/dev/null; then
+      cw_event cpu_restart "class=dns5354 pid=$pid action=stabilityd_restart_request"
+      log_cw "requested 5354 restart via stabilityd request file (pid=$pid)"
+      return 0
+    fi
+    rm -f "$tmp" 2>/dev/null
+    cw_event cpu_action_fail "class=dns5354 pid=$pid action=stabilityd_restart_request reason=request_write_failed"
+    log_cw "failed to write 5354 restart request (pid=$pid); handler present, not killing"
+    return 1
+  fi
+
+  # 旧版 stabilityd 没有请求处理器：回退到已验证的 TERM→KILL（它下一轮会重新拉起 5354）。
   kill -TERM "$pid" 2>/dev/null
   sleep 1
   if same_live_cw "$pid" "$start"; then kill -KILL "$pid" 2>/dev/null; fi
@@ -705,7 +742,11 @@ case "${1:-run}" in
   cool)
     shift
     if cooldown_allow "${1:-}" "${2:-0}" "${3:-0}"; then echo allow; exit 0; else echo block; exit 1; fi ;;
+  act-dns5354)
+    shift
+    load_cfg
+    act_dns5354 "${1:-}" "${2:-}" "${3:-}" ;;
   *)
-    echo "usage: cpuwatch.sh run|once|classify COMM CMDLINE PPID_COMM MODULE_OWNED DIY|decide CLASS|cool KEY COOLDOWN NOW" >&2
+    echo "usage: cpuwatch.sh run|once|classify COMM CMDLINE PPID_COMM MODULE_OWNED DIY|decide CLASS|cool KEY COOLDOWN NOW|act-dns5354 PID START CMDLINE" >&2
     exit 2 ;;
 esac

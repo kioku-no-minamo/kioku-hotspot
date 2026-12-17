@@ -44,13 +44,14 @@ for f in module.prop daemon.sh service.sh post-fs-data.sh vpnshare.sh \
 done
 
 for f in webroot/index.html webroot/api.sh portal/index.html \
-         getloc/classes.dex tether/classes.dex conf/cn-domains.txt \
+         getloc/classes.dex getbeacon/classes.dex setsoftap/classes.dex tether/classes.dex \
+         conf/cn-domains.txt conf/config.schema.tsv conf/service.d/99-auto-hotspot-integrity.sh \
          docs/28-net-policy-ownership.md; do
   if [ -f "$ROOT/$f" ]; then ok "$f"; else bad "缺 $f"; fi
 done
 
 # 状态 schema（版本化 JSON 快照的契约；state_write 按它校验）
-for s in daemon vpn tun net dns netctl integrity; do
+for s in daemon vpn tun net dns netctl integrity portfwd vip; do
   if [ -f "$ROOT/conf/schema/$s.schema" ]; then ok "conf/schema/$s.schema"; else bad "缺 conf/schema/$s.schema"; fi
 done
 
@@ -60,7 +61,8 @@ if [ -f "$ROOT/conf/cn-domains.txt" ]; then
 fi
 
 for t in ah restart status netmon vpn clients forceap portal stats backup proxy_keepalive \
-         stabilityd netwatch stability-test netctl netlib state decide supervisor cpuwatch drill manifest; do
+         stabilityd netwatch stability-test netctl netlib state decide supervisor cpuwatch drill manifest \
+         vipmap portfwd config-validate; do
   if [ -f "$ROOT/tools/$t.sh" ]; then ok "tools/$t.sh"; else bad "缺 tools/$t.sh"; fi
 done
 
@@ -89,6 +91,29 @@ for c in config.conf config.conf.example; do
     bad "$c 无法被 sh source"
   fi
 done
+
+# 配置 schema（docs/27 P2 / docs/29 §5.4）：example 全量 strict；运行时 config 缺键允许。
+# 运行时可能带用户追加的键/重复键（CPU_WATCH），所以只用 --quiet（error 才失败，warning 不阻塞）。
+if [ -f "$ROOT/tools/config-validate.sh" ] && [ -f "$ROOT/conf/config.schema.tsv" ]; then
+  _cfgv_out=$(sh "$ROOT/tools/config-validate.sh" --example --strict --quiet 2>&1); _cfgv_rc=$?
+  if [ "$_cfgv_rc" -eq 0 ]; then
+    ok "config.conf.example 通过 config schema（strict）"
+  else
+    bad "config.conf.example 未通过 config schema（sh tools/config-validate.sh --example --strict）"
+    [ -n "$_cfgv_out" ] && printf '%s\n' "$_cfgv_out" | head -n 8 | sed 's/^/      /'
+  fi
+  if [ -f "$ROOT/config.conf" ]; then
+    _cfgv_out=$(sh "$ROOT/tools/config-validate.sh" --file "$ROOT/config.conf" --quiet 2>&1); _cfgv_rc=$?
+    if [ "$_cfgv_rc" -eq 0 ]; then
+      ok "config.conf 通过 config schema（运行时；缺键/未知键不阻塞）"
+    else
+      bad "config.conf 未通过 config schema（sh tools/config-validate.sh --quiet）"
+      [ -n "$_cfgv_out" ] && printf '%s\n' "$_cfgv_out" | head -n 8 | sed 's/^/      /'
+    fi
+  fi
+else
+  bad "缺 tools/config-validate.sh 或 conf/config.schema.tsv"
+fi
 
 # WebUI 构建产物：index.html 引用的 assets 必须都在
 if [ -f "$ROOT/webroot/index.html" ]; then
@@ -140,15 +165,24 @@ fi
 
 # 单一写入者门禁（docs/27 P0-1 / docs/28）：客户端网络策略只由 netctl 写。
 # 这些文件里不允许出现 iptables 的 A/I/D/F/N/X、ip rule add/del、ip route replace/flush/add/del。
+# portfwd/vipmap 已收口为写意图 JSON（portfwd.json/vip.json）+ netctl reconcile，也在门禁内。
 write_bad=""
-for f in vpnshare.sh tunshare.sh tools/stabilityd.sh tools/netmon.sh tools/netwatch.sh; do
+for f in vpnshare.sh tunshare.sh tools/stabilityd.sh tools/netmon.sh tools/netwatch.sh tools/vipmap.sh tools/portfwd.sh; do
   [ -f "$ROOT/$f" ] || continue
-  code=$(sed 's/#.*$//' "$ROOT/$f" 2>/dev/null)
-  hit=$(printf '%s\n' "$code" | grep -nE '(^|[[:space:]])(iptables|ip6tables).*[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)|(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+rule[[:space:]]+(add|del)([[:space:]]|$)|(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)' | head -3)
-  [ -n "$hit" ] && write_bad="$write_bad $f($(printf '%s' "$hit" | head -1 | cut -d: -f1))"
+  # 只看真正的命令段：管道/分号/&& 之后的内容不算这条命令的参数
+  # （否则 `iptables -S X | grep -F ...` 会把 grep -F 误判成 iptables -F）。
+  hit=$(sed 's/#.*$//' "$ROOT/$f" 2>/dev/null | awk '
+    { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg); sub(/&&.*/, "", seg); sub(/\|\|.*/, "", seg)
+      h = 0
+      if (seg ~ /(^|[[:space:]])(iptables|ip6tables)[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) h = 1
+      if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+rule[[:space:]]+(add|del)([[:space:]]|$)/) h = 1
+      if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/) h = 1
+      if (h) print FNR
+    }' | head -3)
+  [ -n "$hit" ] && write_bad="$write_bad $f($(printf '%s' "$hit" | head -1))"
 done
 if [ -z "$write_bad" ]; then
-  ok "网络策略单一写入者：vpnshare/tunshare/stabilityd/netmon/netwatch 无直接 iptables/ip rule/route 写入"
+  ok "网络策略单一写入者：vpnshare/tunshare/stabilityd/netmon/netwatch/portfwd/vipmap 无直接 iptables/ip rule/route 写入"
 else
   bad "发现 netctl 之外的策略写入者:$write_bad（应改为写 state + netctl reconcile）"
 fi
@@ -352,6 +386,19 @@ if [ "$LIVE" = "1" ]; then
       else bad "发布指纹校验失败（模块文件与 manifest 不符 / 被回滚）"; fi
     else
       warn "无 manifest.sha256（源码/手工部署无发布指纹；打包安装才会有）"
+    fi
+    # ---- 外部 witness / service.d 独立完整性守卫（docs/29 §5.6）----
+    if [ -f "$ROOT/manifest.sha256" ]; then
+      _mh=$(awk 'NF && $0 !~ /^[[:space:]]*#/ {print $1; exit}' "$ROOT/manifest.sha256" 2>/dev/null)
+      _hc=sha256sum; [ "${#_mh}" -eq 32 ] && _hc=md5sum
+      _dig=$($_hc "$ROOT/manifest.sha256" 2>/dev/null | awk '{print $1}')
+      _extw=/data/adb/auto_hotspot.manifest.expected
+      _guard=/data/adb/service.d/99-auto-hotspot-integrity.sh
+      _alertf=/data/adb/auto_hotspot.integrity.alert
+      if [ -s "$_extw" ] && [ "$(tr -d ' \r\n' < "$_extw" 2>/dev/null)" = "$_dig" ]; then ok "外部 witness 与 manifest 一致（/data/adb/auto_hotspot.manifest.expected）"
+      else warn "外部 witness 缺失/不一致：$_extw"; fi
+      if [ -x "$_guard" ]; then ok "service.d 完整性守卫已安装"; else warn "service.d 完整性守卫未安装：$_guard"; fi
+      if [ -s "$_alertf" ]; then warn "存在完整性告警：$(tail -1 "$_alertf" 2>/dev/null | cut -c1-120)"; else ok "无 integrity 告警文件"; fi
     fi
   fi
 fi

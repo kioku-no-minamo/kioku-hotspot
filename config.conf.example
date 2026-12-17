@@ -97,6 +97,10 @@ NETMON_KEEP_DAYS=30
 NETMON_DETAIL=0
 # 1 = 用 sing-box 的 SNI 嗅探补域名（Clash API 127.0.0.1:9090）；0 = 只用 dnsmasq 的域名表
 NETMON_SNIFF=1
+# 5353 代理 dnsmasq 的监听端口（一般不用改；netctl 从 dns.json 读实际端口）
+NETMON_DNS_PORT=5353
+# sing-box Clash API 地址（SNI 嗅探用；host:port）
+NETMON_CLASH=127.0.0.1:9090
 
 # ============ 热点流量走 VPN（vpnshare.sh）============
 # auto = 检测到 Android 上有 VPN（tun*/wg*/ppp*/tap* 且带默认路由）时，自动把热点
@@ -158,6 +162,10 @@ VPN_SHARE_LAN_SELF=1
 #     IPv6 阻断、MSS 压制）。0 = 只接管 Wi-Fi 热点。
 VPN_SHARE_USB=1
 
+# 历史键：保留在 cfg 指纹里（改了会触发一次 reconcile）；netctl 的 sb0 MSS 现固定 1300
+# （由 sb0 MTU 1340 推导），不再随此值变化。
+VPN_SHARE_MSS=1340
+
 # VPN 突然消失（重连/切节点）时先保留规则等它回来；超过这么多秒还没回来就撤销共享，
 # 让客户端回落到蜂窝，避免一直断网。
 VPN_SHARE_IDLE_TEARDOWN=120
@@ -200,10 +208,11 @@ SPLIT_DIRECT=""
 # 1 = 加载模块自带的 conf/cn-domains.txt（国内域名库），与 SPLIT_DIRECT 合并去重。
 # 0 = 只用 SPLIT_DIRECT；两者都空 = 全部走 VPN。
 SPLIT_CN_LIST=1
-# 可选：换成自己的域名库文件（一行一个后缀）
-#SPLIT_CN_LIST_FILE="/data/adb/modules/auto_hotspot/conf/cn-domains.txt"
+# 可选：换成自己的域名库文件（一行一个后缀）；留空 = conf/cn-domains.txt
+SPLIT_CN_LIST_FILE=""
 # 可选：手动指定直连用的蜂窝网卡；留空自动探测（rmnet*/ccmni* 且有默认路由）
-#SPLIT_CELL_IFACE="rmnet_data3"
+# 例：SPLIT_CELL_IFACE="rmnet_data3"
+SPLIT_CELL_IFACE=""
 
 # ============ 代理应用保活 ============
 # 默认关闭。开启后只加 doze 白名单、RUN_ANY_IN_BACKGROUND/WAKE_LOCK、
@@ -271,6 +280,8 @@ VIP_FORWARD=0
 # PC 固定入口：VIP_ADDR 固定给 VIP_PC_MAC 对应的电脑
 VIP_ADDR=192.168.1.2
 VIP_PC_MAC=
+# 可选：手动指定 VIP 挂载的接口（例如 wlan2）；留空 = 自动（AP 优先，其次 USB）
+VIP_IFACE=
 # 多客户端固定入口：MAC=VIP，逗号分隔。例：aa:bb:cc:dd:ee:ff=192.168.1.3
 VIP_MAP=
 # 连续多少次查不到目标才撤销映射。ip neigh 会瞬时缺失，取 1 会让固定入口

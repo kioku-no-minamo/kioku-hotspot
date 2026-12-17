@@ -1,0 +1,125 @@
+# config.schema.tsv — config.conf 的机器可读契约（docs/27 P2 / docs/29 §5.4；校验/默认/文档一条链）
+# 列（TAB 分隔，首行为表头）：
+#   key          配置键（必须与 config.conf.example 的活跃键完全一致）
+#   type         bool|int|num|enum|string|ipv4|ipv4list|mac|macset|mfrlist|maplist|domainlist|iface|pkg|host|uid|vpn_dns|vipaddr
+#   rule         int/num: min..max；enum: a|b|c；vpn_dns: auto|off|ipv4；uid: 0..99999|companion；其余 -
+#   default      随包默认值 = config.conf.example 的值（去引号；- 表示空）。脚本对「键缺失」的防御性回退常为 0/空或另有兜底，主要差异见 desc；--strict 要求 107 键齐全。
+#   allow_empty  1 = 空值视为未设置（沿用脚本回退/默认；与 WebUI 留空约定一致）；0 = 必须非空
+#   secret       1 = 诊断绝不回显其值（只显示 value=***）；当前仅 HOTSPOT_PASSWORD
+#   desc         说明（中文，不含 TAB）
+# 校验约定：空值不参与类型/范围/枚举检查；未知键默认 warning，--strict 才 error；
+#           重复键默认 warning，--strict error；缺失键仅 --strict 报 error。
+key	type	rule	default	allow_empty	secret	desc
+MIN_BATTERY_LEVEL	int	0..100	50	1	0	电量下限%（充电中且电量大于此值才开热点）；0/空=不限制；缺键=0/不限制
+MAX_BATTERY_TEMP_C	num	0..100	45	1	0	电池温度上限℃；0/空=不限制；缺键=0/不限制
+MAX_SKIN_TEMP_C	num	0..100	55	1	0	机身温度上限℃；0/空=不限制；缺键=0/不限制
+MAX_DIE_TEMP_C	num	0..150	90	1	0	芯片温度滑动平均上限℃；0/空=不限制；缺键=0/不限制
+DIE_WIN	int	1..86400	300	1	0	芯片温度滑动窗口（秒）
+DIE_AVG_N	int	1..10000	10	1	0	滑动窗口最多保留的样本数
+DIE_HARD_C	num	0..150	95	1	0	芯片瞬时硬上限℃；0/空=不限制；缺键=0/不限制
+GEO_CENTER_LAT	num	-90..90	0.0	1	0	围栏圆心纬度（-90..90）
+GEO_CENTER_LON	num	-180..180	0.0	1	0	围栏圆心经度（-180..180）
+GEO_RADIUS_M	int	0..1000000	200	1	0	围栏半径（米）；0/空=不限制；缺键=0/不限制
+LOC_TTL	int	1..2592000	900	1	0	热点开启时沿用缓存定位的秒数
+LOC_FRESH_MAX	int	1..86400	600	1	0	定位仍算 live 的最大年龄（秒）
+LOC_FALLBACK_TTL	int	0..2592000	1800	1	0	取不到定位时沿用最后坐标的秒数
+LOC_LAST_RESORT_TTL	int	0..2592000	0	1	0	更宽的最后已知坐标兜底秒数；0=关闭
+BEACON_ENABLE	bool	0|1	0	1	0	BLE 信标开关；1=与地理围栏 OR
+BEACON_MAC	maclist	-	-	1	0	信标 MAC，逗号分隔（必须是固定地址）
+BEACON_MFR	mfrlist	-	-	1	0	厂商数据：公司ID[:hex前缀]，逗号分隔
+BEACON_RSSI	int	-120..0	-75	1	0	RSSI 门限 dBm；低于它不算命中
+BEACON_TIMEOUT	int	1..86400	90	1	0	信标命中后的宽限秒数
+BEACON_SCAN	int	1..3600	4	1	0	需要扫描时的扫描时长（秒）
+HOTSPOT_SSID	string	-	CHANGE_ME	0	0	热点名（TetheringManager 失败的回退路径用）；不能为空
+HOTSPOT_SECURITY	enum	open|wpa2|wpa3|wpa3_transition|owe|owe_transition	wpa2	0	0	热点加密类型（回退路径用）；非 open/owe* 需密码
+HOTSPOT_PASSWORD	string	-	CHANGE_ME	1	1	热点密码（秘密值，诊断只显示 ***）；空=无密码，SECURITY 应为 open
+HOTSPOT_BAND	enum	2|5|6	5	0	0	热点频段（2/5/6，回退路径用）
+HOTSPOT_CHANNEL_FREQ	int	2400..7125	-	1	0	强制 SoftAP 频率 MHz（如 5745=ch149）；空=不强制
+HOTSPOT_CHANNEL_WIDTH	enum	20|40|80|160	-	1	0	强制信道宽度 MHz；空=不强制
+PHONE_ALIAS_IP	ipv4	-	-	1	0	热点 AP 接口固定别名 IP；空=不加别名
+PHONE_ALIAS_PREFIX	int	1..32	24	1	0	别名 IP 前缀长度（默认 24）
+PHONE_AP_MAC_STABLE	bool	0|1	1	1	0	1=固定 AP MAC；0=系统每次随机
+PHONE_AP_MAC	mac	-	-	1	0	手动指定 AP MAC；空=用系统持久随机 MAC
+CLOSE_CONFIRM	int	1..1000	2	1	0	非温度类条件连续失败几轮才关热点
+POLL_INTERVAL	int	1..86400	30	1	0	主轮询间隔（秒），必须 >=1
+LOG_MAX_KB	int	1..1048576	512	1	0	日志超过此 KB 就轮转（脚本下限 64）
+LOG_KEEP_LINES	int	1..1000000	400	1	0	轮转后保留的末尾行数（脚本下限 50）
+IDLE_OFF_MIN	int	0..525600	0	1	0	无客户端多少分钟自动关热点；0=不启用
+HOTSPOT_NO_IDLE_OFF	bool	0|1	1	1	0	1=关掉系统 SoftAP 空闲超时
+NETMON	bool	0|1	1	1	0	1=统计热点客户端流量
+NETMON_DNS	bool	0|1	1	1	0	1=按域名近似统计（DNS 代理）
+NETMON_ACCT	bool	0|1	1	1	0	1=打开 nf_conntrack_acct 按流计字节
+NETMON_KEEP_DAYS	int	1..36500	30	1	0	流量记录保留天数
+NETMON_DETAIL	bool	0|1	0	1	0	1=WebUI 域名/IP 行可展开明细；0=关
+NETMON_SNIFF	bool	0|1	1	1	0	1=用 sing-box SNI 嗅探补域名
+NETMON_DNS_PORT	int	1..65535	5353	1	0	5353 代理 dnsmasq 监听端口（一般不改）
+NETMON_CLASH	string	-	127.0.0.1:9090	1	0	sing-box Clash API 地址（host:port，SNI 嗅探用）
+VPN_SHARE	enum	auto|on|off	auto	1	0	热点流量走 VPN：auto=跟随；off=关闭；on 为兼容写法（等同 auto）
+VPN_SHARE_IFACE	iface	-	-	1	0	手动指定 VPN 接口（如 tun0）；空=自动挑
+VPN_SHARE_DNS	vpn_dns	auto|off|ipv4	auto	1	0	客户端 DNS：auto / off / 具体 IPv4
+VPN_SHARE_DNS_FALLBACK	ipv4	-	223.5.5.5	1	0	VPN 假死时的蜂窝兜底 DNS
+VPN_SHARE_DNS_CN	ipv4	-	223.5.5.5	1	0	国内域名在 5353 代理里使用的 DNS
+DHCP_DNS	bool	0|1	1	1	0	1=向客户端下发模块 DNS（DHCP option 6）
+DHCP_DNS_ADDR	ipv4	-	192.168.1.1	1	0	下发给客户端的模块 DNS 地址
+DHCP_DNS_EXTRA	ipv4list	-	223.5.5.5	1	0	备用 DNS（空格分隔，可多个）
+VPN_SHARE_BLOCK_V6	bool	0|1	1	1	0	1=阻断热点侧 IPv6 转发
+VPN_SHARE_BLOCK_DOH	bool	0|1	0	1	0	1=REJECT 客户端 DoH；0=只统计
+VPN_SHARE_DOH_IPS	ipv4list	-	223.5.5.5 223.6.6.6 119.29.29.29 120.53.53.53 1.12.12.12 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 94.140.14.14 176.103.130.130	1	0	关注的公共 DoH IPv4（空格分隔）
+VPN_SHARE_LAN_SELF	bool	0|1	1	1	0	1=让手机自己也能访问热点内设备
+VPN_SHARE_USB	bool	0|1	1	1	0	1=同时接管 USB 网络共享
+VPN_SHARE_MSS	int	500..9000	1340	1	0	历史键：保留在 cfg 指纹；netctl 的 sb0 MSS 固定 1300
+VPN_SHARE_IDLE_TEARDOWN	int	0..86400	120	1	0	保留规则等待 VPN 重连的秒数（当前脚本无消费者，示例/WebUI 保留）
+CONN_LOG	bool	0|1	1	1	0	1=采集最近连接（Clash API）
+CONN_LOG_INTERVAL	int	1..86400	3	1	0	连接采集间隔（秒）
+CONN_KEEP	int	1..1000000	300	1	0	保留最近连接条数
+SB_UID	uid	0..99999|companion	0	1	0	sing-box 运行 uid：0=root / companion / 1..99999
+SB_REQUIRE_VPN	bool	0|1	0	1	0	1=上游 VPN 不在时暂停共享（fail-closed）
+SB_PATH_CHECK	bool	0|1	1	1	0	1=每轮检查 SB_UID 默认出口是否真的在 VPN 接口上
+SB_PATH_PROBE	bool	0|1	1	1	0	1=用真实 HTTP 探测 VPN 数据面
+SB_PATH_PROBE_FAILS	int	1..1000	2	1	0	连续探测失败几次判定假死
+SPLIT_DIRECT	domainlist	-	-	1	0	直连域名后缀（空格/逗号分隔）；空=只用内置库
+SPLIT_CN_LIST	bool	0|1	1	1	0	1=加载 conf/cn-domains.txt 国内域名库
+SPLIT_CN_LIST_FILE	string	-	-	1	0	可选：自定义域名库文件路径（一行一个后缀）；空=conf/cn-domains.txt
+SPLIT_CELL_IFACE	iface	-	-	1	0	可选：直连用蜂窝网卡；空=自动探测（rmnet*/ccmni* 且有默认路由）
+PROXY_KEEPALIVE	bool	0|1	0	1	0	1=代理应用保活（doze 白名单等）
+PROXY_PKG	pkg	-	-	1	0	代理应用包名（如 com.astrill.astrillvpn）；保活/假死重启时必填
+PROXY_RESTART	bool	0|1	0	1	0	1=代理进程消失约 10 秒后 monkey 拉起
+PROXY_RESTART_ON_STALE	bool	0|1	0	1	0	1=VPN 假死时强制重启代理应用
+NOTIFY	bool	0|1	1	1	0	1=模块 App 常驻通知
+NOTIFY_HIDE_SYSTEM	bool	0|1	1	1	0	1=snooze 系统个人热点通知
+CLIENT_WHITELIST	bool	0|1	0	1	0	1=客户端白名单模式（clients.allow）
+MAX_CLIENTS	int	0..10000	0	1	0	客户端数上限；0=不限
+CLIENT_PORTAL	bool	0|1	1	1	0	1=未授权设备重定向到受限提示页
+PORTAL_PORT	int	1..65535	8088	1	0	受限提示页监听端口（1-65535）
+PORTFWD_ENABLE	bool	0|1	1	1	0	1=启用端口转发；缺键=0/关闭
+STATS_ENABLE	bool	0|1	1	1	0	1=启用使用统计；缺键=0/关闭
+AIRPLANE_GUARD	bool	0|1	1	1	0	1=飞行模式守护接管
+AIRPLANE_OFF_HOTSPOT	bool	0|1	1	1	0	1=飞行模式时关热点
+AIRPLANE_OFF_WIFI	bool	0|1	1	1	0	1=飞行模式时关 Wi-Fi 射频
+AIRPLANE_OFF_BT	bool	0|1	1	1	0	1=飞行模式时关蓝牙
+AIRPLANE_OFF_DATA	bool	0|1	1	1	0	1=飞行模式时关移动数据
+AIRPLANE_RESTORE	bool	0|1	1	1	0	1=离开飞行模式后恢复射频状态
+AIRPLANE_RESTORE_HOTSPOT	bool	0|1	1	1	0	1=离开飞行模式后恢复手动打开的热点
+VIP_FORWARD	bool	0|1	0	1	0	1=启用 VIP 固定入口
+VIP_ADDR	vipaddr	-	192.168.1.2	1	0	PC 固定入口 VIP（IPv4，不能是 192.168.1.1）
+VIP_PC_MAC	macset	-	-	1	0	PC 的 MAC，可多个（逗号/空格/分号分隔）
+VIP_IFACE	iface	-	-	1	0	可选：手动指定 VIP 挂载接口；空=自动（AP 优先，其次 USB）
+VIP_MAP	maplist	-	-	1	0	多客户端 MAC=VIP 映射，逗号/分号分隔
+VIP_LOST_CONFIRM	int	1..10000	3	1	0	连续查不到目标几次才撤 VIP；必须 >=1
+CPU_WATCH	bool	0|1	1	1	0	1=CPU 空转看门狗
+CPU_HIGH_PCT	num	1..100	70	1	0	单核 CPU 高水位百分比
+CPU_LOW_PCT	num	0..100	50	1	0	回差低水位百分比
+CPU_SAMPLE_IV	num	0.1..3600	2	1	0	CPU 采样间隔（秒）
+CPU_SAMPLES	int	1..10000	5	1	0	连续超阈值采样次数
+CPU_GRACE	int	0..86400	20	1	0	进程启动后免判的宽限秒数
+CPU_COOLDOWN	int	0..86400	300	1	0	同类/pid 动作冷却秒数
+SB_FAILOPEN_DELAY	int	0..86400	10	1	0	VPN down 后延迟多久 fail-open（秒）
+DNS_PROBE_EVERY	int	1..86400	2	1	0	DNS 主动探针间隔（秒）
+DNS_PROBE_NAME	host	-	one.one.one.one	1	0	DNS 探针查询的域名
+DNS_PROBE_EXPECT	ipv4list	-	1.1.1.1 1.0.0.1	1	0	探针期望的 A 记录（空格分隔）
+DNS_RESTART_AFTER	int	1..1000	2	1	0	连续失败几次重启 5353
+DNS_HINT_AFTER	int	1..1000	1	1	0	连续失败几次切顶层 5354
+DNS_RESTART_COOLDOWN	int	0..86400	30	1	0	重启 5353 的冷却秒数
+PATH_PROBE_EVERY	int	1..86400	3	1	0	客户端路径探针间隔（秒）
+VIP_PROBE_EVERY	int	1..86400	15	1	0	VIP 探针间隔（秒）
+NETCTL_EVERY	int	1..86400	4	1	0	netctl 防漂移对账间隔（秒）

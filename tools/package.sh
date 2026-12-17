@@ -34,7 +34,7 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 FILES="module.prop post-fs-data.sh daemon.sh vpnshare.sh service.sh customize.sh uninstall.sh
 config.conf.example portfwd.conf README.md README.zh.md README.ja.md
 tunshare.sh THIRD-PARTY.md"
-DIRS="tools webroot portal getloc tether docs bin conf LICENSES"
+DIRS="tools webroot portal getloc getbeacon setsoftap tether docs bin conf LICENSES"
 
 for f in $FILES; do
   [ -f "$ROOT/$f" ] || { echo "!! 缺少 $f" >&2; exit 1; }

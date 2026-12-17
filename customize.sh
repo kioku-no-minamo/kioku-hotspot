@@ -45,7 +45,8 @@ SHELL_SOURCED="config.conf"
 # ---- 热点中转（sing-box）备份：tunshare.sh 的 heal() 依赖它 ----------------
 # 升级会覆盖 bin/conf/tunshare.sh；heal() 在文件丢失时从这里硬链接/复制回来。
 # 优先备份**旧版**（仍在 /data/adb/modules/<id>），没有旧版就备份即将安装的版本。
-TBAK=/data/adb/tunshare.bak
+# AH_TBAK 仅供离线测试/排障覆盖，避免测试写真实 /data/adb。
+TBAK=${AH_TBAK:-/data/adb/tunshare.bak}
 mkdir -p "$TBAK" 2>/dev/null
 for _pair in "bin/sing-box:sing-box" "bin/sbwrap:sbwrap" \
              "conf/singbox.json:singbox.json" "tunshare.sh:tunshare.sh"; do
@@ -99,11 +100,15 @@ if [ ! -f "$MODPATH/config.conf" ]; then
   fi
 fi
 
-# ---- 发布完整性：记录本次安装的 manifest 期望摘要（外部 witness）----------
+# ---- 发布完整性：记录本次安装的 manifest 期望摘要（外部 witness + legacy 镜像）----
 # buildId / manifest.id / manifest.sha256 由 package.sh 只在暂存区生成；PRESERVE 里
 # 没有它们，所以安装完成后仍在 $MODPATH，保持原样（不要在这里重写 manifest）。
-# witness 位于模块目录之外：整目录被 KernelSU 换回旧版时，旧 manifest 的摘要仍对不上
-# 这份基线；manifest.sh verify 会报 ok=0（witness_mismatch）。
+# witness 位于模块目录之外，两份都写（只有安装能更新基线）：
+#   - 外部 witness：/data/adb/auto_hotspot.manifest.expected（AH_MANIFEST_WITNESS 可覆盖）
+#     /data/adb 不随 /data/local/tmp 清理丢失；整目录被 KernelSU 换回旧版时，旧 manifest
+#     的摘要仍对不上这份基线；manifest.sh verify 会报 ok=0（witness_mismatch）。
+#   - legacy 镜像：$AH_STATE_DIR/manifest.expected（/data/local/tmp/ah_state，兼容旧版脚本）
+# 外部写失败只告警、不中止安装；legacy 仍然写。
 if [ -f "$MODPATH/manifest.sha256" ]; then
   _mf_first=$(awk 'NF && $0 !~ /^[[:space:]]*#/ {print $1; exit}' "$MODPATH/manifest.sha256" 2>/dev/null | tr -d '\r')
   _mf_cmd=""
@@ -115,13 +120,39 @@ if [ -f "$MODPATH/manifest.sha256" ]; then
     _mf_sha=$($_mf_cmd "$MODPATH/manifest.sha256" 2>/dev/null | awk '{print $1}')
     if [ -n "$_mf_sha" ]; then
       _mf_state=${AH_STATE_DIR:-/data/local/tmp/ah_state}
-      mkdir -p "$_mf_state" 2>/dev/null
-      if printf '%s\n' "$_mf_sha" > "$_mf_state/manifest.expected.$$" 2>/dev/null \
-         && mv -f "$_mf_state/manifest.expected.$$" "$_mf_state/manifest.expected" 2>/dev/null; then
-        chmod 644 "$_mf_state/manifest.expected" 2>/dev/null
-        ui_print "- 已记录发布指纹 buildId=$(sed -n 's/^buildId=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
+      _mf_legacy="$_mf_state/manifest.expected"
+      _mf_ext=${AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected}
+      _mf_ext_ok=0
+      _mf_legacy_ok=0
+      # 1) 外部 witness（模块目录之外，/data/adb 下；原子写：同目录临时文件 + mv）
+      case "$_mf_ext" in
+        */*) _mf_ext_dir=${_mf_ext%/*}; [ -n "$_mf_ext_dir" ] || _mf_ext_dir=/ ;;
+        *) _mf_ext_dir=. ;;
+      esac
+      mkdir -p "$_mf_ext_dir" 2>/dev/null
+      if printf '%s\n' "$_mf_sha" > "$_mf_ext.$$" 2>/dev/null \
+         && chmod 644 "$_mf_ext.$$" 2>/dev/null \
+         && mv -f "$_mf_ext.$$" "$_mf_ext" 2>/dev/null; then
+        _mf_ext_ok=1
       else
-        rm -f "$_mf_state/manifest.expected.$$" 2>/dev/null
+        rm -f "$_mf_ext.$$" 2>/dev/null
+      fi
+      # 2) legacy 镜像（/data/local/tmp/ah_state；与旧版 manifest.sh 兼容）
+      mkdir -p "$_mf_state" 2>/dev/null
+      if printf '%s\n' "$_mf_sha" > "$_mf_legacy.$$" 2>/dev/null \
+         && chmod 644 "$_mf_legacy.$$" 2>/dev/null \
+         && mv -f "$_mf_legacy.$$" "$_mf_legacy" 2>/dev/null; then
+        _mf_legacy_ok=1
+      else
+        rm -f "$_mf_legacy.$$" 2>/dev/null
+      fi
+      if [ "$_mf_ext_ok" -eq 1 ] && [ "$_mf_legacy_ok" -eq 1 ]; then
+        ui_print "- 已记录发布指纹 buildId=$(sed -n 's/^buildId=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
+      elif [ "$_mf_legacy_ok" -eq 1 ]; then
+        ui_print "! 外部 witness 写入失败（$_mf_ext）；已写 legacy witness"
+      elif [ "$_mf_ext_ok" -eq 1 ]; then
+        ui_print "! legacy witness 写入失败（$_mf_legacy）；已写外部 witness"
+      else
         ui_print "! 记录 manifest witness 失败；启动校验首次通过后会自行建立基线"
       fi
       if [ -f "$MODPATH/tools/manifest.sh" ] && [ -f "$MODPATH/tools/state.sh" ]; then
@@ -137,6 +168,28 @@ if [ -f "$MODPATH/manifest.sha256" ]; then
   else
     ui_print "! 没有 sha256sum/md5sum，跳过安装期 manifest 校验"
   fi
+fi
+
+# ---- 独立 boot 完整性守卫：装到 /data/adb/service.d（模块目录之外）----------
+# 模板 conf/service.d/99-auto-hotspot-integrity.sh 随包发布；它只依赖 sh/toybox，
+# 不 source / 不执行模块代码，所以模块目录被回滚成没有 manifest.sh 的旧版时它仍在。
+# 必须放在 companion APK 的 early-exit 之前：没有 APK 的安装也同样装好守卫。
+# AH_SERVICE_D 仅供离线测试/排障覆盖。
+_ah_svc_d=${AH_SERVICE_D:-/data/adb/service.d}
+_ah_guard_src="$MODPATH/conf/service.d/99-auto-hotspot-integrity.sh"
+_ah_guard_dst="$_ah_svc_d/99-auto-hotspot-integrity.sh"
+if [ -f "$_ah_guard_src" ]; then
+  if mkdir -p "$_ah_svc_d" 2>/dev/null \
+     && cp -f "$_ah_guard_src" "$_ah_guard_dst.$$" 2>/dev/null \
+     && chmod 755 "$_ah_guard_dst.$$" 2>/dev/null \
+     && mv -f "$_ah_guard_dst.$$" "$_ah_guard_dst" 2>/dev/null; then
+    ui_print "- 已安装独立完整性守卫（$_ah_guard_dst）"
+  else
+    rm -f "$_ah_guard_dst.$$" 2>/dev/null
+    ui_print "! 安装 service.d 完整性守卫失败（$_ah_guard_dst）；启动期仍由 service.sh 校验"
+  fi
+else
+  ui_print "! 缺少 conf/service.d/99-auto-hotspot-integrity.sh，跳过独立完整性守卫"
 fi
 
 APK="$MODPATH/companion/AutoHotspot.apk"

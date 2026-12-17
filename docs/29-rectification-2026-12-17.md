@@ -172,6 +172,11 @@
 
 ## 5. 未做 / 遗留（按 docs/27 诚实交代）
 
+> **2026-12-17 第二轮（版本 1.77）进展见 [docs/30 遗留项收敛](30-leftovers-2026-12-17.md)**：
+> 本条 1（portfwd/VIP 收编 netctl + 其余 writer fence）、4（config schema）、6（外部 witness + service.d 守卫）、
+> 7（getbeacon/setsoftap 打包）、8（5354 cpu-restart handler）已处理；2（单 dnsmasq）、3（Go/Rust 控制面）、
+> 5 的主日志归档仍保留（理由/路线见 docs/30 §8）。下文保留第一轮结束时的事实。
+
 1. **clients.sh / vipmap.sh / portfwd.sh / daemon ensure_firewall / forceap** 仍直接写各自的链/规则（独立资源，不碰 netctl 受管 pref/AHCTL 链；`smoke` 的单一写入者门禁只覆盖 5 个已迁移核心文件）。后续可把它们变成 netctl 的 feature rule 组（需先给 portfwd 的裸 PREROUTING/FORWARD 规则加 tag）。
 2. **DNS 栈没有合成「一个 dnsmasq + 上游 failover」**：仍是 5353 代理 + 5354 蜂窝兜底；本轮已把 5353 故障检测/切 5354/重启、SIGSTOP 收尸、去重、阻塞问题修好。P1-8 的「只留 1 个」是下一步（需要改 dnsmasq 上游策略与 5354 角色）。
 3. **控制面仍是 shell**：未迁 Go/Rust、未用 netlink 事件替轮询（netwatch 只负责触发）；netctl 已做 digest 节流 + nl_refresh 缓存。

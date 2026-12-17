@@ -1,0 +1,4 @@
+# vip.json —— writer: tools/vipmap.sh（VIP 固定入口意图；规则由 netctl 在 AHCTL_VIP_* 生成）
+# mappings: `iface|vip|target;...`（空 = 无映射）
+want bool
+mappings str

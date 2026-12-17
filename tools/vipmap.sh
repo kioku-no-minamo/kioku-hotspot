@@ -4,6 +4,15 @@
 # 手机拥有 VIP 地址（如 192.168.1.2），把发往 VIP 的包 DNAT 到目标客户端
 # 当前 DHCP 地址，并用 conntrack 反向 SNAT，让客户端始终看到 VIP。
 #
+# 本脚本只负责本地事实与意图：
+#   - 发现目标、把 VIP/32 挂到共享接口（ip addr replace/del，不是 iptables）；
+#   - 写 $AH_STATE_DIR/vip.json（schema: conf/schema/vip.schema），再调用 netctl reconcile；
+#     nat PREROUTING/OUTPUT/POSTROUTING 的规则由 netctl 在 AHCTL_VIP_PRE / AHCTL_VIP_OUT /
+#     AHCTL_VIP_POST 生成（--comment ahctl-vip）。本脚本不写任何 iptables 规则。
+#   - /data/local/tmp/ah_vip.state（ifc|vip|target）仍保留：api.sh 读它显示映射，
+#     stabilityd 的 VIP 探针也读它取目标/判断是否启用。
+#   - 旧版 --comment ah-vip 规则（含重复 OUTPUT）由 netctl.sh cleanup-legacy 一次性清理。
+#
 # 关键边界：
 #   - 只匹配 dport/destination == VIP；不碰 192.168.1.1、DNS、20450；
 #   - 默认 VIP_FORWARD=0，关闭时不加地址、不写任何规则；
@@ -12,17 +21,22 @@
 #   - 多客户端固定入口：VIP_MAP="MAC=VIP,MAC=VIP"。
 #
 # 用法：vipmap.sh ensure|start|stop|status
+# 环境变量（离线测试用）：AH_STATE_DIR、STATE_SCHEMA_DIR、AH_LOG、AH_VIP_DIR（默认
+#   /data/local/tmp）、VIP_CONF、NETCTL_SH。
 MODDIR=$(cd "${0%/*}/.." && pwd)
-CONF="$MODDIR/config.conf"
-LOG=/data/local/tmp/auto_hotspot.log
-STATE=/data/local/tmp/ah_vip.state
-SIG=/data/local/tmp/ah_vip.sig
-LOCK=/data/local/tmp/ah_vip.lock
-MISS=/data/local/tmp/ah_vip.miss          # 连续解析失败次数
-LOGKEY=/data/local/tmp/ah_vip.logkey      # 日志去重：上一次输出的消息键
-CHAIN=ah-vip
-
+CONF=${VIP_CONF:-$MODDIR/config.conf}
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
+LOG=${AH_LOG:-/data/local/tmp/auto_hotspot.log}
+[ -n "${AH_STATE_DIR:-}" ] || AH_STATE_DIR=/data/local/tmp/ah_state
+[ -n "${STATE_SCHEMA_DIR:-}" ] || STATE_SCHEMA_DIR="$MODDIR/conf/schema"
+NETCTL=${NETCTL_SH:-$MODDIR/tools/netctl.sh}
+VIP_TMP=${AH_VIP_DIR:-/data/local/tmp}
+STATE=$VIP_TMP/ah_vip.state
+SIG=$VIP_TMP/ah_vip.sig
+LOCK=$VIP_TMP/ah_vip.lock
+MISS=$VIP_TMP/ah_vip.miss          # 连续解析失败次数
+LOGKEY=$VIP_TMP/ah_vip.logkey      # 日志去重：上一次输出的消息键
+. "$MODDIR/tools/state.sh"
 
 : "${VIP_FORWARD:=0}"
 : "${VIP_ADDR:=192.168.1.2}"
@@ -135,16 +149,8 @@ acquire_lock() {
 }
 release_lock() { rm -rf "$LOCK" 2>/dev/null; }
 
-clean_rules() {
-  local chain line
-  for chain in PREROUTING OUTPUT POSTROUTING; do
-    iptables -t nat -S "$chain" 2>/dev/null \
-      | grep -F -- "--comment $CHAIN " \
-      | sed 's/^-A /-D /' \
-      | while IFS= read -r line; do iptables -t nat $line 2>/dev/null; done
-  done
-}
-rules_count() { iptables -t nat -S 2>/dev/null | grep -c -- "--comment $CHAIN "; }
+# 只读统计（status / teardown 判断用；不写 iptables）。含旧注释 ah-vip 只用于判断"有东西可撤"。
+rules_count() { iptables -t nat -S 2>/dev/null | grep -cE -- '--comment (ahctl-vip|ah-vip)( |$)'; }
 
 clean_state() {
   local ifc vip target
@@ -156,17 +162,37 @@ clean_state() {
   rm -f "$STATE" "$SIG"
 }
 
-# 只做撤销，不写日志：由调用方决定记哪一句（去重键在 vip_log 里）。
+# 只做撤销：删地址 + 写 vip.json want=0 + netctl 对账；不写日志（由调用方决定记哪一句）。
+# 显式 stop 时即使之前没有映射也会写 want=0（清掉可能漂移的规则）。
 stop_all() {
-  clean_rules
+  local ow om changed=0
   clean_state
   rm -f "$MISS"
+  if [ -f "$AH_STATE_DIR/vip.json" ]; then
+    ow=$(state_get "$AH_STATE_DIR/vip.json" want 2>/dev/null)
+    om=$(state_get "$AH_STATE_DIR/vip.json" mappings 2>/dev/null)
+    [ "$ow" = "0" ] && [ -z "$om" ] || changed=1
+  else
+    changed=1
+  fi
+  state_write vip want=0 mappings="" 2>/dev/null || true
+  if [ "$changed" = "1" ]; then
+    sh "$NETCTL" reconcile --force >/dev/null 2>&1
+  else
+    sh "$NETCTL" reconcile >/dev/null 2>&1
+  fi
 }
 
-# 撤销现有设置；只有"确实有东西可撤"时才记一行，避免关闭状态下的空转日志。
+# 撤销现有设置；只有"确实有东西可撤"时才写 want=0 + 记一行，避免关闭状态下的空转。
 teardown_logged() { # key message
   local k="$1"; shift
-  if [ -s "$STATE" ] || [ "$(rules_count)" -gt 0 ]; then
+  local had=0 rn
+  [ -f "$STATE" ] && had=1
+  [ "$(state_get "$AH_STATE_DIR/vip.json" want 2>/dev/null)" = "1" ] && had=1
+  rn=$(rules_count 2>/dev/null)
+  case "$rn" in ''|*[!0-9]*) rn=0 ;; esac
+  [ "$rn" -gt 0 ] && had=1
+  if [ "$had" = "1" ]; then
     stop_all >/dev/null 2>&1
     vip_log "$k" "$*"
   else
@@ -174,35 +200,17 @@ teardown_logged() { # key message
   fi
 }
 
-add_mapping() { # iface vip target
-  local ifc="$1" vip="$2" target="$3"
-  ip addr replace "$vip/32" dev "$ifc" noprefixroute 2>/dev/null \
-    || ip addr add "$vip/32" dev "$ifc" noprefixroute 2>/dev/null
-  # 手机自身发往 VIP：OUTPUT DNAT
-  iptables -t nat -C OUTPUT -d "$vip" -m comment --comment "$CHAIN" \
-    -j DNAT --to-destination "$target" 2>/dev/null \
-    || iptables -t nat -I OUTPUT 1 -d "$vip" -m comment --comment "$CHAIN" \
-      -j DNAT --to-destination "$target"
-  # 其他客户端发往 VIP：排除目标自己，避免 PC 访问 VIP 时回环
-  iptables -t nat -C PREROUTING -i "$ifc" -d "$vip" ! -s "$target" \
-    -m comment --comment "$CHAIN" -j DNAT --to-destination "$target" 2>/dev/null \
-    || iptables -t nat -I PREROUTING 1 -i "$ifc" -d "$vip" ! -s "$target" \
-      -m comment --comment "$CHAIN" -j DNAT --to-destination "$target"
-  # 只对 DNAT 连接做反向 SNAT，让客户端看到 VIP 而不是 PC 的 DHCP 地址
-  iptables -t nat -C POSTROUTING -o "$ifc" -s "$target" \
-    -m conntrack --ctstate DNAT -m comment --comment "$CHAIN" \
-    -j SNAT --to-source "$vip" 2>/dev/null \
-    || iptables -t nat -I POSTROUTING 1 -o "$ifc" -s "$target" \
-      -m conntrack --ctstate DNAT -m comment --comment "$CHAIN" \
-      -j SNAT --to-source "$vip"
-  printf '%s|%s|%s\n' "$ifc" "$vip" "$target" >> "$STATE"
+# 本地地址（不是 iptables）：幂等替换 VIP/32。
+add_addr() { # iface vip
+  ip addr replace "$2/32" dev "$1" noprefixroute 2>/dev/null \
+    || ip addr add "$2/32" dev "$1" noprefixroute 2>/dev/null
 }
 
 status() {
   local ifc maps n
   ifc=$(vip_iface)
   maps=$(grep -c . "$STATE" 2>/dev/null)
-  n=$(rules_count)
+  n=$(rules_count 2>/dev/null)
   echo "enabled=$VIP_FORWARD"
   echo "state=$([ -n "$maps" ] && echo on || echo off)"
   echo "iface=${ifc:-}"
@@ -213,7 +221,8 @@ status() {
 }
 
 ensure() {
-  local ifc mac vip target sig desired="" lines=0 miss=0 msg="" hit
+  local ifc mac vip target sig desired="" lines=0 miss=0 msg="" hit maps="" rn=0
+  local ow="" om="" old_sig="" old_lines=0 changed=0
   [ "$VIP_FORWARD" = "1" ] || { teardown_logged disabled "· vip: forwarding withdrawn (disabled)"; return 0; }
   [ -n "$(vip_ifaces)" ] || { teardown_logged noiface "· vip: forwarding withdrawn (no shared interface)"; return 0; }
 
@@ -246,12 +255,12 @@ ensure() {
     ifc=$(printf '%s' "$hit" | cut -d'|' -f1)
     target=$(printf '%s' "$hit" | cut -d'|' -f2)
     [ "$target" != "$vip" ] && printf '%s|%s|%s\n' "$ifc" "$vip" "$target"
-  done > /data/local/tmp/ah_vip_map 2>/dev/null
-  if [ -s /data/local/tmp/ah_vip_map ]; then
-    desired="$desired$(cat /data/local/tmp/ah_vip_map)
+  done > "$VIP_TMP/ah_vip_map" 2>/dev/null
+  if [ -s "$VIP_TMP/ah_vip_map" ]; then
+    desired="$desired$(cat "$VIP_TMP/ah_vip_map")
 "
   fi
-  rm -f /data/local/tmp/ah_vip_map
+  rm -f "$VIP_TMP/ah_vip_map"
 
   # 去掉重复 VIP（后者不覆盖前者）
   desired=$(printf '%s' "$desired" | awk -F'|' 'NF==3 && !seen[$2]++ {print}')
@@ -268,7 +277,9 @@ ensure() {
       vip_log kept "· vip: target not resolvable, keeping the current mapping"
       return 0
     fi
-    if [ "$lines" -gt 0 ] || [ "$(rules_count)" -gt 0 ]; then
+    rn=$(rules_count 2>/dev/null)
+    case "$rn" in ''|*[!0-9]*) rn=0 ;; esac
+    if [ "$lines" -gt 0 ] || [ "$(state_get "$AH_STATE_DIR/vip.json" want 2>/dev/null)" = "1" ] || [ "$rn" -gt 0 ]; then
       teardown_logged notarget "· vip: forwarding withdrawn (target not resolvable)"
     else
       vip_log nomap "· vip: no resolvable target (PC offline?), nothing to map"
@@ -276,21 +287,48 @@ ensure() {
     return 0
   fi
   rm -f "$MISS"
-  sig=$(printf '%s' "$desired" | sort | tr '\n' ';')
-  [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ] \
-    && [ "$(grep -c . "$STATE" 2>/dev/null)" -gt 0 ] \
-    && [ "$(rules_count)" -ge $(( $(grep -c . "$STATE" 2>/dev/null) * 3 )) ] \
-    && return 0
-
-  clean_rules
-  clean_state
-  printf '%s\n' "$desired" | while IFS='|' read -r ifc vip target; do
-    [ -n "$ifc" ] && [ -n "$vip" ] && [ -n "$target" ] && add_mapping "$ifc" "$vip" "$target"
-  done
-  printf '%s' "$sig" > "$SIG"
+  sig=$(printf '%s\n' "$desired" | awk 'NF { printf "%s%s", (n++ ? ";" : ""), $0 }')
+  maps="$sig"
+  ow=$(state_get "$AH_STATE_DIR/vip.json" want 2>/dev/null)
+  om=$(state_get "$AH_STATE_DIR/vip.json" mappings 2>/dev/null)
+  changed=0
+  [ "$ow" = "1" ] && [ "$om" = "$maps" ] || changed=1
+  old_sig=$(cat "$SIG" 2>/dev/null)
+  old_lines=$(grep -c . "$STATE" 2>/dev/null) || old_lines=0
+  case "$old_lines" in ''|*[!0-9]*) old_lines=0 ;; esac
   # 用 awk 拼可读结果。不能写 ${ent%%|*}：mksh（root 的 /system/bin/sh）会把模式
   # 里的 | 当成“或”，于是 `|*` 匹配整串、拼出来是空的——bash 下却完全正常（§7.20 同类）。
   msg=$(printf '%s\n' "$desired" | awk -F'|' 'NF==3 {printf "%s%s→%s(%s)", (n++ ? " " : ""), $2, $3, $1}')
+
+  if [ "$changed" = "0" ] && [ "$old_sig" = "$sig" ] && [ "$old_lines" -gt 0 ]; then
+    # 意图未变：地址幂等补挂；规则漂移交给 netctl 常规对账（不 force，走 digest 节流）。
+    printf '%s\n' "$desired" | while IFS='|' read -r ifc vip target; do
+      [ -n "$ifc" ] && [ -n "$vip" ] && add_addr "$ifc" "$vip"
+    done
+    sh "$NETCTL" reconcile >/dev/null 2>&1
+    vip_log "on:$sig" "✓ vip: ${msg}"
+    return 0
+  fi
+
+  # 映射变化（或首次）：先撤旧地址，再挂新地址，写 ah_vip.state + vip.json，force 对账。
+  clean_state
+  : > "$STATE.$$"
+  printf '%s\n' "$desired" | while IFS='|' read -r ifc vip target; do
+    [ -n "$ifc" ] && [ -n "$vip" ] && [ -n "$target" ] || continue
+    add_addr "$ifc" "$vip"
+    printf '%s|%s|%s\n' "$ifc" "$vip" "$target" >> "$STATE.$$"
+  done
+  mv -f "$STATE.$$" "$STATE"
+  printf '%s' "$sig" > "$SIG"
+  if ! state_write vip want=1 mappings="$maps"; then
+    vip_log statefail "✗ vip: state_write vip.json failed"
+    return 0
+  fi
+  if [ "$changed" = "1" ]; then
+    sh "$NETCTL" reconcile --force >/dev/null 2>&1
+  else
+    sh "$NETCTL" reconcile >/dev/null 2>&1
+  fi
   # 键里带上 sig：重复下发被压成一行，但目标 IP 真的变了仍然会记一条。
   vip_log "on:$sig" "✓ vip: ${msg}"
 }
@@ -300,7 +338,7 @@ map_current() {
 }
 
 map_write() {
-  local val="$1" tmp="/data/local/tmp/ah_vip_conf.$$"
+  local val="$1" tmp="$VIP_TMP/ah_vip_conf.$$"
   awk -v val="$val" '
     BEGIN { m=0; v=0 }
     /^VIP_MAP=/ { print "VIP_MAP=" val; m=1; next }

@@ -15,10 +15,17 @@
 # buildId：BUILD_ID 环境变量优先；否则 <versionCode>-<UTC yyyymmddTHHMMSSZ>-<git短sha|nogit>。
 #   只在暂存区改 module.prop 并写 manifest.id；仓库里的 module.prop 只有占位 buildId=dev。
 #
-# 外部 witness：$AH_STATE_DIR/manifest.expected 存“期望的 manifest.sha256 自身摘要”（不是 buildId）。
-#   它在模块目录之外，整目录被换成另一版（旧版回滚）时 manifest 摘要会与 witness 不符。
-#   首次无 witness 且本次自校验通过时创建；customize.sh 安装新包时会更新它（只有安装能更新基线）。
-#   witness 不符时仍逐文件对照当前 manifest，但 ok=0，且不覆盖 witness。
+# 外部 witness 存“期望的 manifest.sha256 自身摘要”（不是 buildId），在模块目录之外：
+#   - 首选：$AH_MANIFEST_WITNESS（默认 /data/adb/auto_hotspot.manifest.expected，/data/adb 下
+#     不随 /data/local/tmp 清理而丢失，KernelSU 整目录回滚也动不到它）；
+#   - 兼容/镜像：$AH_STATE_DIR/manifest.expected（默认 /data/local/tmp/ah_state）。
+#   整目录被换成另一版（旧版回滚）时 manifest 摘要会与 witness 不符。
+#   读取顺序：external 非空就用 external，否则回退 legacy；external 存在时以它为准
+#   （即便 legacy 是别的值）。不符 -> ok=0 / witness_mismatch，两份都不覆盖。
+#   首次无任何 witness 且本次自校验通过 -> 写 external + legacy 两份基线；
+#   只有 legacy（升级路径）且通过 -> 补写 external；external 命中而 legacy 缺失 -> 补写 legacy。
+#   只有安装（customize.sh）能更新基线；verify 只在“无 witness / 缺一份镜像”时补写。
+#   witness 写失败只告警（两份都写不了时 ok=0 / witness_write_failed）。
 #
 # 退出码：verify/status ok=1 时 0，否则 1；用法错误 2。
 set -u
@@ -181,19 +188,58 @@ _manifest_load_state() {
   fi
 }
 
+# 外部 witness 路径（默认 /data/adb 下；离线测试可用 AH_MANIFEST_WITNESS 改到临时目录）。
+_manifest_ext_witness() {
+  printf '%s' "${AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected}"
+}
+
+# 原子写 witness：同目录临时文件 + mv。成功返回 0；失败清掉临时文件并返回 1。
+# 不做 mkdir（调用方用 _manifest_mkdir_parent）。
+_manifest_write_witness() {
+  local __p="$1" __d="$2" __t
+  __t="$__p.$$"
+  if printf '%s\n' "$__d" > "$__t" 2>/dev/null && mv -f "$__t" "$__p" 2>/dev/null; then
+    chmod 644 "$__p" 2>/dev/null
+    return 0
+  fi
+  rm -f "$__t" 2>/dev/null
+  return 1
+}
+
+# 建 witness 的父目录（/data/adb 或测试临时目录可能还不存在）。
+_manifest_mkdir_parent() {
+  local __p="$1" __d
+  case "$__p" in
+    */*)
+      __d=${__p%/*}
+      [ -n "$__d" ] || __d=/
+      [ -d "$__d" ] || mkdir -p "$__d" 2>/dev/null
+      ;;
+  esac
+  return 0
+}
+
 manifest_verify() {
-  local __root="$1" __manifest __witness __expected __actual="" __hasher __line __tmp
+  local __root="$1" __manifest __witness_legacy __witness_ext __witness_src __expected __actual="" __hasher __line __tmp
   local __missing=0 __changed=0 __extra=0 __total=0 __hash_err=0 __witness_ok=1 __ok=0
-  local __build __now __hlen __cr __changed_awk __reason=""
+  local __build __now __hlen __cr __changed_awk __reason="" __wrote_ext __wrote_legacy
 
   __root=$(cd "$__root" 2>/dev/null && pwd) || { echo "manifest: 目录不存在: $1" >&2; return 1; }
   _manifest_load_state "$__root"
 
   __manifest="$__root/manifest.sha256"
-  __witness="$AH_STATE_DIR/manifest.expected"
+  __witness_legacy="$AH_STATE_DIR/manifest.expected"
+  __witness_ext=$(_manifest_ext_witness)
+  __witness_src=""
   __expected=""
-  if [ -s "$__witness" ]; then
-    __expected=$(tr -d ' \t\r\n' < "$__witness" 2>/dev/null)
+  # witness 读取顺序：external 优先；external 缺失/为空才回退 legacy state witness。
+  if [ -s "$__witness_ext" ]; then
+    __expected=$(tr -d ' \t\r\n' < "$__witness_ext" 2>/dev/null)
+    [ -n "$__expected" ] && __witness_src=external
+  fi
+  if [ -z "$__expected" ] && [ -s "$__witness_legacy" ]; then
+    __expected=$(tr -d ' \t\r\n' < "$__witness_legacy" 2>/dev/null)
+    [ -n "$__expected" ] && __witness_src=legacy
   fi
   __now=$(date +%s)
   mkdir -p "$AH_STATE_DIR" 2>/dev/null
@@ -288,13 +334,35 @@ manifest_verify() {
   [ "$__changed" -eq 0 ] || __ok=0
   [ "$__witness_ok" -eq 1 ] || __ok=0
 
-  if [ "$__ok" -eq 1 ] && [ -z "$__expected" ]; then
-    # 首次运行且自校验通过：才把当前 manifest 摘要记为期望基线。
-    if printf '%s\n' "$__actual" > "$__witness.$$" 2>/dev/null && mv -f "$__witness.$$" "$__witness" 2>/dev/null; then
-      __expected="$__actual"
-    else
-      rm -f "$__witness.$$" 2>/dev/null
-      __reason=witness_write_failed
+  if [ "$__ok" -eq 1 ]; then
+    if [ -z "$__expected" ]; then
+      # 首次运行（两份 witness 都没有）且自校验通过：把当前 manifest 摘要记为基线（写两份）。
+      __wrote_ext=0; __wrote_legacy=0
+      _manifest_mkdir_parent "$__witness_ext"
+      _manifest_write_witness "$__witness_ext" "$__actual" && __wrote_ext=1
+      mkdir -p "$AH_STATE_DIR" 2>/dev/null
+      _manifest_write_witness "$__witness_legacy" "$__actual" && __wrote_legacy=1
+      if [ "$__wrote_ext" -eq 1 ] || [ "$__wrote_legacy" -eq 1 ]; then
+        __expected="$__actual"
+        # 只写成功一份也建立基线（下次 verify 会补另一份）；缺哪份就告警到 stderr。
+        [ "$__wrote_ext" -eq 1 ] || echo "manifest: 警告: 外部 witness 写入失败: $__witness_ext" >&2
+        [ "$__wrote_legacy" -eq 1 ] || echo "manifest: 警告: legacy witness 写入失败: $__witness_legacy" >&2
+      else
+        # 两份都落不了盘：不假装建立了基线（fail closed）。
+        __ok=0
+        __reason=witness_write_failed
+        echo "manifest: 警告: witness 写入失败（external=$__witness_ext legacy=$__witness_legacy）" >&2
+      fi
+    elif [ "$__witness_src" = "legacy" ] && [ "$__witness_ok" -eq 1 ]; then
+      # 升级路径：只有 legacy witness；通过后补写 external（失败只告警，下次 verify 再试）。
+      _manifest_mkdir_parent "$__witness_ext"
+      _manifest_write_witness "$__witness_ext" "$__actual" \
+        || echo "manifest: 警告: 补写外部 witness 失败: $__witness_ext" >&2
+    elif [ "$__witness_src" = "external" ] && [ "$__witness_ok" -eq 1 ] && [ ! -s "$__witness_legacy" ]; then
+      # external 命中但 legacy 镜像缺失：补写 legacy（best-effort；已有旧值不覆盖）。
+      mkdir -p "$AH_STATE_DIR" 2>/dev/null
+      _manifest_write_witness "$__witness_legacy" "$__actual" \
+        || echo "manifest: 警告: 补写 legacy witness 失败: $__witness_legacy" >&2
     fi
   fi
 

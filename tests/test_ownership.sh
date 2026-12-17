@@ -1,0 +1,132 @@
+#!/system/bin/sh
+# tests/test_ownership.sh —— docs/28 所有权矩阵的静态门禁（docs/29 §5.1 收尾）
+#
+# 第二轮把 portfwd / VIP 收进了 netctl；剩下仍写内核的只剩：
+#   - netctl.sh                     唯一核心策略 writer（AHCTL_* / 受管 pref / table 2001 / 功能组）
+#   - clients.sh                    客户端访问控制（只碰 AH_CLIENTS/AH_PAUSE/AH_PORTAL；netctl 只把它当锚点）
+#   - daemon.sh / forceap.sh        LAN plumbing：local_network 路由 + TERMUX_SSHD 白名单
+#   - diy.sh                        人工应急 AP 模式（独立 AH_DIY_* 链；不接 daemon；自己一套）
+#   - drill.sh                      故障注入（故意删/改规则后恢复；由 test_drill_static 另行约束）
+#   - uninstall.sh                  仅 netctl 缺失时的旧版回退清理（≤3 行）+ netctl.sh flush
+# 这个测试防止以后又冒出新 writer，或 fence 被破坏（比如 netctl 误删 AH_CLIENTS / TERMUX_SSHD）。
+set -u
+TESTDIR=$(cd "${0%/*}" && pwd)
+ROOT=$(cd "$TESTDIR/.." && pwd)
+. "$TESTDIR/lib/testlib.sh"
+
+# 输出该文件里「真正的写操作」行：FNR:原始行（去掉注释后）。
+# 关键：只看命令段 —— 管道/分号/&&/|| 之后的内容不算这条命令的参数
+# （否则 `iptables -S X | grep -F ...` 会被误判成 iptables -F）。
+write_hits() { # file
+  sed 's/#.*$//' "$1" 2>/dev/null | awk '
+    {
+      line = $0; seg = line
+      sub(/\|.*/, "", seg); sub(/;.*/, "", seg); sub(/&&.*/, "", seg); sub(/\|\|.*/, "", seg)
+      hit = 0
+      if (seg ~ /(^|[[:space:]])(iptables|ip6tables)[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) hit = 1
+      if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+rule[[:space:]]+(add|del)([[:space:]]|$)/) hit = 1
+      if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/) hit = 1
+      if (hit) print FNR ": " line
+    }'
+}
+
+# ---- 1) 已迁移的核心 + 功能组 owner：不允许任何内核策略写入 ----------------------------
+migrated="vpnshare.sh tunshare.sh tools/stabilityd.sh tools/netmon.sh tools/netwatch.sh tools/vipmap.sh tools/portfwd.sh"
+for f in $migrated; do
+  h=$(write_hits "$ROOT/$f" | head -2)
+  if [ -z "$h" ]; then t_ok "$f: 无直接 iptables/ip rule/ip route 写入"; else t_bad "$f: 仍在写内核策略 → $(printf '%s' "$h" | head -1)"; fi
+done
+t_file "$ROOT/tools/vipmap.sh" "vipmap.sh 存在"
+t_file "$ROOT/tools/portfwd.sh" "portfwd.sh 存在"
+t_contains "vip.json" "$(cat "$ROOT/tools/vipmap.sh" 2>/dev/null)" "vipmap.sh 写 vip.json 意图"
+t_contains "portfwd.json" "$(cat "$ROOT/tools/portfwd.sh" 2>/dev/null)" "portfwd.sh 写 portfwd.json 意图"
+
+# ---- 2) 剩余 writer 白名单：只允许这 7 个文件（多一个都要先想清楚 ownership）-------
+expected="daemon.sh tools/clients.sh tools/diy.sh tools/drill.sh tools/forceap.sh tools/netctl.sh uninstall.sh"
+actual=""
+for f in $(cd "$ROOT" && find . -name '*.sh' -not -path './tests/*' -not -path './legacy/*' -not -path './webui/*' -not -path './.git/*' | sed 's#^\./##' | sort); do
+  if [ -n "$(write_hits "$ROOT/$f" | head -1)" ]; then actual="$actual $f"; fi
+done
+actual=$(printf '%s\n' $actual | sort | tr '\n' ' ' | sed 's/ *$//')
+expected_s=$(printf '%s\n' $expected | sort | tr '\n' ' ' | sed 's/ *$//')
+t_eq "$actual" "$expected_s" "writer 白名单=7 个（其余脚本均已收口）"
+
+# ---- 3) clients.sh 只碰自己的客户端管控链（netctl 的锚点） -------------------------
+cl=$(sed 's/#.*$//' "$ROOT/tools/clients.sh" 2>/dev/null)
+t_not_contains "AHCTL_" "$cl" "clients.sh 不引用 netctl 的链"
+t_not_contains "table 2001" "$cl" "clients.sh 不碰 table 2001"
+t_not_contains "ip rule" "$cl" "clients.sh 不写 ip rule"
+t_not_contains "ip route" "$cl" "clients.sh 不写 ip route"
+cl_bad=$(printf '%s\n' "$cl" | awk '
+  { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
+    if (seg ~ /(^|[[:space:]])iptables[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) {
+      if (seg !~ /\$CHAIN|\$PAUSE_CHAIN|\$NAT_CHAIN|AH_CLIENTS|AH_PAUSE|AH_PORTAL/) print FNR
+    } }' | head -3)
+t_eq "$cl_bad" "" "clients.sh 的 iptables 写入只针对 AH_CLIENTS/AH_PAUSE/AH_PORTAL"
+t_contains "AH_CLIENTS" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 仍把 AH_CLIENTS 当锚点/兼容"
+
+# ---- 4) daemon.sh / forceap.sh：只写 local_network 路由 + TERMUX_SSHD 白名单 ----------
+for f in daemon.sh tools/forceap.sh; do
+  c=$(sed 's/#.*$//' "$ROOT/$f" 2>/dev/null)
+  t_not_contains "AHCTL_" "$c" "$f 不引用 netctl 的 AHCTL 链"
+  t_not_contains "table 2001" "$c" "$f 不碰 table 2001"
+  t_not_contains "ip rule" "$c" "$f 不写 ip rule"
+  ipt_bad=$(printf '%s\n' "$c" | awk '
+    { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
+      if (seg ~ /(^|[[:space:]])iptables[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) {
+        if (seg !~ /TERMUX_SSHD/) print FNR
+      } }' | head -3)
+  t_eq "$ipt_bad" "" "$f 的 iptables 写入只限 TERMUX_SSHD"
+  rt_bad=$(printf '%s\n' "$c" | awk '
+    { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
+      if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/ && seg !~ /local_network/) print FNR
+    }' | head -3)
+  t_eq "$rt_bad" "" "$f 的 ip route 写入只限 local_network 表"
+done
+
+# ---- 5) diy.sh：只写自己的 AH_DIY_* 链 / local_network / TERMUX_SSHD ----------------
+diy=$(sed 's/#.*$//' "$ROOT/tools/diy.sh" 2>/dev/null)
+t_not_contains "AHCTL_" "$diy" "diy.sh 不引用 netctl 的 AHCTL 链"
+t_not_contains "table 2001" "$diy" "diy.sh 不碰 table 2001"
+t_not_contains "ip rule" "$diy" "diy.sh 不写 ip rule"
+diy_bad=$(printf '%s\n' "$diy" | awk '
+  { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
+    if (seg ~ /(^|[[:space:]])iptables[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) {
+      if (seg !~ /\$FWD|\$NAT|TERMUX_SSHD|AH_DIY/) print FNR
+    }
+    if (seg ~ /ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/ && seg !~ /local_network/) print FNR
+  }' | head -3)
+t_eq "$diy_bad" "" "diy.sh 只写 AH_DIY_* / local_network / TERMUX_SSHD"
+
+# ---- 6) uninstall.sh：优先 netctl flush；直接写只允许旧版回退的 3 行（缺 netctl 时）---
+un=$(sed 's/#.*$//' "$ROOT/uninstall.sh" 2>/dev/null)
+t_contains "netctl.sh\" flush" "$(cat "$ROOT/uninstall.sh" 2>/dev/null)" "uninstall 调用 netctl.sh flush"
+un_n=$(write_hits "$ROOT/uninstall.sh" | wc -l | tr -d ' ')
+if [ "${un_n:-0}" -le 3 ]; then t_ok "uninstall 直接写 ≤3 行（仅 netctl 缺失回退）"; else t_bad "uninstall 直接写 $un_n 行（应仅 netctl 缺失回退）"; fi
+un_bad=$(write_hits "$ROOT/uninstall.sh" | grep -vE 'pref 20450|table 2001|pref 12550|^[0-9]+: *done' | head -2)
+t_eq "$un_bad" "" "uninstall 的残留直接写仅限旧 20450/2001/12550 回退"
+
+# ---- 7) netctl 不碰外部 owner 的链/表 ----------------------------------------------
+nw=$(sed 's/#.*$//' "$ROOT/tools/netctl.sh" 2>/dev/null | awk '
+  { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
+    w = 0
+    if (seg ~ /(^|[[:space:]])(iptables|ip6tables)[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) w = 1
+    if (seg ~ /ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/) w = 1
+    if (w) print seg
+  }')
+t_not_contains "AH_CLIENTS" "$nw" "netctl 写入段不碰 AH_CLIENTS"
+t_not_contains "AH_PAUSE" "$nw" "netctl 写入段不碰 AH_PAUSE"
+t_not_contains "AH_PORTAL" "$nw" "netctl 写入段不碰 AH_PORTAL"
+t_not_contains "TERMUX_SSHD" "$nw" "netctl 写入段不碰 TERMUX_SSHD"
+t_not_contains "AH_DIY" "$nw" "netctl 写入段不碰 diy 的链"
+t_not_contains "local_network" "$nw" "netctl 写入段不碰 local_network 表路由（只读/规则引用不算）"
+
+# ---- 8) 功能组意图 + schema 齐备（netctl 只从 JSON 生成 VIP/portfwd 规则）----------
+for s in portfwd vip; do
+  t_file "$ROOT/conf/schema/$s.schema" "conf/schema/$s.schema 存在"
+done
+t_contains "ahctl-vip" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 ahctl-vip 规则"
+t_contains "ahctl-pfwd" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 ahctl-pfwd 规则"
+t_contains "ahctl-vip" "$(cat "$ROOT/tools/stabilityd.sh" 2>/dev/null)" "stabilityd vip 探针识别 ahctl-vip"
+
+t_summary

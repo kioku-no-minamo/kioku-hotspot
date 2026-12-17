@@ -9,8 +9,10 @@
 #   1. VPN 健康探测（经上游隧道接口；路由 + curl 主动探测；down 有迟滞，恢复要连续 2 次 OK）
 #   2. DNS 主动探针（客户端实际用的 192.168.1.1:5353 是否"答对" one.one.one.one → 1.1.1.1/1.0.0.1）
 #      + 5354 蜂窝兜底实例的生命周期（DNS 故障 ≤5s 能切过去；x2 重启 5353，x4 顶层切 5354）
+#      + 消费 cpuwatch 的 dns-cell.cpu-restart 请求：校验 pidfile + cmdline 后重启 5354
 #   3. 客户端视角路径探针（从真实客户端地址 `ip route get ... from <client> iif <iface>` 看是否进 sb0）
-#   4. VIP 探针（启用时：ah-vip 规则在不在 + 目标 ping 得通），只记状态，不据此 fail-open
+#   4. VIP 探针（启用时：VIP DNAT 规则在不在 + 目标 ping 得通；规则注释 ahctl-vip，
+#      兼容旧 ah-vip），只记状态，不据此 fail-open
 #   5. 调 decide.sh → fail_open / dns_failover → 写 net.json → 通知 netctl reconcile
 #
 # 不做：规则/路由的直接写入（netctl）、重启 tunshare（supervisor）、禁厂商服务、改 Android resolver。
@@ -34,10 +36,16 @@ NETMON_DIR=/data/local/tmp/ah_net
 CELLPID="$NETMON_DIR/dns-cell.pid"
 CELLLOG="$NETMON_DIR/dns-cell.log"
 CELLFIFO="$NETMON_DIR/dns-cell.fifo"
+# cpuwatch 的 5354 CPU 重启请求（内容 = 期望的 5354 pid）；stabilityd 负责消费并重启。
+CELL_CPU_REQ="$NETMON_DIR/dns-cell.cpu-restart"
+CELL_CPU_REQ_WORK="$NETMON_DIR/dns-cell.cpu-restart.take.$$"
+# 5354 的 pid/cmdline 校验默认读 /proc；STABILITYD_PROC 仅离线测试覆盖。
+CELL_PROC=${STABILITYD_PROC:-/proc}
 CELLPORT=${DNS_FALLBACK_PORT:-5354}
 ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
 DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
 DNS_DIG=${DNS_DIG:-/data/data/com.termux/files/usr/bin/dig}
+VIP_STATE=/data/local/tmp/ah_vip.state
 DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-2}     # 2s 一次：DNS 故障 ≤5s 就要切到 5354（audit P0-4）
 DNS_PROBE_NAME=${DNS_PROBE_NAME:-one.one.one.one}
 DNS_PROBE_EXPECT=${DNS_PROBE_EXPECT:-"1.1.1.1 1.0.0.1"}
@@ -177,11 +185,20 @@ dns5353_alive() {
     grep -qi ':14F1 ' /proc/net/udp 2>/dev/null
   fi
 }
+# 5354 实例存活判定：pid 是 dnsmasq 且带 --port=$CELLPORT。
+# CELL_PROC 默认 /proc，仅离线测试覆盖。
+dns_cell_pid_alive() {
+  local p="$1" cmd
+  case "$p" in ''|*[!0-9]*|0) return 1 ;; esac
+  [ -d "$CELL_PROC/$p" ] || return 1
+  [ -r "$CELL_PROC/$p/cmdline" ] || return 1
+  cmd=$(tr '\0' ' ' < "$CELL_PROC/$p/cmdline" 2>/dev/null)
+  case "$cmd" in *dnsmasq*) ;; *) return 1 ;; esac
+  case "$cmd" in *"--port=$CELLPORT"*) return 0 ;; esac
+  return 1
+}
 dns_cell_alive() {
-  local p
-  p=$(cat "$CELLPID" 2>/dev/null)
-  nl_pid_alive "$p" dnsmasq || return 1
-  case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *"--port=$CELLPORT"*) true;; *) false;; esac
+  dns_cell_pid_alive "$(cat "$CELLPID" 2>/dev/null)"
 }
 
 # TERM → 短暂等待 → KILL（SIGSTOP 的进程 TERM 不生效，必须先拉回再杀）
@@ -228,13 +245,17 @@ stop_cell_dns() {
   [ -n "$p" ] && kill_pid_force "$p"
   rm -f "$CELLPID"
 }
-# 5354 空转看门狗（3 秒采样，>60 tick 约 20% 一个核就重启）
+# 5354 空转看门狗（3 秒采样，>60 tick 约 20% 一个核就重启）。
+# 与 cell_cpu_request 共用同一套 pid/cmdline 校验，且请求处理在 guard 之前：
+#   - 请求重启后 CELL_TS/CELL_TICKS 已归零 → 本轮 guard 只重建基线，不会再重启一次；
+#   - guard 若先因空转重启了旧 pid → 下一轮遗留请求的 pid 与 pidfile 不符，按 stale 忽略。
+# 所以两个入口同时存在也只会重启一次。
 cell_cpu_guard() {
   local p now a b
   dns_cell_alive || { CELL_TS=0; CELL_TICKS=0; return 0; }
   p=$(cat "$CELLPID" 2>/dev/null)
   now=$(date +%s)
-  a=$(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null)
+  a=$(awk '{print $14 + $15}' "$CELL_PROC/$p/stat" 2>/dev/null)
   case "$a" in ''|*[!0-9]*) return 0 ;; esac
   if [ "$CELL_TS" = 0 ]; then
     CELL_TS=$now; CELL_TICKS=$a; return 0
@@ -251,6 +272,60 @@ cell_cpu_guard() {
   else
     CELL_TS=$now; CELL_TICKS=$b
   fi
+}
+
+# cpuwatch 的 5354 CPU 重启请求：文件内容是"期望重启的 5354 pid"。
+# 原子取走请求文件（rename 到 take.<pid>）后校验：必须是当前 dns-cell.pid 且
+# cmdline 仍是 :$CELLPORT 的 dnsmasq。stale/非法请求只记日志/事件并忽略。
+cell_cpu_request_take() {
+  local req cur
+  [ -f "$CELL_CPU_REQ" ] || return 1
+  rm -f "$CELL_CPU_REQ_WORK" 2>/dev/null
+  mv -f "$CELL_CPU_REQ" "$CELL_CPU_REQ_WORK" 2>/dev/null || return 1
+  req=$(head -1 "$CELL_CPU_REQ_WORK" 2>/dev/null | tr -d ' \r\n')
+  rm -f "$CELL_CPU_REQ_WORK" 2>/dev/null
+  case "$req" in
+    ''|*[!0-9]*|0)
+      log "ignored malformed 5354 CPU restart request: [${req:-empty}]"
+      event dns_cell_cpu_restart_ignored "reason=bad_request value=${req:-empty}"
+      return 1 ;;
+  esac
+  cur=$(cat "$CELLPID" 2>/dev/null)
+  if [ "$req" != "$cur" ]; then
+    log "ignored stale 5354 CPU restart request: pid=$req != current dns-cell.pid [${cur:-none}]"
+    event dns_cell_cpu_restart_ignored "pid=$req reason=pidfile_mismatch current=${cur:-none}"
+    return 1
+  fi
+  if ! dns_cell_pid_alive "$req"; then
+    log "ignored stale 5354 CPU restart request: pid=$req is not a live :$CELLPORT dnsmasq"
+    event dns_cell_cpu_restart_ignored "pid=$req reason=cmdline_mismatch"
+    return 1
+  fi
+  printf '%s' "$req"
+  return 0
+}
+
+# 有效请求：走既有 stop_cell_dns/start_cell_dns 重启；重启会重置 CELL_TS/CELL_TICKS，
+# 本轮的 cell_cpu_guard 只重新建立基线，不会对同一个旧 pid 再重启一次。
+# 若 guard 先一步因空转重启了旧 pid，这里 pidfile 已变化 → 该请求按 stale 忽略，同样只重启一次。
+cell_cpu_request() {
+  local req rc newpid
+  req=$(cell_cpu_request_take) || return 0
+  log "CPU restart requested for DNS fallback :$CELLPORT pid=$req → restarting (owner: stabilityd)"
+  event dns_cell_cpu_restart "pid=$req port=$CELLPORT"
+  stop_cell_dns
+  start_cell_dns
+  rc=$?
+  newpid=$(cat "$CELLPID" 2>/dev/null)
+  if [ "$rc" = 0 ] && [ -n "$newpid" ] && [ "$newpid" != "$req" ]; then
+    log "DNS fallback restarted after CPU request: old pid=$req new pid=$newpid"
+    event dns_cell_restart "old_pid=$req new_pid=$newpid reason=cpu_watchdog"
+  else
+    log "! DNS fallback CPU restart failed: old pid=$req rc=$rc new pid=${newpid:-none}"
+    event dns_cell_restart_failed "old_pid=$req new_pid=${newpid:-none} reason=cpu_watchdog"
+  fi
+  CELL_TS=0; CELL_TICKS=0
+  return 0
 }
 
 # ---------------- VPN 健康探测 ----------------
@@ -424,22 +499,31 @@ probe_path() {
 }
 
 # ---------------- VIP 探针 ----------------
+# VIP DNAT 规则注释：netctl 迁入后的新注释 ahctl-vip；过渡期仍兼容旧 ah-vip。
+# netctl 把新规则放在自定义链 AHCTL_VIP_PRE/OUT/POST（PREROUTING 只有 `-j AHCTL_VIP_PRE`
+# 跳转、不带注释），所以查整张 nat 表而不能只看 PREROUTING；旧版 ah-vip 直接规则也在其中。
+# 入参是 `iptables -t nat -S` 的输出（调用方已去掉双引号，兼容带引号的输出）。
+vip_rule_present() {
+  case "$1" in
+    *"--comment ahctl-vip"*|*"--comment ah-vip"*) return 0 ;;
+  esac
+  return 1
+}
 probe_vip() {
   local now enabled=0 rules target
   now=$(date +%s)
   VIP_TS=$now
   case "$(sed -n 's/^VIP_FORWARD=//p' "$CONF" 2>/dev/null | tail -1 | tr -d ' \r\"')" in 1) enabled=1 ;; esac
-  [ -f /data/local/tmp/ah_vip.state ] && enabled=1
+  [ -f "$VIP_STATE" ] && enabled=1
   if [ "$enabled" != 1 ]; then
     VIP_OK=1; VIP_TARGET=""
     return 0
   fi
-  rules=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null)
-  case "$rules" in
-    *"--comment ah-vip"*) ;;
-    *) VIP_OK=0; log "⚠ vip probe: ah-vip DNAT rule missing"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0 ;;
-  esac
-  target=$(head -1 /data/local/tmp/ah_vip.state 2>/dev/null | cut -d'|' -f3)
+  rules=$(iptables -w 5 -t nat -S 2>/dev/null | tr -d '"')
+  if ! vip_rule_present "$rules"; then
+    VIP_OK=0; log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0
+  fi
+  target=$(head -1 "$VIP_STATE" 2>/dev/null | cut -d'|' -f3)
   VIP_TARGET=$target
   case "$target" in
     ''|*[!0-9.]*) VIP_OK=0 ;;
@@ -451,6 +535,21 @@ probe_vip() {
     log "⚠ vip probe failed (target ${VIP_TARGET:-?})"; event vip_degraded "target ${VIP_TARGET:-?}"
   fi
   VIP_LAST_OK=$VIP_OK
+  return 0
+}
+
+# 主循环节拍睡眠：切成 0.5s 片；若 5354 CPU 重启请求文件出现则提前醒来，
+# 下一轮开头 cell_cpu_request 立即处理（正常健康拍仍为 2s）。
+sleep_loop() {
+  local _s="${1:-1}" _n=0 _max
+  case "$_s" in ''|*[!0-9]*) _s=1 ;; esac
+  _max=$((_s * 2))
+  while [ "$_n" -lt "$_max" ]; do
+    [ -f "$CELL_CPU_REQ" ] && return 0
+    sleep 0.5 2>/dev/null || sleep 1
+    _n=$((_n + 1))
+    [ -f "$CELL_CPU_REQ" ] && return 0
+  done
   return 0
 }
 
@@ -467,7 +566,7 @@ if [ -f "$PIDF" ]; then
 fi
 echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
-trap 'stop_cell_dns 2>/dev/null; rm -f "$PIDF"; exit 0' TERM INT
+trap 'stop_cell_dns 2>/dev/null; rm -f "$PIDF" "$CELL_CPU_REQ_WORK"; exit 0' TERM INT
 log "started (probe=$SB_PATH_PROBE delay=$SB_FAILOPEN_DELAY fallback=$DNS_FALLBACK)"
 event stability_start
 
@@ -486,6 +585,7 @@ while true; do
   ALIAS_UP=0; nl_alias_up && ALIAS_UP=1
 
   start_cell_dns
+  cell_cpu_request
   cell_cpu_guard
 
   # ---- 进程存活 ----
@@ -616,8 +716,8 @@ EOF
 
   # 全健康时 2 秒一轮；异常/DNS 兜底时 1 秒一轮，不牺牲恢复速度。
   if [ "$HEALTH_STATE" = "up" ] && [ "$FO" = 0 ] && [ "$DNSFO" = 0 ]; then
-    sleep 2
+    sleep_loop 2
   else
-    sleep 1
+    sleep_loop 1
   fi
 done

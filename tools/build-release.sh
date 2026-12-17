@@ -55,6 +55,7 @@ LIST=$(unzip -Z1 "$ZIP" 2>/dev/null)
 fail() { echo "!! $1" >&2; exit 1; }
 for need in bin/sing-box tunshare.sh conf/singbox.json \
             manifest.sha256 manifest.id tools/manifest.sh tools/state.sh conf/schema/integrity.schema \
+            getbeacon/classes.dex setsoftap/classes.dex \
             LICENSES/GPL-3.0.txt LICENSES/sing-box.txt THIRD-PARTY.md; do
   echo "$LIST" | grep -qx "$need" || fail "zip 里缺少 $need"
 done

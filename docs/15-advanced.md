@@ -159,14 +159,20 @@ ah portfwd clear                                 # 清空全部转发
 ### 原理
 
 ```
-iptables -t nat PREROUTING -i wlan2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.1.2:80
-iptables -I FORWARD 1 -i wlan2 -o wlan2 -p tcp -d 192.168.1.2 --dport 80 -j ACCEPT
+# 2026-12-17 第二轮起：portfwd.sh 不再直接写 iptables，只写 ah_state/portfwd.json 意图，
+# 规则由 tools/netctl.sh 统一生成（下面两条是 netctl 实际下发的形状；--comment ahctl-pfwd）：
+iptables -t nat -A AHCTL_PFWD -i wlan2 -p tcp --dport 8080 -m comment --comment ahctl-pfwd -j DNAT --to-destination 192.168.1.2:80
+iptables -A AHCTL_FWD -d 192.168.1.2/32 -i wlan2 -o wlan2 -p tcp --dport 80 -m comment --comment ahctl-pfwd -j ACCEPT
+# AHCTL_FWD 是 filter FORWARD 的 netctl 链；portfwd 的 ACCEPT 放在该链最前。
 ```
 
 第二条是必需的：`tetherctrl_FORWARD` 末尾有 DROP，wlan2→wlan2 的同口转发需要显式放行。
+（现在它排在 `AHCTL_FWD` 最前、但整个钩子在 `AH_PAUSE/AH_CLIENTS` 锚点之后——不会绕过客户端管控。
+PREROUTING 中 `AHCTL_PFWD` 在 DNS 劫持之后，53 端口仍归 DNS。）
 
-实际下发过的规则会记录在 `/data/local/tmp/ah_portfwd.applied`，**删除时按记录清理**，
-改配置或热点重启都不会残留。
+**旧版**的规则记录在 `/data/local/tmp/ah_portfwd.applied`（无注释规则）；`netctl.sh cleanup-legacy`
+会按该文件精确清掉旧规则并删除它（文件已丢则无法识别旧无注释规则）。新状态只在
+`ah_state/portfwd.json`（`want/iface/rules`；`want=0`/缺文件 = 无规则）。
 
 ## 3. 使用统计
 

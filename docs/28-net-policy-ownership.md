@@ -39,25 +39,32 @@
 | `nat PREROUTING` → `AHCTL_DNS_TOP` | DNS 兜底顶层（→ 5354，插在最前） | **netctl** | 内核 |
 | `nat PREROUTING` → `AHCTL_DNS` | 常规 53 劫持（→ 5353 代理 / 隧道 DNS / 5354） | **netctl** | 内核 |
 | `mangle FORWARD` → `AHCTL_MANGLE` | 客户端→sb0 SYN 的 MSS clamp（1300） | **netctl** | 内核 |
+| `nat PREROUTING` → `AHCTL_VIP_PRE` | VIP 固定入口 DNAT（`! -s <target> -d <vip> -i <ifc>`，**最优先，先于 DNS**） | **netctl**（意图 `vip.json` ← `vipmap.sh`） | 内核；stabilityd vip 探针认 `ahctl-vip` |
+| `nat OUTPUT` → `AHCTL_VIP_OUT` | 手机自身发往 VIP 的 DNAT | **netctl**（同上） | 内核 |
+| `nat POSTROUTING` → `AHCTL_VIP_POST` | VIP 回程 SNAT（conntrack DNAT） | **netctl**（同上） | 内核 |
+| `nat PREROUTING` → `AHCTL_PFWD` | 端口转发 DNAT（在 `AHCTL_DNS` 之后，53 仍归 DNS） | **netctl**（意图 `portfwd.json` ← `portfwd.sh`） | 内核 |
+| `filter AHCTL_FWD` 最前 → portfwd ACCEPT | `-i ifc -o ifc -d dip --dport dp -j ACCEPT`（仍在 AH_PAUSE/AH_CLIENTS 锚点之后） | **netctl**（意图 `portfwd.json`） | 内核 |
 
 **旧版本写过的规则**（`--comment autohs-vpn` / `--comment tunshare` / `--comment ahs-dns-fb` /
 无注释的 netmon 53 DNAT / 旧 20400·20450·20500·12500·12550 ip rule / table 2001）由
 `netctl.sh cleanup-legacy` 一次性清掉；首次切换时执行一次（见 §8 部署）。
 
-### 1.2 功能模块自己的链/规则（netctl 不碰；独立资源，不共享 pref）
+### 1.2 仍由功能 owner 写的独立资源（netctl 不碰；不共享受管 pref / AHCTL 链）
 
 | 资源 | 写入者 | 说明 |
 | :--- | :--- | :--- |
 | `AH_CLIENTS` / `AH_PAUSE` / `AH_PORTAL`、`FORWARD`/`INPUT` 的 `-j AH_*` 钩子、`nat PREROUTING -j AH_PORTAL` | `tools/clients.sh` | 客户端白名单/封禁/门户。**顺序契约**：`AH_PAUSE`/`AH_CLIENTS` 必须在 netctl 的 `AHCTL_FWD` **之前**（netctl 的钩子插在头部锚点之后；若系统重建后重插，会重新计算锚点位置） |
-| `ah-vip`（`nat PREROUTING/OUTPUT/POSTROUTING` 注释 `--comment ah-vip`） | `tools/vipmap.sh` | VIP 固定入口 DNAT/SNAT；与 DNS 53 不重叠 |
-| 端口转发：`nat PREROUTING -p <proto> --dport <listen>` + `FORWARD -i X -o X` | `tools/portfwd.sh` | 独立功能；**注意**：若监听端口是 53 会与 DNS 劫持语义冲突（未支持） |
 | `TERMUX_SSHD` 放行 | `daemon.sh ensure_firewall` / `tools/forceap.sh` | 只改 TERMUX_SSHD 链 |
 | `ndc tether dns set/clear` | `tools/dhcpdns.sh` | DHCP option6 下发（非 iptables） |
 | 别名地址 / `local_network` 表路由 | `daemon.sh apply_alias` / `forceap.sh` | 不是 netctl 的 2001 表/受管 pref |
+| `AH_DIY_FWD` / `AH_DIY_NAT` + `local_network` + `TERMUX_SSHD` | `tools/diy.sh` | **人工应急 AP 模式**（system_server 挂了时用；不接 daemon；不写 AHCTL/受管 pref/table 2001） |
+| `uninstall.sh` 的旧版回退（仅 netctl 缺失时删 20450/12550/table 2001） | `uninstall.sh` | 正常路径走 `netctl.sh flush` |
 
 > 这一层是本次整改的**边界**：它们不写受管 pref / AHCTL 链，所以不会与 netctl 抢同一资源。
-> 后续若继续收口（把 clients/vipmap/portfwd 也变成 netctl 的 declarative rule 组），
-> 只需在 netctl 加 builder + ownership 测试，不改变其它组件的 intent 接口。见 §9。
+> **2026-12-17 第二轮**：`vipmap.sh` / `portfwd.sh` 已收编为 netctl 的 declarative 功能组（`vip.json` /
+> `portfwd.json` 意图，`AHCTL_VIP_*` / `AHCTL_PFWD` 链，注释 `ahctl-vip` / `ahctl-pfwd`）；`clients.sh`、
+> `daemon/forceap` 的 `TERMUX_SSHD` 与 `local_network`、`diy.sh` 仍按上表保留为外部 owner。
+> `tests/test_ownership.sh` 对"只剩 7 个允许写内核的脚本"和"netctl 不碰外部链/表"做静态门禁（见 docs/30 §6）。
 
 ### 1.3 只读 / 触发者
 
@@ -67,9 +74,10 @@
 | `tools/netwatch.sh` | `ip monitor link` 事件到来时只调用 `netctl reconcile --force`（不再撤规则） |
 | `tools/supervisor.sh` | 只管道进程生命周期；不写网络规则 |
 
-静态回归（`tools/smoke.sh`）会 grep：`vpnshare.sh / tunshare.sh / tools/stabilityd.sh / tools/netmon.sh / tools/netwatch.sh`
+静态回归（`tools/smoke.sh`，按命令段判断，管道后的 `grep -F` 不算）会 grep：
+`vpnshare.sh / tunshare.sh / tools/stabilityd.sh / tools/netmon.sh / tools/netwatch.sh / tools/vipmap.sh / tools/portfwd.sh`
 里不得出现 `iptables|ip6tables` 的 **A/I/D/F/N/X** 操作、`ip rule add|del`、以及 `ip route replace|flush|add|del ... table 2001`。
-（`tools/stabilityd.sh` 还保留 `iptables -t nat -S PREROUTING` 只读检查 VIP；`netmon` 无 iptables 引用。）
+`tests/test_ownership.sh` 再扩大为"writer 白名单 + 外部链/表 fence"（见 docs/30 §6）。
 
 ---
 
@@ -84,6 +92,8 @@
 | `tun.json` | `tunshare.sh` | `ready`、`sb_ok`、`sb_uid`、`phase`、`ts` | `ready=1` 表示 sing-box 在、sb0 在、path gate 通过、应装 20450；`ts` 心跳（>15s 不可信） |
 | `net.json` | `tools/stabilityd.sh` | `fail_open`、`dns_failover`、`fallback_alive`、`fallback_dns`、`vpn`、`path_ok`、`ts` | 决策控制器的唯一快照（§4）。`ts`>15s → netctl 视为失联：保守 fail-open；若 5354 pid 还活着则顶层 DNS 切 5354 |
 | `dns.json` | `tools/netmon.sh` | `proxy_alive`、`addr`、`port` | 5353 代理的实际情况；`ts`>120s 或 alive=0 → 不把 DNS 指到 5353 |
+| `portfwd.json` | `tools/portfwd.sh` | `want`、`iface`、`rules`（`proto:lp>dip:dp;...`） | 端口转发意图；`want=0`/缺文件 → 不生成 `AHCTL_PFWD`/portfwd 放行（见 §2.2） |
+| `vip.json` | `tools/vipmap.sh` | `want`、`mappings`（`ifc|vip|target;...`） | VIP 固定入口意图；地址仍由 vipmap 用 `ip addr` 维护，规则由 netctl 生成 |
 
 `netctl.json` 是 netctl 自己的输出快照（mode / digest / 规则数 / dns_target / last_apply），
 也是 api/smoke 判断「规则是不是 netctl 的期望」的依据。
@@ -198,6 +208,12 @@
 | `dns.json` | `tools/netmon.sh` | `proxy_alive/addr/port/upstream/iface/split_count/state` |
 | `netctl.json` | `tools/netctl.sh` | `status/mode/digest/ip4_rules/ipt_rules/changed/last_change_ts/last_verify_ts/dns_target/fail_open` |
 | `integrity.json` | `tools/manifest.sh` | `ok/expected/actual/missing/changed/extra/checked_ts` |
+| `vip.json` | `tools/vipmap.sh` | `want`、`mappings`（`ifc|vip|target;...`）；地址仍由 vipmap `ip addr` 维护，规则由 netctl 在 `AHCTL_VIP_*` 生成 |
+| `portfwd.json` | `tools/portfwd.sh` | `want`、`iface`、`rules`（`proto:lp>dip:dp;...`）；规则由 netctl 在 `AHCTL_PFWD` / `AHCTL_FWD` 头部生成 |
+
+其它状态：`/data/local/tmp/ah_vip.state`（vipmap 的映射缓存，api/stabilityd 读）、
+`/data/local/tmp/ah_vip.sig`、`ah_vip.miss`、`ah_vip.logkey`（vipmap 日志/丢失确认）；
+`conf/config.schema.tsv` + `tools/config-validate.sh` 是 config 的 schema/校验（113 键，见 docs/30 §3）。
 
 事件：`/data/local/tmp/ah_state/events-YYYY-MM-DD.jsonl`（`{"v":1,"ts":..,"event":"..","detail":".."}`，
 `tools/state.sh state_event`；每天一个文件，保留 2 天，单文件 5000 行封顶）。
@@ -221,9 +237,13 @@ state_events_legacy`（POSIX sh + awk，无 jq/python）。
 - `flock` 单实例；子进程为直接子进程，用 `wait` 回收；崩溃指数退避（1s→60s）；TERM→3s→KILL；
   `restart.sh` 保留 CODEFP 语义（代码没变只重启 daemon；变了/--all 整树重载）。
 - **cpuwatch.sh**：每 2s 采样 `/proc/<pid>/stat` 的 utime+stime，持续 N 次超阈值 → 记 `cpu_high` 事件并按类型处理：
-  我们的 5353/5354 dnsmasq → 请求重启；`tr`/shell 空转 → KILL；系统 `dns_tether` dnsmasq → 按审计 §4.3 的
+  我们的 5353 → 请求 netmon 重启；5354 → 写 `ah_net/dns-cell.cpu-restart` 请求 stabilityd 重启（**stabilityd 有
+  `cell_cpu_request()` handler 时**；只有旧版无 handler 才 TERM→KILL 回退）；`tr`/shell 空转 → 杀掉/请 supervisor 重启；
+  系统 `dns_tether` dnsmasq → 按审计 §4.3 的
   安全路径（停 tether → 等 AP 消失 → 启动 → 等 AP 回来 → 重放 DHCP DNS）；未知进程只记录不杀。
   2026-12-16 现场再次复现系统 `dns_tether` dnsmasq 烧 ~97% CPU（审计时的 22189 → 重启后的 3375）。
+  stabilityd 每轮在 `cell_cpu_guard` 之前消费该请求（pidfile+cmdline 校验，`mv` 原子取走，stale 忽略），
+  事件 `dns_cell_cpu_restart`/`dns_cell_restart`；`sleep_loop` 0.5s 切片让请求 ≤~0.5s 被处理（见 docs/30 §2）。
 
 ---
 
@@ -231,9 +251,13 @@ state_events_legacy`（POSIX sh + awk，无 jq/python）。
 
 `tools/manifest.sh generate <dir>` 在打包暂存区写 `manifest.sha256` + buildId（`module.prop` 的 `buildId=`），
 `verify` 校验当前模块文件并写 `integrity.json`（`ok/expected/actual/missing/changed/extra`）。
-外部见证 `/data/local/tmp/ah_state/manifest.expected` 记录上一次校验通过的 manifest 摘要：
+外部见证首选 `/data/adb/auto_hotspot.manifest.expected`（+ legacy 镜像 `/data/local/tmp/ah_state/manifest.expected`）
+记录上一次校验通过的 manifest 摘要（**2026-12-17 第二轮**：`/data/adb` 不随 `/data/local/tmp` 清理丢失）。
 KernelSU 更新/回滚把整个模块目录换成旧版本时，即便旧版本自带 manifest，也会因摘要与见证不符而 `ok=0`。
-`service.sh` 启动时调用一次；`api.sh integrity` / `api.sh statejson` 可读。详见 `docs/29`。
+`service.sh` 启动时调用一次；`api.sh integrity` / `api.sh statejson` 可读。
+另有独立开机守卫 `/data/adb/service.d/99-auto-hotspot-integrity.sh`（`customize.sh` 安装；不执行模块代码）对比
+`manifest.sha256` 自身摘要与 witness，异常追加 `/data/adb/auto_hotspot.integrity.alert` 并 `log -t ah-integrity`；
+`uninstall.sh` 会清 external/alert/guard/legacy。详见 `docs/30` §4。
 
 ---
 
@@ -257,11 +281,11 @@ KernelSU 更新/回滚把整个模块目录换成旧版本时，即便旧版本�
 
 ## 9. 未做的 / 下一步（诚实清单）
 
-- **clients.sh / vipmap.sh / portfwd.sh 仍是直接 writer**（各自独立的链/规则，不共享 netctl 受管资源）。
-  下一步可在 netctl 里加 declarative feature 组，或至少给 `portfwd.sh` 的裸 `PREROUTING/FORWARD` 规则加 tag。
-- **DNS 栈仍是 5353 代理 + 5354 蜂窝兜底**（没有合成「一个 dnsmasq + 上游 failover」）：本轮的
-  5354 只做「5353 不答对」时的顶层切换；上游 failover 由 dnsmasq 的多 `--server` / 探针间接实现。
-- 控制面仍是 shell（Go/Rust 化、netlink 事件、批量轮询优化留待后续）；本次已把 netctl 的期望计算
-  收敛为单处，并把 net.* 的轮询开销降了一截（`nl_refresh` 缓存一次 ip 快照）。
-- 配置 schema 化（校验/默认值/文档一条链）未做；`config.conf` 仍是 shell source + 各脚本 `: "${X:=}"`。
-- `docs/27` 的 P2「日志 512KB 环形 → JSONL 24h」：事件已 JSONL（保留 2 天）；主日志仍是 512KB 环形。
+> **2026-12-17 第二轮后**的现状（完整见 `docs/30`）：
+> ✅ `vipmap.sh`/`portfwd.sh` 已收编 netctl；仍外部 owner 的只有 `clients.sh`（客户端管控链）、
+> `daemon/forceap` 的 `local_network` + `TERMUX_SSHD`、`diy.sh` 人工应急模式；`tests/test_ownership.sh` 守住边界。
+> ✅ config schema（`conf/config.schema.tsv` 113 键 + `tools/config-validate.sh`）；✅ 外部 witness + service.d 守卫；
+> ✅ 5354 cpu-restart 请求；✅ getbeacon/setsoftap 打包；✅ 事件 JSONL 2 天。
+> ❌ 仍未做：**单 dnsmasq + 上游 failover**（5353 代理 + 5354 应急兜底仍是两个实例；理由/路线见 docs/30 §8.1）、
+> **控制面 Go/Rust + netlink 事件**（仍 shell 轮询；netwatch 已事件触发）、**主日志归档/JSONL**（仍 512KB 环形）、
+> **WebUI schema 同步**（webui/src/lib/schema.js 仍 76 键）。
