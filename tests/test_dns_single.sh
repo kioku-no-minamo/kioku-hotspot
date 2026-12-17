@@ -244,101 +244,113 @@ LAST_DNS_OK_LOG=0
 DNS_PROBE_NAME=one.one.one.one
 ALIAS=192.168.1.1
 DNS_HINT_AFTER=1
-DNS_RESTART_AFTER=1
+DNS_RESTART_AFTER=2
 DNS_RESTART_COOLDOWN=30
 DNS_FO_DEBOUNCE=3
-DNS_FALLBACK_AFTER=2
+DNS_FALLBACK_AFTER=3
 DNS_FALLBACK_TTL=120
 DNS_FALLBACK=223.5.5.5
 DNS_ANSWER="1.1.1.1 1.0.0.1"
 NETMON_DIR="$WORK/stab-net"
 mkdir -p "$NETMON_DIR"; printf '7777\n' > "$NETMON_DIR/dns.pid"
 DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
+DNS_WATCH_RESTART="$NETMON_DIR/dns.watch_restart"
 export NETMON_DIR
 
-# 首次彻底失败：hint=1、pending=1（由主循环在 net.json 写完后只重启一次）、冷却起点
+# ---- 1.80：非 T 失败 2-strike（fail1 只 hint；fail2 才重启，若过冷却）----
+# 首次失败：hint=1、不重启（DNS_RESTART_AFTER=2）、不发 restart 事件
 dns_probe_failed 1000
-t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|1|1|1|1000" "首次失败：hint=1/pending=1/冷却起点=now"
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|1|1|0|0" "fail1：hint=1 / fails=1 / 不重启（2-strike）"
 has "$(cat "$EV_LOG")" "dns_probe_fail|one.one.one.one" "发 dns_probe_fail 事件"
 has "$(cat "$EV_LOG")" "dns_probe_fallback|one.one.one.one" "发 dns_probe_fallback（dns_hint 诊断）事件"
-has "$(cat "$EV_LOG")" "dns_probe_restart|one.one.one.one" "发 dns_probe_restart 事件"
-has "$(cat "$EV_LOG")" "restart netmon dnsmasq (owner: netmon)" "失败日志明确 owner=netmon"
-has "$(cat "$EV_LOG")" "dns_hint=1 (diagnostic only" "日志说明 hint 仅诊断、不再切顶层"
-
-# 第 2 次失败（冷却期内）：普通重启仍被冷却挡住，但达到 DNS_FALLBACK_AFTER=2 →
-# 健康驱动上游 failover：写 dns.force_fb(now+120) 并强制排一次重启（换主上游 223.5.5.5）。
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "0" "fail1 不发 dns_probe_restart 事件"
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null || true)" "" "fail1 不写 force_fb"
+# 第 2 次连续失败（过冷却）：重启同主上游；fails=2 < DNS_FALLBACK_AFTER=3 → 不切 force_fb
 DNS_RESTART_PENDING=0
 dns_probe_failed 1002
-t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1002" "第 2 次失败：写 force_fb 并强制排重启（绕过 30s 冷却）"
-t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "1122" "dns.force_fb = now+TTL(120)"
-has "$(cat "$EV_LOG")" "dns_upstream_fallback|ttl=120" "发 dns_upstream_fallback 事件"
-has "$(cat "$EV_LOG")" "upstream failover to 223.5.5.5" "日志记录上游 failover"
-t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "冷却期内 dns_probe_restart 仍只有 1 次（fallback 走独立路径）"
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1002" "fail2：过冷却 → 请求重启 5353"
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null || true)" "" "fail2 不切 force_fb（2<3）"
+has "$(cat "$EV_LOG")" "restart netmon dnsmasq (owner: netmon)" "失败日志明确 owner=netmon"
+has "$(cat "$EV_LOG")" "dns_hint=1 (diagnostic only" "日志说明 hint 仅诊断、不再切顶层"
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "fail2 发 dns_probe_restart"
 t_eq "$(grep -c 'dns_probe_fail|' "$EV_LOG")" "1" "dns_probe_fail 只在首次失败发一次（不刷屏）"
 
-# force_fb 未过期时第 3 次失败：不重复写/不重复重启
+# 重启后宽限（1.80：grace 内任何失败都不计数/不 fallback/不重启；fails 不清零）
+DNS_GRACE_UNTIL=1007
 DNS_RESTART_PENDING=0
-dns_probe_failed 1003
-t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "3|0|1002" "force_fb 生效期间：不再重复 fallback/重启"
+dns_probe_failed 1004
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|2|0|1002" "宽限期内失败：不计数/不重启/状态不变"
+has "$(cat "$EV_LOG")" "post-restart grace" "宽限期日志"
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "宽限期失败不发 restart"
+# 宽限期后（1008）失败：fails=2→3，冷却未到 → fallback 生效 + 强制重启（切 223.5.5.5）
+dns_probe_failed 1008
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "3|1|1008" "宽限后首败（fails=3）→ force_fb + 强制重启"
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "1128" "dns.force_fb = now+TTL(120)"
+has "$(cat "$EV_LOG")" "dns_upstream_fallback|ttl=120" "发 dns_upstream_fallback 事件"
+has "$(cat "$EV_LOG")" "upstream failover to 223.5.5.5" "日志记录上游 failover"
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "fallback 重启不算新的 dns_probe_restart 事件"
+# force_fb 生效期间再失败（冷却内）：不重复写/不重启
+DNS_RESTART_PENDING=0
+dns_probe_failed 1010
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "4|0|1008" "force_fb 生效 + 冷却内：不再重启/不重写"
 t_eq "$(grep -c 'dns_upstream_fallback|' "$EV_LOG")" "1" "dns_upstream_fallback 只写一次"
-
-# 冷却到期（距 LAST=1002 已 31s）：允许再次重启（force_fb 仍有效，不重写）
+# 冷却到期（距 LAST=1008 已 32s）：再次重启（force_fb 仍生效，不重写）
 DNS_RESTART_PENDING=0
-dns_probe_failed 1033
-t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "4|1|1033" "冷却到期（31s>=30s）：再次请求重启"
+dns_probe_failed 1040
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "5|1|1040" "冷却到期（32s>=30s）：再次请求重启"
 t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "2" "第二次 dns_probe_restart"
-
 # force_fb 过期后的失败：重新写新 expiry
 DNS_RESTART_PENDING=0
 dns_probe_failed 1200
-DNS_RESTART_PENDING=0
-dns_probe_failed 1202
 t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "1320" "force_fb 过期后重写 now+TTL（1200+120）"
 t_eq "$(grep -c 'dns_upstream_fallback|' "$EV_LOG")" "2" "第二次 dns_upstream_fallback"
 
 # 成功：清 hint/fail、发 ok、日志带新 pid
-DNS_RESTART_PENDING=0
+DNS_RESTART_PENDING=0; DNS_GRACE_UNTIL=0
 DNS_ANSWER="1.1.1.1 1.0.0.1"
-dns_probe_succeeded 1033
+dns_probe_succeeded 1202
 t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT" "ok|0|0" "成功后清 dns_probe/dns_fails/dns_hint"
 has "$(cat "$EV_LOG")" "dns_probe_ok|1.1.1.1 1.0.0.1" "发 dns_probe_ok 事件"
 has "$(cat "$EV_LOG")" "pid=7777" "恢复日志记录新 5353 pid"
-dns_probe_succeeded 1034
+dns_probe_succeeded 1203
 t_eq "$(grep -c 'dns_probe_ok|' "$EV_LOG")" "1" "已恢复后成功不再重复发 dns_probe_ok"
 
-# 重启后宽限（1.79）：冷缓存首查可能 >1s → 宽限期内首次失败不计数、不 fallback、不重启
+# 宽限期边界：grace 内即使 fails=0 也忽略；宽限后 fail1 只计数（不重启）
 DNS_RESTART_GRACE=5
-DNS_GRACE_UNTIL=1005; DNS_PROBE_FAILS=0; DNS_PROBE_STATE=ok; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=1000
-dns_probe_failed 1002
-t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "ok|0|0|1000" "宽限期内首次失败：不计数/不重启/状态不变"
-has "$(cat "$EV_LOG")" "post-restart grace" "宽限期日志"
-t_eq "$(grep -c 'dns_probe_fail|' "$EV_LOG")" "1" "宽限期失败不发 dns_probe_fail 事件"
-dns_probe_failed 1006
-t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS" "fail|1" "宽限期过后（6s>5s）才计数失败"
-DNS_GRACE_UNTIL=0; DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0
+DNS_GRACE_UNTIL=2005; DNS_PROBE_FAILS=0; DNS_PROBE_STATE=ok; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=2000
+dns_probe_failed 2002
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "ok|0|0|2000" "宽限期内首次失败：不计数/不重启/状态不变"
+dns_probe_failed 2006
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "fail|1|0" "宽限过后首败：只计数（fail1 不重启）"
+DNS_GRACE_UNTIL=0; DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=0
 
-# 5353 被 SIGSTOP 冻结（/proc state T）：无视 30s 冷却立即重启（1.79 冻结恢复 ≤5s 的关键）
+# 看门狗重启进行中（<4s 标记）：主循环探针失败忽略（不计数）
+_now_real=$(date +%s); printf '%s\n' "$_now_real" > "$DNS_WATCH_RESTART"
+dns_probe_failed "$_now_real"
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "ok|0|0" "看门狗标记 <4s：探针失败被忽略（不计数）"
+has "$(cat "$EV_LOG")" "watchdog restart in progress" "看门狗重启中忽略日志"
+rm -f "$DNS_WATCH_RESTART"
+
+# 5353 被 SIGSTOP 冻结（/proc state T）：无视 2-strike/30s 冷却立即重启
 PROC="$WORK/fakeproc"; mkdir -p "$PROC/424242"
 printf '424242 (dnsmasq) T 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
 printf '424242\n' > "$NETMON_DIR/dns.pid"
 DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
 dns_probe_failed 1000000000
-t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|1|1000000000" "state T（SIGSTOP）→ 无视 30s 冷却立即 pending=1"
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|1|1000000000" "state T（SIGSTOP）→ 无视 2-strike/30s 冷却立即 pending=1"
 has "$(cat "$EV_LOG")" "process stopped/T" "日志说明 stopped/T 冷却绕过"
 # T 冻结即使 fails>=2 也不切 force_fb（重启同主上游即可；换 223.5.5.5 只会多一次重启）
-printf '424242 (dnsmasq) T 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
 FF_BEFORE=$(cat "$DNS_FORCE_FB" 2>/dev/null)
 DNS_PROBE_FAILS=1; DNS_PROBE_STATE=fail; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
 dns_probe_failed 1000000020
 t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "2|1" "T 冻结：fails=2 仍立即 pending（冷却绕过）"
 t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "$FF_BEFORE" "T 冻结不写 dns.force_fb（不误切 223.5.5.5）"
-# state S（进程活着但可能挂）：冷却仍生效（原行为不变）
+# state S（进程活着但可能挂）：普通 2-strike/冷却仍生效
 printf '424242 (dnsmasq) S 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
 DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
 dns_probe_failed 1000000001
-t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|0|999999999" "state S：冷却期内不重启（原行为不变）"
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|0|999999999" "state S：fail1 不重启（2-strike）"
 printf '7777\n' > "$NETMON_DIR/dns.pid"; PROC="$WORK/noproc"
-
 # fail_open 0↔1：换上游重启，3s 去抖（独立于探针冷却）
 DNS_RESTART_PENDING=0
 dns_failopen_switch 1 2000; rc=$?
@@ -440,18 +452,32 @@ has "$STAB_SRC" "process stopped/T) → immediate restart (cooldown bypass" "sto
 has "$STAB_SRC" 'DNS_RESTART_GRACE=${DNS_RESTART_GRACE:-5}' "重启后 5s 探针宽限（冷缓存首查 >1s 不误切 force_fb）"
 has "$STAB_SRC" 'post-restart grace' "宽限期忽略首次失败日志"
 has "$STAB_SRC" 'DNS_GRACE_UNTIL=$((now + DNS_RESTART_GRACE))' "重启时设 grace deadline"
-has "$STAB_SRC" 'DNS_PROBE_FAILS=0     # 重启后重新计数' "重启后失败计数清零"
-has "$STAB_SRC" 'sleep 0.3 2>/dev/null || sleep 1' "宽限期内失败等 0.3s 内联重试（比下一轮 1s 快）"
+lacks "$STAB_SRC" 'DNS_PROBE_FAILS=0     # 重启后重新计数' "重启不再清零 fails（宽限后首败可触发 force_fb）"
+has "$STAB_SRC" '1.80：**不清零 DNS_PROBE_FAILS**' "注释说明不清零原因"
+has "$STAB_SRC" 'for _attempt in 1 2; do' "1.80 非 T 失败先 0.3s 复检一次（2 attempts）"
+has "$STAB_SRC" '[ "$_attempt" = 1 ] && { sleep 0.3 2>/dev/null || sleep 1; }' "首次失败后 sleep 0.3s 复检"
+has "$STAB_SRC" 'if [ "$now" -lt "$DNS_GRACE_UNTIL" ]; then' "grace 内任何失败都忽略（不再要求 fails=0）"
 has "$STAB_SRC" 'dns_stop_watch_loop()' "独立 5353 冻结看门狗函数（不阻塞于 VPN curl）"
 has "$STAB_SRC" 'dns_stop_watch_loop &' "启动后台冻结看门狗"
 has "$STAB_SRC" 'DNS_WATCH_PID=$!' "记录看门狗 pid（trap 清理）"
 has "$STAB_SRC" 'dns.watch_restart' "看门狗写 dns.watch_restart 标记，主循环避免重复重启"
 has "$STAB_SRC" 'if [ $((now - _wr)) -lt 4 ]; then' "主循环看到看门狗标记（<4s）只设 grace 不重复排重启"
-has "$STAB_SRC" 'state=T → netmon dns restart (independent of main-loop probes)' "看门狗触发日志"
-has "$STAB_SRC" '[ "$DNS_PROBE_FAILS" = 0 ] && [ "$now" -lt "${DNS_GRACE_UNTIL:-0}" ]' "仅宽限期 & fails=0 才内联重试"
+has "$STAB_SRC" 'dns_watch_trigger()' "看门狗统一触发函数（T 与 S 挂死共用）"
+has "$STAB_SRC" 'state=T' "看门狗 T 触发原因"
+has "$STAB_SRC" 'recvq=${q}B/${hi}checks (S-hang?)' "看门狗 S 挂死触发原因（Recv-Q）"
+has "$STAB_SRC" 'dns_udp_recvq()' "dns_udp_recvq：读 5353 UDP Recv-Q"
+has "$STAB_SRC" 'DNS_WATCH_Q_BYTES=${DNS_WATCH_Q_BYTES:-512}' "Recv-Q 阈值默认 512B"
+has "$STAB_SRC" 'DNS_WATCH_Q_CHECKS=${DNS_WATCH_Q_CHECKS:-4}' "Recv-Q 连续 4 次（0.5s×4≈2s）"
+has "$STAB_SRC" 'hi=$((hi + 1))' "Recv-Q 持续高计数"
+has "$STAB_SRC" 'dns_tether_running()' "看门狗检测系统 dns_tether 重生"
+has "$STAB_SRC" 'dnsstop-watch: system dns_tether reappeared → dhcpdns ensure' "tether guard 日志"
+has "$STAB_SRC" 'DNS_TETHER_GUARD_EVERY=${DNS_TETHER_GUARD_EVERY:-8}' "tether guard 每 ~2s"
+has "$STAB_SRC" 'timeout 15 sh "$MODDIR/tools/dhcpdns.sh" ensure' "tether guard 调 dhcpdns ensure（先写 DHCP DNS 再停）"
+has "$STAB_SRC" '[ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ]' "tether guard 仅在 NETMON_DNS=1 时生效（关闭代理不碰 tether）"
 has "$STAB_SRC" 'if [ "$DNS_PROC_STOPPED" = 1 ]; then' "主循环在 VPN 探针前处理 T 冻结（避免 curl 拖延重启）"
 has "$STAB_SRC" '      PROBE_TS=$now' "T 冻结时把本轮 VPN 探针推迟（不挡立即重启）"
 has "$STAB_SRC" 'if [ "$DNS_PROBE_FAILS" -ge "$DNS_FALLBACK_AFTER" ] && [ "$_stopped" != 1 ]; then' "T 冻结不触发 force_fb"
+has "$STAB_SRC" 'if [ "$_stopped" = 1 ] || { [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; }; then' "T 冻结无视 2-strike/冷却；普通失败需 ≥2 次且过冷却"
 has "$STAB_SRC" 'elif [ -n "$DNS_PROBE_RAW" ] && dns_probe_once 5353 "+tcp"' "UDP 超时不再白等 TCP（仅答错才试 +tcp）"
 has "$STAB_SRC" '[ "$DNS_PROBE_EVERY" -le 1 ] && _loop_sleep=1' "DNS 探针 1s 时健康拍也 1s 循环"
 has "$STAB_SRC" 'sleep_loop "$_loop_sleep"' "主循环使用 _loop_sleep"
@@ -490,9 +516,41 @@ dns_probe_once 5353; rc=$?
 t_ne "$rc" "0" "rc=0 但答错（投毒 IP）→ 失败"
 t_eq "$DNS_PROBE_RAW" "157.240.7.20" "答错（rc=0）→ DNS_PROBE_RAW 非空（主循环会再试 +tcp）"
 
-# 配置默认：首次失败即重启（schema/example 与脚本默认一致）
-has "$(cat "$ROOT/config.conf.example")" "DNS_RESTART_AFTER=1" "config.conf.example DNS_RESTART_AFTER=1"
-has "$(awk -F '\t' '$1 == "DNS_RESTART_AFTER" { print $1 "=" $4 }' "$ROOT/conf/config.schema.tsv")" "DNS_RESTART_AFTER=1" "schema DNS_RESTART_AFTER 默认 1"
-has "$STAB_SRC" 'DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-1}' "stabilityd 默认 DNS_RESTART_AFTER=1"
+# 配置默认（1.80）：非 T 连续 2 次失败才重启；fallback 3 次
+has "$(cat "$ROOT/config.conf.example")" "DNS_RESTART_AFTER=2" "config.conf.example DNS_RESTART_AFTER=2"
+has "$(awk -F '\t' '$1 == "DNS_RESTART_AFTER" { print $1 "=" $4 }' "$ROOT/conf/config.schema.tsv")" "DNS_RESTART_AFTER=2" "schema DNS_RESTART_AFTER 默认 2"
+has "$STAB_SRC" 'DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-2}' "stabilityd 默认 DNS_RESTART_AFTER=2"
+has "$STAB_SRC" 'DNS_FALLBACK_AFTER=${DNS_FALLBACK_AFTER:-3}' "stabilityd 默认 DNS_FALLBACK_AFTER=3（2 次重启后仍失败才切上游）"
+
+# ---- 8. S 挂死 Recv-Q 助手 & tether 重生检测（假 ss / 假 /proc）----
+echo "== 8. dns_udp_recvq / dns_tether_running =="
+eval "$(fn "$STAB" dns_udp_recvq)"
+eval "$(fn "$STAB" dns_tether_running)"
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/ss" <<'EOF'
+#!/bin/sh
+cat <<'SS'
+Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+UNCONN 0 0 0.0.0.0:5353 0.0.0.0:*
+UNCONN 1024 0 192.168.1.1:5353 0.0.0.0:* users:(("dnsmasq",pid=123,fd=5))
+SS
+EOF
+chmod +x "$WORK/fakebin/ss"
+_oldpath="$PATH"; PATH="$WORK/fakebin:$PATH"
+t_eq "$(dns_udp_recvq)" "1024" "dns_udp_recvq 从 ss -lun 取 192.168.1.1:5353 的 Recv-Q"
+cat > "$WORK/fakebin/ss" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'UNCONN 0 0 192.168.1.1:5353 0.0.0.0:*'
+EOF
+t_eq "$(dns_udp_recvq)" "0" "Recv-Q 0 → 返回 0"
+PATH="$_oldpath"
+# tether 重生检测：只认 dnsmasq --user dns_tether / --listen-mark
+PROC="$WORK/tproc"; mkdir -p "$PROC/501" "$PROC/503"
+printf '%s\n' '/system/bin/dnsmasq --no-daemon --port=5353 --user=root ' > "$PROC/501/cmdline"
+printf '%s\n' '/system/bin/sleep 100 ' > "$PROC/503/cmdline"
+t_ne "$(dns_tether_running; echo $?)" "0" "只有 5353/root 时 dns_tether_running 为假"
+mkdir -p "$PROC/502"; printf '%s\n' '/system/bin/dnsmasq --listen-mark 0xf0063 ' > "$PROC/502/cmdline"
+t_eq "$(dns_tether_running; echo $?)" "0" "--listen-mark 形状 → dns_tether_running 为真"
+PROC="$WORK/noproc"
 
 t_summary

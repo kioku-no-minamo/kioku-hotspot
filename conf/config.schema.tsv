@@ -117,7 +117,7 @@ SB_FAILOPEN_DELAY	int	0..86400	10	1	0	VPN down 后延迟多久 fail-open（秒�
 DNS_PROBE_EVERY	int	1..86400	1	1	0	DNS 主动探针间隔（秒；1.79 默认 1s，配合 1s 主循环让冻结恢复 ≤5s）
 DNS_PROBE_NAME	host	-	one.one.one.one	1	0	DNS 探针查询的域名
 DNS_PROBE_EXPECT	ipv4list	-	1.1.1.1 1.0.0.1	1	0	探针期望的 A 记录（空格分隔）
-DNS_RESTART_AFTER	int	1..1000	1	1	0	连续失败几次请 netmon 重启 5353（1=首次彻底失败即重启）
+DNS_RESTART_AFTER	int	1..1000	2	1	0	连续失败几次重启 5353（非 T；每次失败先 0.3s 复检；默认 2；T 冻结仍立即）
 DNS_HINT_AFTER	int	1..1000	1	1	0	连续失败几次置 dns_hint/dns_failover 诊断位（不再切顶层 DNAT）
 DNS_RESTART_COOLDOWN	int	0..86400	30	1	0	重启 5353 的冷却秒数
 PATH_PROBE_EVERY	int	1..86400	3	1	0	客户端路径探针间隔（秒）

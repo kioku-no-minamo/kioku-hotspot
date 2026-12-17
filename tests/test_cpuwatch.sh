@@ -193,8 +193,15 @@ t_contains "cooldown=300" "$OUT" "dns5353 默认冷却 300s（≥180）"
 OUT=$(CPU_COOLDOWN=60 sh "$CPUWATCH" decide dns5353)
 t_contains "cooldown=180" "$OUT" "CPU_COOLDOWN 小于 180 时 dns 类仍至少 180s"
 OUT=$(sh "$CPUWATCH" decide dns_tether)
-t_contains "action=tether_restart" "$OUT" "dns_tether 动作是 tether 重建（不 kill dnsmasq）"
+t_contains "action=tether_stop" "$OUT" "dns_tether 动作是 dhcpdns ensure 停掉（1.80 退役旧 tether 重建）"
 t_contains "cooldown=900" "$OUT" "dns_tether 默认冷却 900s"
+# 1.80：旧 tether.sh stop/start 路径必须已退役；自旋 → dhcpdns ensure（先写 DHCP DNS 再停）
+CPUW_SRC=$(cat "$CPUWATCH")
+t_contains 'dhcpdns.sh" ensure' "$CPUW_SRC" "act_dns_tether 调 dhcpdns ensure"
+t_not_contains '/data/local/tmp/tether.sh stop' "$CPUW_SRC" "不再调用 tether.sh stop（不掉 AP）"
+t_not_contains 'tether_record_attempt' "$CPUW_SRC" "旧 tether 重建计数/锁已移除"
+t_contains 'action=tether_stop' "$CPUW_SRC" "cpu_recover_start 事件 action=tether_stop"
+t_contains 'no tether restart' "$CPUW_SRC" "日志明确不再 tether 重启"
 OUT=$(CPU_COOLDOWN=1200 sh "$CPUWATCH" decide dns_tether)
 t_contains "cooldown=1200" "$OUT" "CPU_COOLDOWN 更大时 dns_tether 用更大的值"
 OUT=$(sh "$CPUWATCH" decide dns5354)

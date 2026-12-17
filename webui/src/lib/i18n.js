@@ -683,9 +683,9 @@ Object.assign(DICT, {
     ['Expected A records of the probe (space-separated); a reply outside this list counts as a failure.',
      'プローブが期待する A レコード（空白区切り）。この一覧にない応答は失敗とみなします。'],
   '重启 5353 的失败次数': ['Failures before restarting 5353', '5353 再起動までの失敗回数'],
-  '连续失败几次请 netmon 重启 5353（1 = 首次彻底失败即重启）。':
-    ['Consecutive failures before asking netmon to restart 5353 (1 = restart right after the first hard failure).',
-     '何回連続で失敗したら netmon に 5353 の再起動を依頼するか（1＝最初の完全な失敗で即再起動）。'],
+  '连续失败几次请 netmon 重启 5353（默认 2；每次失败先 0.3s 复检；T 冻结仍立即）。':
+    ['Consecutive failures before asking netmon to restart 5353 (default 2; each failure is rechecked after 0.3s; T-state freeze still restarts immediately).',
+     '何回連続で失敗したら netmon に 5353 の再起動を依頼するか（既定 2。各失敗は 0.3 秒後に再確認。T 状態の凍結は引き続き即再起動）。'],
   '置 DNS 降级诊断的失败次数': ['Failures before DNS degradation diagnostics', 'DNS 劣化診断を立てる失敗回数'],
   '连续失败几次置 dns_hint / dns_failover 诊断位（不再切顶层 DNAT）。':
     ['Consecutive failures before setting the dns_hint / dns_failover diagnostic bits (top-level DNAT is no longer switched).',

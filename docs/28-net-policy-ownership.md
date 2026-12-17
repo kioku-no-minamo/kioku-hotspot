@@ -12,6 +12,9 @@
 > 系统 **`dns_tether` 已停**（`tools/dhcpdns.sh ensure`：tether 活着时先 `ndc tether dns set` 写 DHCP DNS，再 TERM/KILL；
 > 之后不再调 ndc；`NETMON_DNS=0` 时保留）；WebUI schema 文案 i18n 补齐；`ah-netd` 日志本地时区。详见 [docs/32](32-round4-2026-12-17.md)。
 >
+> **2026-12-17 第五轮（1.80）**：DNS 非 T 探针 2-strike + 0.3s 复检（T 仍立即）；看门狗加 Recv-Q ≥512B×4 的 S 挂死检测；
+> cpuwatch 的 dns_tether 旧 stop/start 退役（改 dhcpdns ensure；看门狗 2s tether guard）；CI 三 job。详见 [docs/33](33-round5-2026-12-17.md)。
+>
 > 下文 §1/§2/§4 的 DNS 顶层描述是 1.77 时的设计，
 > 最新以 [docs/31 §1](31-round3-2026-12-17.md) 为准（其余矩阵/状态契约仍有效）。
 >

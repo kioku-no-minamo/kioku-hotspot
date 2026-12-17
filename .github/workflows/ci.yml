@@ -1,12 +1,20 @@
 name: ci
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   shell:
+    name: shell tests + static gates
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,5 +30,103 @@ jobs:
             esac
           done
 
-      - name: Offline shell tests
+      - name: Offline shell tests (17 files, ~1290 assertions)
         run: sh tests/run.sh
+
+      # 离线 smoke 在 CI runner 上必然缺 /system/bin/iptables 与 /system/bin/ip 两项
+      # （设备运行时依赖）；只允许这 2 项失败，其余任何失败都算回归。
+      - name: Offline smoke (only the 2 missing /system binaries allowed)
+        run: |
+          set +e
+          out=$(sh tools/smoke.sh --root . 2>&1)
+          rc=$?
+          set -e
+          printf '%s\n' "$out" | tail -n 25
+          test "$rc" -eq 1
+          fails=$(printf '%s\n' "$out" | grep -c '^  ✗' || true)
+          test "$fails" -eq 2
+          printf '%s\n' "$out" | grep -q '缺 /system/bin/iptables'
+          printf '%s\n' "$out" | grep -q '缺 /system/bin/ip'
+
+  go:
+    name: ah-netd (go vet / test / build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: gofmt
+        working-directory: src/ahnetd
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        working-directory: src/ahnetd
+        run: go vet ./...
+
+      # Linux runner 会跑全部 13 个测试（3 个 Linux-only 用例在 Windows 本机是 skip）。
+      - name: go test
+        working-directory: src/ahnetd
+        run: go test -count=1 -v ./...
+
+      - name: Build arm64 static binary (same as shipped bin/ah-netd)
+        run: |
+          GO="$(command -v go)" sh tools/build-netd.sh
+          file bin/ah-netd
+          readelf -h bin/ah-netd | grep -q 'AArch64'
+          if readelf -l bin/ah-netd | grep -q 'INTERP'; then
+            echo "unexpected dynamic interpreter in bin/ah-netd"
+            exit 1
+          fi
+
+      - name: Host build + --version
+        run: |
+          GO="$(command -v go)" sh tools/build-netd.sh --host
+          test -x out/ah-netd.host
+          out/ah-netd.host --version
+
+  webui:
+    name: webui (schema + i18n + build + smoke)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Schema matches conf/config.schema.tsv (113 keys)
+        run: npm run check:schema
+
+      - name: i18n coverage (schema labels / hints / sections / units)
+        run: npm run check:i18n
+
+      - name: Build into webroot/
+        run: npm run build:mod
+
+      - name: Verify webroot references the built asset
+        run: |
+          test -f ../webroot/index.html
+          grep -q 'assets/index-' ../webroot/index.html
+          for a in $(grep -o 'assets/[^"]*' ../webroot/index.html | sort -u); do
+            test -f "../webroot/$a"
+          done
+
+      - name: webui smoke (happy-dom)
+        run: node smoke.mjs

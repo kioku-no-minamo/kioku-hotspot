@@ -2,7 +2,7 @@
 
 > **2026-12-17 起**：本文是 1.74 时期的历史交接。架构已按 [docs/27](docs/27-architecture-audit-2026-12-16.md) 整改，
 > 当前架构/状态/操作以 [docs/28](docs/28-net-policy-ownership.md) 与 [docs/29](docs/29-rectification-2026-12-17.md) 为准
-> （版本 1.79；netctl 单一写入者 + ah_state JSON + supervisor + drill/manifest；第二轮把 VIP/portfwd 也收进 netctl、加 config schema、外部 witness/service.d 守卫、5354 cpu-restart、getbeacon/setsoftap 打包；第三轮收敛单客户端 dnsmasq + 上游 failover（`AHCTL_DNS_TOP` 删除）、Go `ah-netd` netlink 事件守护、主日志 24h 归档、WebUI 113 键 schema；第四轮：独立 5353 T 冻结看门狗（冻结恢复 ≤5s，实测 0.8–2.3s）、停系统 dns_tether（dhcpdns ensure 先写 DHCP DNS 再 kill）、WebUI 文案 i18n 100%、ah-netd 本地时区）。
+> （版本 1.80；netctl 单一写入者 + ah_state JSON + supervisor + drill/manifest；第二轮把 VIP/portfwd 也收进 netctl、加 config schema、外部 witness/service.d 守卫、5354 cpu-restart、getbeacon/setsoftap 打包；第三轮收敛单客户端 dnsmasq + 上游 failover（`AHCTL_DNS_TOP` 删除）、Go `ah-netd` netlink 事件守护、主日志 24h 归档、WebUI 113 键 schema；第四轮：独立 5353 T 冻结看门狗（冻结恢复 ≤5s，实测 0.8–2.3s）、停系统 dns_tether（dhcpdns ensure 先写 DHCP DNS 再 kill）、WebUI 文案 i18n 100%、ah-netd 本地时区；第五轮：非 T 探针 2-strike + 0.3s 复检、看门狗 Recv-Q S 挂死检测、退役 cpuwatch tether 旧路径 + 2s tether guard、CI 三 job）。
 >
 > 更新时间：2026-12-12  
 > 当前版本：**1.74**（`versionCode=74`）  

@@ -13,7 +13,7 @@
 #                                          （stabilityd 有 cell_cpu_request 处理器时）；
 #                                          仅当 stabilityd 无该处理器才回退 TERM→KILL 这个
 #                                          已校验的 dnsmasq，让 stabilityd 重新拉起
-#   dns_tether 系统 netd 的 dns_tether   → 绝不 kill；tether stop→等 AP 消失→start→等 AP 上线→dhcpdns ensure
+#   dns_tether 系统 netd 的 dns_tether   → 1.80 起正常已停；若重生自旋 → dhcpdns ensure（先写 DHCP DNS 再停）
 #   tr        模块父链下的 tr            → 只 TERM→KILL 这个 tr
 #   module_shell 模块路径的 shell        → supervisor 的已跟踪子进程就写 cmd `restart <slot>`；
 #                                          否则（孤儿）校验后 TERM→KILL 该 shell
@@ -230,7 +230,7 @@ action_for_class() {
   case "${1:-}" in
     dns5353) printf 'netmon_restart' ;;
     dns5354) printf 'stabilityd_cell_restart' ;;
-    dns_tether) printf 'tether_restart' ;;
+    dns_tether) printf 'tether_stop' ;;
     tr) printf 'kill_tr' ;;
     module_shell) printf 'module_shell_action' ;;
     protected) printf 'log_only' ;;
@@ -478,135 +478,35 @@ act_dns5354() {
   return 0
 }
 
-tether_ap_iface() {
-  ip link 2>/dev/null \
-    | grep -E '^[0-9]+: (wlan[1-9][0-9]*|ap[0-9]+|softap[0-9]+|swlan[0-9]+|ap_br_[a-z]+[0-9]+): <[^>]*UP' \
-    | head -1 \
-    | cut -d: -f2 \
-    | tr -d ' '
-}
-
-wait_ap_changed() { # $1 = up|down, $2 = max polls (0.5s each)
-  local _want="$1" _max="$2" _i=0
-  while [ "$_i" -lt "$_max" ]; do
-    if [ "$_want" = up ]; then
-      [ -n "$(tether_ap_iface)" ] && return 0
-    else
-      [ -z "$(tether_ap_iface)" ] && return 0
-    fi
-    sleep 0.5
-    _i=$((_i + 1))
-  done
-  if [ "$_want" = up ]; then [ -n "$(tether_ap_iface)" ]; else [ -z "$(tether_ap_iface)" ]; fi
-}
-
-tether_attempts_in_hour() {
-  local _now="$1" _f="$STATE_DIR/tether.attempts" _n=0 _line
-  [ -f "$_f" ] || { printf '0'; return 0; }
-  while read -r _line; do
-    case "$_line" in ''|*[!0-9]*) continue ;; esac
-    if [ "$_line" -le "$_now" ] && [ $((_now - _line)) -lt 3600 ]; then _n=$((_n + 1)); fi
-  done < "$_f"
-  printf '%s' "$_n"
-}
-
-tether_record_attempt() {
-  local _now="$1" _f="$STATE_DIR/tether.attempts" _tmp _line
-  mkdir -p "$STATE_DIR" 2>/dev/null
-  _tmp="$_f.$$"
-  : > "$_tmp" 2>/dev/null
-  if [ -f "$_f" ]; then
-    while read -r _line; do
-      case "$_line" in ''|*[!0-9]*) continue ;; esac
-      if [ "$_line" -le "$_now" ] && [ $((_now - _line)) -lt 3600 ]; then printf '%s\n' "$_line" >> "$_tmp"; fi
-    done < "$_f"
-  fi
-  printf '%s\n' "$_now" >> "$_tmp"
-  mv -f "$_tmp" "$_f" 2>/dev/null
-}
-
-# 系统 dns_tether dnsmasq 自旋：绝不 kill 它。按 docs C.6 走 TetheringManager 重建。
+# 1.80：系统 dns_tether 已被 dhcpdns ensure 停掉（docs/32）；正常不应存在。若它重生并自旋，
+# 不再走旧「tether stop→等 AP 掉线→start」（会中断热点且已不需要），而是调 dhcpdns ensure：
+# 先 ndc tether dns set 写 DHCP DNS（tether 活着时才成功）→ 再 TERM/KILL 系统 dns_tether。
+# 若 ensure 未停掉，则对已校验的 pid 做 TERM→KILL 兜底（只杀这一个）。
 act_dns_tether() {
-  local pid="$1" start="$2" _lock _lp _now _out _rc _n _i
-  if [ -f /data/local/tmp/auto_hotspot.diy ]; then
-    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=diy_active"
-    log_cw "skip tether recovery: DIY state present (pid=$pid)"
-    return 1
-  fi
-  if [ -z "$(tether_ap_iface)" ]; then
-    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=ap_down"
-    log_cw "skip tether recovery: AP is not up (pid=$pid)"
-    return 1
-  fi
-  if [ ! -x /data/local/tmp/tether.sh ] || [ ! -r /data/local/tmp/tether.dex ] || [ ! -r /data/local/tmp/getloc_env.sh ]; then
-    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=helpers_missing"
-    log_cw "skip tether recovery: tether.sh/tether.dex/getloc_env.sh missing"
-    return 1
-  fi
-  if ! timeout 10 su 1000 -c true >/dev/null 2>&1; then
-    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=su_failed"
-    log_cw "skip tether recovery: 'su 1000 -c true' failed"
-    return 1
-  fi
-  # 重建锁（mkdir；上一个 cpuwatch 崩溃留下的死锁可回收）
-  _lock="$STATE_DIR/tether.recover"
-  mkdir -p "$STATE_DIR" 2>/dev/null
-  if ! mkdir "$_lock" 2>/dev/null; then
-    _lp=$(cat "$_lock/pid" 2>/dev/null)
-    case "$_lp" in ''|*[!0-9]*) _lp="" ;; esac
-    if [ -n "$_lp" ] && [ -d "/proc/$_lp" ] && [ "$_lp" != "$$" ]; then
-      cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=recover_busy"
-      log_cw "skip tether recovery: lock held by pid $_lp"
-      return 1
-    fi
-    rm -rf "$_lock" 2>/dev/null
-    mkdir "$_lock" 2>/dev/null || return 1
-  fi
-  printf '%s\n' "$$" > "$_lock/pid" 2>/dev/null
-  _now=$(now_int 2>/dev/null || echo 0)
-  _n=$(tether_attempts_in_hour "$_now")
-  if [ "${_n:-0}" -ge 3 ]; then
-    cw_event cpu_action_fail "class=dns_tether pid=$pid action=tether_restart reason=hour_cap"
-    log_cw "skip tether recovery: already $_n attempts in the last hour"
-    rm -rf "$_lock" 2>/dev/null
-    return 1
-  fi
-  tether_record_attempt "$_now"
-  cw_event cpu_recover_start "class=dns_tether pid=$pid"
-  log_cw "tether recovery start (dns_tether pid=$pid)"
-  _out=$(timeout 45 su 1000 -c '/data/local/tmp/tether.sh stop' 2>&1)
-  _rc=$?
-  log_cw "tether stop rc=$_rc out=$(printf '%s' "$_out" | tr '\n' ' ' | cut -c1-120)"
-  if ! wait_ap_changed down 20; then
-    cw_event cpu_recover_fail "class=dns_tether pid=$pid stage=stop_ap_still_up"
-    log_cw "tether recovery failed: AP still up 10s after stop; not starting"
-    rm -rf "$_lock" 2>/dev/null
-    return 1
-  fi
-  _out=$(timeout 45 su 1000 -c '/data/local/tmp/tether.sh start' 2>&1)
-  _rc=$?
-  log_cw "tether start rc=$_rc out=$(printf '%s' "$_out" | tr '\n' ' ' | cut -c1-120)"
-  if ! wait_ap_changed up 60; then
-    sleep 3
-    _out=$(timeout 45 su 1000 -c '/data/local/tmp/tether.sh start' 2>&1)
-    _rc=$?
-    log_cw "tether start retry rc=$_rc out=$(printf '%s' "$_out" | tr '\n' ' ' | cut -c1-120)"
-    if ! wait_ap_changed up 60; then
-      cw_event cpu_recover_fail "class=dns_tether pid=$pid stage=start_ap_not_up"
-      log_cw "tether recovery failed: AP not up 30s after start + retry"
-      rm -rf "$_lock" 2>/dev/null
-      return 1
-    fi
-  fi
+  local pid="$1" start="$2" _rc=1
+  proc_fields_cw "$pid" 2>/dev/null || return 1
+  [ "$P_START" = "$start" ] || return 1
+  [ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = dnsmasq ] || return 1
+  cw_event cpu_recover_start "class=dns_tether pid=$pid action=tether_stop"
+  log_cw "dns_tether spin pid=$pid → dhcpdns ensure (write DHCP DNS then stop system dns_tether; no tether restart)"
   if [ -f "$MODDIR/tools/dhcpdns.sh" ]; then
     timeout 20 sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
+    _rc=$?
   fi
-  cw_event cpu_recover_ok "class=dns_tether pid=$pid"
-  log_cw "tether recovery ok (dns_tether pid=$pid)"
-  rm -rf "$_lock" 2>/dev/null
-  return 0
+  if ! same_live_cw "$pid" "$start"; then
+    cw_event cpu_recover_ok "class=dns_tether pid=$pid"
+    log_cw "dns_tether stopped (pid=$pid) via dhcpdns ensure"
+    return 0
+  fi
+  if term_kill_verified "$pid" "$start"; then
+    cw_event cpu_recover_ok "class=dns_tether pid=$pid"
+    log_cw "dns_tether killed directly (pid=$pid) after dhcpdns ensure rc=$_rc"
+    return 0
+  fi
+  cw_event cpu_recover_fail "class=dns_tether pid=$pid stage=tether_stop_failed"
+  log_cw "dns_tether stop failed (pid=$pid, ensure rc=$_rc)"
+  return 1
 }
-
 act_tr() {
   local pid="$1" start="$2" _c
   proc_fields_cw "$pid" 2>/dev/null || return 1
@@ -697,14 +597,7 @@ run_cw() {
     _v=$(cat "$_f" 2>/dev/null)
     case "$_v" in ''|*[!0-9]*) rm -f "$_f" ;; *) [ "$_v" -gt "$_now" ] && rm -f "$_f" ;; esac
   done
-  if [ -f "$STATE_DIR/tether.attempts" ]; then
-    while read -r _line; do
-      case "$_line" in ''|*[!0-9]*) continue ;; esac
-      [ "$_line" -gt "$_now" ] && rm -f "$STATE_DIR/tether.attempts" && break
-    done < "$STATE_DIR/tether.attempts"
-  fi
-  rm -f "${STATE_DIR}/tether.recover/pid" 2>/dev/null
-  rmdir "$STATE_DIR/tether.recover" 2>/dev/null
+
   trap 'rm -f "$CAND" "${PREV}.$$.tmp" 2>/dev/null; exit 0' TERM INT HUP
   log_cw "started (interval=${CPU_SAMPLE_IV}s samples=${CPU_SAMPLES} high=${CPU_HIGH_PCT}% grace=${CPU_GRACE}s cooldown=${CPU_COOLDOWN}s)"
   while :; do
