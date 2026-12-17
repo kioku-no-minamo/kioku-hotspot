@@ -224,8 +224,13 @@ fi
 for b in /system/bin/iptables /system/bin/ip; do
   [ -x "$b" ] && ok "$b" || bad "缺 $b（模块运行时依赖）"
 done
-[ -x /system/bin/dnsmasq ] && ok "/system/bin/dnsmasq" \
-  || warn "没有 /system/bin/dnsmasq：域名统计的 DNS 代理起不来（L0/域名日志不受影响）"
+if [ -f "$ROOT/bin/dnsmasq" ]; then
+  _dmsize=$(wc -c < "$ROOT/bin/dnsmasq" 2>/dev/null | tr -d ' \r\n')
+  ok "内置 bin/dnsmasq（${_dmsize:-?} bytes；2.93 静态 arm64，优先于系统 2.51）"
+else
+  [ -x /system/bin/dnsmasq ] && warn "没有内置 bin/dnsmasq：回退系统 dnsmasq（旧 2.51，仅单主上游）" \
+    || warn "没有 bin/dnsmasq 也没有 /system/bin/dnsmasq：域名统计的 DNS 代理起不来"
+fi
 
 # ---------------------------------------------------------------- 运行时检查
 if [ "$LIVE" = "1" ]; then
@@ -291,12 +296,39 @@ if [ "$LIVE" = "1" ]; then
     else bad "仍有旧 AHCTL_DNS_TOP 顶层钩子（应跑 netctl.sh cleanup-legacy）"; fi
 
     # 5353 代理：pid 活着 + 命令行对 + 真的在 listen + 不空转
+    # 1.81 引擎：内置 dnsmasq 2.93（静态 arm64）优先；回退系统 2.51 时仅单主上游。
+    if [ -x "$ROOT/bin/dnsmasq" ]; then
+      _dmver=$("$ROOT/bin/dnsmasq" --version 2>/dev/null | head -1 | tr -d '\r')
+      case "$_dmver" in
+        *"Dnsmasq version 2.9"*) ok "内置 dnsmasq 版本：$_dmver" ;;
+        *) bad "内置 dnsmasq 版本异常：${_dmver:-无输出}（应 2.9x）" ;;
+      esac
+      case "$(head -20 /data/local/tmp/ah_net/dns.log 2>/dev/null)" in
+        *"version 2.9"*) ok "dns.log 记录内置 dnsmasq 2.9 启动" ;;
+        *) warn "dns.log 未见 2.9 启动行（若刚回退系统 2.51 会显示 version 2.51）" ;;
+      esac
+    else
+      warn "未安装/不可执行 bin/dnsmasq：5353 回退系统 dnsmasq 2.51（单主上游）"
+    fi
     d53ok=0
     p=""
     [ -f "$DNSPID" ] && p=$(cat "$DNSPID" 2>/dev/null)
     if [ -n "$p" ] && kill -0 "$p" 2>/dev/null \
        && case "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" in *'dnsmasq'*'--port=5353'*) true;; *) false;; esac; then
       ok "dns.pid → 5353 dnsmasq (pid=$p)"
+      _cmd53=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
+      case "$_cmd53" in
+        *"/bin/dnsmasq "*) ok "5353 使用模块内置 bin/dnsmasq" ;;
+        *) warn "5353 使用系统 dnsmasq（旧 2.51 回退；内置 bin/dnsmasq 缺失/不可执行）" ;;
+      esac
+      case "$_cmd53" in
+        *"--strict-order"*) ok "5353 启用 --strict-order 多上游（主 → 223.5.5.5 直连 fallback）" ;;
+        *) warn "5353 未启用 --strict-order（旧单主上游或 DNSMASQ_MULTI=0）" ;;
+      esac
+      case "$_cmd53" in
+        *"--user= "*) ok "5353 以 --user=（uid 0）运行（Android 无 root passwd 条目）" ;;
+        *"--user=root"*) warn "5353 使用 --user=root（仅系统 2.51 回退路径）" ;;
+      esac
       if command -v ss >/dev/null 2>&1; then
         case "$(ss -lun 2>/dev/null)" in *':5353 '*) d53ok=1; ok "5353 正在监听" ;; *) bad "5353 没有监听（客户端 DNS 会被黑洞）" ;; esac
       elif grep -qi ':14F1 ' /proc/net/udp 2>/dev/null; then

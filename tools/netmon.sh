@@ -44,6 +44,15 @@ MODDIR=$(cd "${0%/*}/.." && pwd)
 : "${PHONE_ALIAS_IP:=192.168.1.1}"
 NETMON_PROC=${NETMON_PROC:-/proc}   # 仅离线测试覆盖（5354 pid/cmdline 校验）
 
+# 1.81 DNS 引擎：模块内置 bin/dnsmasq（2.93 静态 arm64）优先；缺失则回退系统 2.51。
+#   DNSMASQ_BIN 可显式覆盖（测试/紧急回退：DNSMASQ_BIN=/system/bin/dnsmasq）
+#   DNSMASQ_MULTI=0 可关闭多上游（强制单主上游）；auto=内置引擎用多上游、系统 2.51 单上游
+DNSMASQ_BIN=${DNSMASQ_BIN:-}
+if [ -z "$DNSMASQ_BIN" ]; then
+  if [ -x "$MODDIR/bin/dnsmasq" ]; then DNSMASQ_BIN="$MODDIR/bin/dnsmasq"; else DNSMASQ_BIN=/system/bin/dnsmasq; fi
+fi
+DNSMASQ_MULTI=${DNSMASQ_MULTI:-auto}
+
 DIR=/data/local/tmp/ah_net
 ACCT=/proc/sys/net/netfilter/nf_conntrack_acct
 DNSFIFO="$DIR/dns.fifo"
@@ -241,14 +250,14 @@ tick_flows() {
 
 # ---------------------------------------------------------------- L1：DNS 代理
 # 客户端 DNS 只有一个目标（1.78 单一解析器）：nat AHCTL_DNS → 5353 dnsmasq。netmon 负责
-# 5353 进程本身：**单个 default 上游**（隧道 DNS / fail_open 或健康 failover 时的 223.5.5.5）。
-# 2026-12-17 设备实测：dnsmasq 2.51 加第二个 default server 会反复卡住（Recv-Q 堆积），
-# 所以不用 dnsmasq 多 --server；上游 failover 改为 **健康驱动**：
-#   - stabilityd 探针连续失败 ≥ DNS_FALLBACK_AFTER → 写 dns.force_fb（expiry epoch）；
-#   - netmon dns_upstream() 看到未过期的 force_fb 就用 VPN_SHARE_DNS_FALLBACK；
-#   - stabilityd 触发重启 → 用新主上游起 5353；过期后 netmon 下次 tick/重启回隧道 DNS。
+# 5353 进程本身。1.81 起优先用模块内置 **dnsmasq 2.93**（静态 arm64）：
+#   - `--strict-order --server=<主>#53 --server=<223.5.5.5>#53`：主上游（隧道 DNS / fail_open 时
+#     的 223.5.5.5）优先，主不可达时 dnsmasq 自己落到直连 223.5.5.5（实测 40ms；不靠 5354）。
+#     1.78 时系统 dnsmasq 2.51 加第二 default server 会反复卡住（Recv-Q 堆积）；2.93 无此问题。
+#   - 第二层仍是 **健康驱动**：稳定性探针连续失败/挂死 → force_fb/重启（见 stabilityd）；
+#   - 回退系统 2.51（bin/dnsmasq 缺失或 DNSMASQ_BIN=/system/bin/dnsmasq）时自动退回单主上游。
 # 5354 只是应急 base（proxy 不在时 netctl 才把客户端 DNAT 指它）+ CPU 看门狗对象，
-# 不再接客户端 DNAT、也不再作为 5353 的第二 upstream。
+# 不再接常规客户端 DNAT、也不再作为 5353 的上游。
 # netmon 把实际状态写进 /data/local/tmp/ah_state/dns.json（唯一 writer）。
 
 dns_upstream() {
@@ -306,19 +315,56 @@ dns_fallback_upstream() {
   printf '%s#53\n' "$fb"
 }
 
-# --server 参数（2026-12-17 设备实测后**回退为单一主上游**）：
-# 给 5353 加第二个 default server（5354 或直连 223.5.5.5）后，dnsmasq 2.51 实测反复“卡住”：
-#   Recv-Q 堆到 1–177KB、不再读 socket、探针 1s 超时 → watchdog 重启 → 十几秒循环一次。
-# 两种顺序都试过（主在前/备在前），也试过 --strict-order / 默认 last-good 模式，均复现；
-# 只有单个 default --server（= 1.77 旧配置）长时间稳定。所以 1.78 最终保持单 default 上游：
-#   - 上游切换 = fail_open 0↔1 时 stabilityd 触发 netmon 重启，dns_upstream() 在
-#     隧道 DNS ↔ 223.5.5.5 之间换主上游（健康驱动的 failover）；
-#   - 5353 进程冻结/挂死 = 探针首次失败即 watchdog 重启（见 stabilityd）；
-#   - 5354 仍是“应急 base”（只有 dns.json proxy_alive=0 时 netctl 才把客户端 DNAT 指它）
-#     和 CPU 看门狗对象，不再作为 5353 的第二 upstream。
-# （dns_fallback_upstream() 先保留，用于测试/未来在更新版 dnsmasq 上重启上游 failover。）
+# 引擎判定（1.81）：
+# - dns_engine_bundled：使用模块内置 bin/dnsmasq（2.93 静态）。新版在 Android 上不能用
+#   --user=root（/etc/passwd 只有 system_ucenter，没有 root），必须 --user=（保持 uid 0）。
+# - dns_engine_modern：可启用多 default 上游 + --strict-order 的 2.90+ 引擎。
+#   1.78 时系统 2.51 加第二 default 上游会 Recv-Q 堆积卡死，所以只对内置新版启用；
+#   DNSMASQ_MULTI=0 可强制退回单主上游；DNSMASQ_MULTI=1 可强制对非默认引擎启用（测试）。
+dns_engine_bundled() { [ "$DNSMASQ_BIN" = "$MODDIR/bin/dnsmasq" ] && [ -f "$DNSMASQ_BIN" ]; }
+dns_engine_modern() {
+  case "${DNSMASQ_MULTI:-auto}" in
+    0|no|false) return 1 ;;
+    1|yes|true) return 0 ;;
+  esac
+  dns_engine_bundled
+}
+dns_engine_label() {
+  if dns_engine_bundled; then
+    if dns_engine_modern; then echo "bundled-2.93-failover"; else echo "bundled-2.93-single"; fi
+  else
+    if dns_engine_modern; then echo "system-failover"; else echo "system-2.51-single"; fi
+  fi
+}
+
+# 现代引擎的第二上游：直连 VPN_SHARE_DNS_FALLBACK#53（默认 223.5.5.5）。5354 仍是独立应急
+# base（proxy 不在时），不再作为 5353 的上游，少一层进程依赖。与主上游相同则输出 none。
+dns_modern_fb() { # $1=primary upstream; echo "<ip>#53" | none
+  local fb
+  fb="${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}"
+  printf '%s' "$fb" | awk -F. 'NF != 4 { exit 1 }
+    { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]{1,3}$/ || $i + 0 > 255) exit 1 }' || fb=223.5.5.5
+  [ "$fb" = "$1" ] && { echo none; return 0; }
+  printf '%s#53\n' "$fb"
+}
+
+# 写入 dns.fallback 的签名；变化 → dns_start 重启（legacy 单上游="single"）。
+dns_fb_sig() { # $1=primary upstream
+  if dns_engine_modern; then dns_modern_fb "$1"; else echo single; fi
+}
+
+# --server 参数：
+# - 内置 2.93 现代引擎：主上游 + 直连 fallback，**`--strict-order`**（主→备，主机通时只走主，
+#   避免 223.5.5.5 抢先答外域被投毒；主不可达时快速落到备，实测 40ms）。1.78 的 2.51 多上游
+#   卡死问题不再存在。
+# - 系统 2.51 回退：单主上游（旧行为，避免卡死）。
 dns_server_args() { # $1=primary upstream
   printf -- '--server=%s#53 ' "$1"
+  if dns_engine_modern; then
+    local fb
+    fb=$(dns_modern_fb "$1")
+    [ "$fb" != none ] && printf -- '--server=%s ' "$fb"
+  fi
 }
 
 # 找我们自己的 dnsmasq：用「端口 + 监听地址」两个相邻参数精确匹配，
@@ -471,15 +517,16 @@ dns_split_count() {
 }
 
 # 5353 dnsmasq 的完整参数（纯函数，便于 tests/test_dns_single.sh 离线断言）：
-#   argv 里是 主上游 $2#53 → 国内分流 --server=/domain/223.5.5.5#53。
-#   1.78 实测 dnsmasq 2.51 加第二个 default server 会反复卡住（Recv-Q 堆积），已回退单
-#   default 上游；上游切换由 stabilityd 健康驱动重启（fail_open 0↔1）完成，见 dns_server_args。
+#   现代（内置 2.93）：--no-resolv --strict-order --server=<主>#53 [--server=<备>#53] + CN 分流 … --user=
+#   旧系统 2.51 回退：单主上游、无 strict-order、--user=root（1.77 旧行为）。
 #   国内域名单独走国内 DNS：Astrill 的 DNS 会把 deepseek 等解析到代理侧地址，随后 cn 直连
-#   就会超时。dnsmasq 的 /domain/server 规则只覆盖匹配后缀，其余仍走主上游。
+#   就会超时。dnsmasq 的 /domain/server 规则只覆盖匹配后缀，其余仍走主/备上游。
 dns_build_args() { # $1=listen addr  $2=primary upstream
-  local split_args
+  local split_args extra="" user="--user=root"
   split_args=$(dns_split_args)
-  printf '%s\n' "--no-daemon --port=$NETMON_DNS_PORT --listen-address=$1 --bind-interfaces --no-resolv $(dns_server_args "$2")$split_args--cache-size=1000 --log-queries --user=root"
+  if dns_engine_modern; then extra="--strict-order "; fi
+  if dns_engine_bundled; then user="--user="; fi
+  printf '%s\n' "--no-daemon --port=$NETMON_DNS_PORT --listen-address=$1 --bind-interfaces --no-resolv $extra$(dns_server_args "$2")$split_args--cache-size=1000 --log-queries $user"
 }
 
 # 等新 dnsmasq 真正就绪（pid/cmdline/端口都 OK），最多 ~1.8s。
@@ -511,12 +558,14 @@ dns_spawn() { # $1=listen addr  $2=upstream
   chmod 600 "$DNSFIFO" 2>/dev/null
   local args
   args=$(dns_build_args "$1" "$2")
-  # 注意：2.51 的 --no-daemon 不写 pid-file，得自己记 $!
+  # 注意：--no-daemon 不写 pid-file，得自己记 $!（2.51 与 2.93 都一样）
+  # 2.51 前台会把 stdin 放 select 集（fifo 防 EOF 空转）；2.93 不需要但保留 FIFO 无害（回退兼容）。
+  # 2.93 在 Android 无 root passwd 条目 → netmon 对内置引擎传 --user=（见 dns_build_args）。
   # shellcheck disable=SC2086
-  /system/bin/dnsmasq $args 0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
+  "$DNSMASQ_BIN" $args 0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
   _aw "$DNSPID" "$!"
   _aw "$DNSSTART" "$(date +%s)"
-  _aw "$DNSFB" "single"
+  _aw "$DNSFB" "$(dns_fb_sig "$2")"
 }
 
 # 1 秒内 CPU 涨超过 ~50 tick 视为空转（100Hz 时钟，50 tick ≈ 半核）
@@ -641,7 +690,7 @@ dns_start() {
   rm -f "$DIR/dns.err"
   [ -f "$DNSUP" ] && want=$(cat "$DNSUP")
   oldaddr=$(cat "$DNSADDR" 2>/dev/null)
-  fb=single
+  fb=$(dns_fb_sig "$up")
   oldfb=$(cat "$DNSFB" 2>/dev/null)
   split_sig=$(dns_split_sig)
   oldsplit=$(cat "$DNSSPLIT" 2>/dev/null)
@@ -664,7 +713,7 @@ dns_start() {
     for p in $(dns_procs); do dns_kill "$p"; done
   fi
   rm -f "$DNSPID"
-  [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
+  [ -x "$DNSMASQ_BIN" ] || { log "dnsmasq binary missing: $DNSMASQ_BIN"; dns_stop; return 0; }
   dns_spawn "$addr" "$up"
   # 起不来就别宣称代理在跑：netctl 会把客户端 DNS 指向 5354/隧道 DNS
   if ! dns_wait_ready; then
@@ -692,7 +741,7 @@ dns_start() {
   _aw "$DNSSPLIT" "$split_sig"
   dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
   dns_wake   # 重启完成立刻唤醒 stabilityd 复探（≤5s 恢复）
-  log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, single-upstream, ap $ifc/$addr)"
+  log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, fallback $fb, engine $(dns_engine_label) [$DNSMASQ_BIN], ap $ifc/$addr)"
 }
 
 # 解析 dnsmasq 日志里新增的「域名 → IP」
@@ -717,7 +766,7 @@ tick_dns() {
   total=$(wc -l < "$DNSLOG" 2>/dev/null); : "${total:=0}"
   [ "$total" -le "$n" ] && return 0
   tail -n "+$((n + 1))" "$DNSLOG" 2>/dev/null | awk '
-    $1 == "dnsmasq:" && ($2 == "reply" || $2 == "cached") && $4 == "is" && $5 ~ /^[0-9a-fA-F.:]+$/ {
+    $1 ~ /^dnsmasq(\[[0-9]+\])?:$/ && ($2 == "reply" || $2 == "cached") && $4 == "is" && $5 ~ /^[0-9a-fA-F.:]+$/ {
       print $5 "\t" $3
     }' >> "$DIR/dns.tsv"
   _aw "$DNSOFF" "$total"
@@ -811,6 +860,7 @@ dns_status() {
   else
     echo "DNS 代理 未运行（state=${st:-?}）"
   fi
+  echo "DNS 引擎  $DNSMASQ_BIN（$(dns_engine_label)）"
   echo "客户端 DNS 单一目标 ${PHONE_ALIAS_IP:-192.168.1.1}:$NETMON_DNS_PORT（nat AHCTL_DNS，netctl 管理）；5354 仅作应急 base（proxy 不在时）"
 }
 

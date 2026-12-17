@@ -15,6 +15,10 @@
 > **2026-12-17 第五轮（1.80）**：DNS 非 T 探针 2-strike + 0.3s 复检（T 仍立即）；看门狗加 Recv-Q ≥512B×4 的 S 挂死检测；
 > cpuwatch 的 dns_tether 旧 stop/start 退役（改 dhcpdns ensure；看门狗 2s tether guard）；CI 三 job。详见 [docs/33](33-round5-2026-12-17.md)。
 >
+> **2026-12-17 第六轮（1.81）**：内置 **dnsmasq 2.93** 静态 arm64（`bin/dnsmasq`）替代系统 2.51；5353 默认用
+> `--strict-order` 主上游 + 直连 223.5.5.5 fallback（现代引擎；系统回退时仍单上游）；`--user=`（Android 无 root
+> passwd）；修 1.80 看门狗 tether guard / dhcpdns tether_pids 的 /proc 全扫性能 bug。详见 [docs/34](34-round6-2026-12-17.md)。
+>
 > 下文 §1/§2/§4 的 DNS 顶层描述是 1.77 时的设计，
 > 最新以 [docs/31 §1](31-round3-2026-12-17.md) 为准（其余矩阵/状态契约仍有效）。
 >

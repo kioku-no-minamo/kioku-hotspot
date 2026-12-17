@@ -53,10 +53,10 @@ sh "$ROOT/tools/package.sh" "$ZIP" || exit 1
 # ---- 3. 内容校验（宁可失败，也不发一个装不上的包）-----------------------
 LIST=$(unzip -Z1 "$ZIP" 2>/dev/null)
 fail() { echo "!! $1" >&2; exit 1; }
-for need in bin/sing-box tunshare.sh conf/singbox.json \
+for need in bin/sing-box bin/dnsmasq tunshare.sh conf/singbox.json \
             manifest.sha256 manifest.id tools/manifest.sh tools/state.sh conf/schema/integrity.schema \
             getbeacon/classes.dex setsoftap/classes.dex \
-            LICENSES/GPL-3.0.txt LICENSES/sing-box.txt THIRD-PARTY.md; do
+            LICENSES/GPL-3.0.txt LICENSES/sing-box.txt LICENSES/dnsmasq-GPL-2.0.txt THIRD-PARTY.md; do
   echo "$LIST" | grep -qx "$need" || fail "zip 里缺少 $need"
 done
 for bad in config.conf clients.allow; do
@@ -82,13 +82,16 @@ echo "- 发布指纹：buildId=$ZIP_BUILD，manifest.sha256 自校验通过"
 
 # ---- 4. 校验和 ----------------------------------------------------------
 SB_SHA=$(h256 "$BIN")
+DM_SHA=$(h256 "$ROOT/bin/dnsmasq")
 ZIP_SHA=$(h256 "$ZIP")
 {
   echo "# $(basename "$ZIP")   构建于 $(date '+%Y-%m-%d %H:%M:%S')"
   echo "# buildId: $ZIP_BUILD"
   echo "# sing-box v${SB_VER} (linux-arm64-musl, 未修改) © nekohasekai, GPL-3.0-or-later"
+  echo "# dnsmasq v2.93 (aarch64-linux-musl, 未改源码; 编译期关可选特性) © Simon Kelley, GPL-2.0-or-later"
   echo "$ZIP_SHA  $(basename "$ZIP")"
   echo "$SB_SHA  bin/sing-box"
+  echo "$DM_SHA  bin/dnsmasq"
 } > "$DIST/SHA256SUMS"
 
 echo
@@ -99,14 +102,18 @@ echo "=== 发布说明可直接粘贴 ==="
 cat <<BLURB
 本 release 内含 sing-box v${SB_VER}（GPL-3.0-or-later，© nekohasekai），
 为**未经修改**的官方 linux-arm64-musl 静态构建，仅以独立进程方式调用（聚合分发）。
+另含 dnsmasq v2.93（GPL-2.0-or-later，© 2000-2026 Simon Kelley），由本模块从上游源码用
+Zig 0.17.1 交叉编译的 aarch64-linux-musl 静态构建（未改源码；只关可选特性）。
 
 · buildId：${ZIP_BUILD}
 · 源码：https://github.com/SagerNet/sing-box/tree/v${SB_VER}
 · 源码归档：https://github.com/SagerNet/sing-box/archive/refs/tags/v${SB_VER}.tar.gz
-· 许可证：LICENSES/GPL-3.0.txt、LICENSES/sing-box.txt
+· dnsmasq 源码归档：https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.gz（sha256 cc967771…）
+· 许可证：LICENSES/GPL-3.0.txt、LICENSES/sing-box.txt、LICENSES/dnsmasq-GPL-2.0.txt
 · 校验和：
 
 ${ZIP_SHA}  $(basename "$ZIP")
 ${SB_SHA}  bin/sing-box
+${DM_SHA}  bin/dnsmasq
 BLURB
 exit 0

@@ -36,7 +36,7 @@ mkproc 900004 '/system/bin/sleep 1000 '
 
 run_dns() { # env prefix + args
   NDC_LOG="$NDC_LOG" DHCPDNS_LOG="$WORK/log" DHCPDNS_MARK="$WORK/mark" DHCPDNS_NDC="$WORK/ndc" \
-  DHCPDNS_PROC="$WORK/proc" DHCPDNS_KILL_WAIT=1 \
+  DHCPDNS_PROC="$WORK/proc" DHCPDNS_KILL_WAIT=1 DHCPDNS_SCAN=1 \
   NETMON="${T_NETMON:-1}" NETMON_DNS="${T_NETMON_DNS:-1}" DHCP_DNS="${T_DHCP_DNS:-1}" \
   DHCP_DNS_ADDR=192.168.1.1 DHCP_DNS_EXTRA=223.5.5.5 \
     sh "$D" "$@"
@@ -49,6 +49,8 @@ t_contains '*/dnsmasq*"--listen-mark "' "$SRC" "tether_pids 认 --listen-mark �
 t_contains 'tether_stop' "$SRC" "有 tether_stop"
 t_contains 'dns_hijack_active' "$SRC" "NETMON_DNS=0 时不碰系统 dns_tether"
 t_contains 'DHCPDNS_PROC' "$SRC" "测试可用假 /proc"
+t_contains 'DHCPDNS_SCAN' "$SRC" "1.81：有 pgrep 时不全扫 /proc（无 pgrep/测试才全扫）"
+t_contains 'pgrep -f --' "$SRC" "tether_pids 用 pgrep -f 缩小候选"
 
 echo "== 2. status：tether 运行中 & hijack on =="
 OUT=$(run_dns status)

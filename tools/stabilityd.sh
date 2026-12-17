@@ -747,13 +747,18 @@ dns_udp_recvq() {
 }
 
 # 系统 dns_tether 是否又出现（只认 dnsmasq --user dns_tether / --listen-mark）。
+# 1.80 的 bug：pgrep 可用但没匹配时仍落到 `$PROC/[0-9]*` 全扫（每 2s 对 ~1000 进程各 fork
+# 一次 cat），设备 load 飙升、看门狗被拖住数秒才看 T/S → T 冻结 drill 由 0.9s 退化到 3.6s。
+# 1.81：pgrep 可用时无匹配直接 return 1；只有完全没有 pgrep（本机/极简系统）才扫描，测试用
+# DNS_TETHER_SCAN=1 强制扫描假 $PROC。
 dns_tether_running() {
   local p c
-  if command -v pgrep >/dev/null 2>&1; then
+  if command -v pgrep >/dev/null 2>&1 && [ "${DNS_TETHER_SCAN:-0}" != 1 ]; then
     for p in $(pgrep -f -- '--user dns_tether' 2>/dev/null) $(pgrep -f -- '--listen-mark ' 2>/dev/null); do
       c=$(cat "$PROC/$p/cmdline" 2>/dev/null | tr '\0' ' ')
       case "$c" in */dnsmasq*"--user dns_tether"*|*/dnsmasq*"--listen-mark "*) return 0 ;; esac
     done
+    return 1
   fi
   for p in "$PROC"/[0-9]*; do
     case "${p##*/}" in ''|*[!0-9]*) continue ;; esac

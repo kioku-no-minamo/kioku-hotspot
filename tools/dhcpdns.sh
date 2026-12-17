@@ -34,8 +34,20 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] [dhcpdns] $*" >> "$LOG"; }
 
 # 只认系统 dns_tether：cmdline 是 dnsmasq 且带 --user dns_tether 或 --listen-mark。
 # 绝不按名字杀：5353/5354 是 --user=root，不匹配。
+# 1.81：设备 /proc 有 ~1000 进程，逐进程 fork cat 的全扫要数秒（load 高时更久，导致 ensure
+# 卡住/看门狗迟滞）。有 pgrep 时先用 pgrep -f 缩小候选再复核 cmdline；只有没有 pgrep 的
+# 环境（本机测试/极简 shell）才全扫。测试可用 DHCPDNS_SCAN=1 强制走假 /proc 扫描。
 tether_pids() {
   local d p c
+  if command -v pgrep >/dev/null 2>&1 && [ "${DHCPDNS_SCAN:-0}" != 1 ]; then
+    for p in $(pgrep -f -- '--user dns_tether' 2>/dev/null) $(pgrep -f -- '--listen-mark ' 2>/dev/null); do
+      c=$(cat "$PROC/$p/cmdline" 2>/dev/null | tr '\0' ' ')
+      case "$c" in
+        */dnsmasq*"--user dns_tether"*|*/dnsmasq*"--listen-mark "*) echo "$p" ;;
+      esac
+    done
+    return 0
+  fi
   for d in "$PROC"/[0-9]*; do
     p=${d##*/}
     case "$p" in ''|*[!0-9]*) continue ;; esac

@@ -6,9 +6,9 @@
 #      探针失败处理（dns_hint、首次失败即请求重启、30s 冷却、成功后清计数）；
 #      fail_open 切换的 5353 换上游重启（3s 去抖）；dns_ctl_async 用固定绝对路径调用；
 #      wake 文件：sleep_loop 提前醒 + 主循环开头消费并立即探针/对账。
-#   2) netmon：dns_build_args 生成 主上游 + 备上游（5354 存活 → alias#5354，否则 223.5.5.5#53）
-#      + CN 分流参数；无 --all-servers、无 --strict-order（strict-order 会让慢主上游串行阻塞；
-#      2026-12-17 实机实测后改回 dnsmasq 默认 last-good/fallback 行为）。
+#   2) netmon（1.81）：内置 dnsmasq 2.93 时 dns_build_args = 主上游 + 直连 fallback(223.5.5.5#53)
+#      + --strict-order + CN 分流 + --user=；回退系统 2.51 时仍单主上游 + --user=root（无
+#      strict-order，避免 Recv-Q 卡死）。DNSMASQ_BIN / DNSMASQ_MULTI 覆盖；tick_dns 解析新式日志。
 #   3) dns_kill/dns_restart 快恢复形状（TERM 等待 ≤1s、fixed sleep 1 换成轮询 ready）。
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
@@ -33,14 +33,19 @@ lacks() { # haystack needle label
   case "$1" in *"$2"*) t_bad "$3 (不应出现 [$2])" ;; *) t_ok "$3" ;; esac
 }
 
-# ============================================================ 1. netmon：上游参数
-echo "== 1. netmon dns_build_args：主上游 + failover + CN 分流 =="
+# ============================================================ 1. netmon：DNS 引擎 + 上游参数
+echo "== 1. netmon dns_build_args：内置 2.93 多上游 / 系统 2.51 回退 =="
 eval "$(fn "$NETMON" dns_cell_upstream)"
 eval "$(fn "$NETMON" dns_fallback_upstream)"
 eval "$(fn "$NETMON" dns_server_args)"
 eval "$(fn "$NETMON" dns_split_domains)"
 eval "$(fn "$NETMON" dns_split_args)"
 eval "$(fn "$NETMON" dns_build_args)"
+eval "$(fn "$NETMON" dns_engine_bundled)"
+eval "$(fn "$NETMON" dns_engine_modern)"
+eval "$(fn "$NETMON" dns_engine_label)"
+eval "$(fn "$NETMON" dns_modern_fb)"
+eval "$(fn "$NETMON" dns_fb_sig)"
 
 DIR="$WORK/ah_net"
 NETMON_PROC="$WORK/proc"
@@ -53,6 +58,8 @@ SPLIT_CN_LIST=0
 SPLIT_CN_LIST_FILE="$WORK/no-such-cn-list"
 SPLIT_DIRECT="example.cn"
 MODDIR="$ROOT"
+DNSMASQ_BIN="$ROOT/bin/dnsmasq"
+DNSMASQ_MULTI=1
 
 cell_proc() { # pid cmdline
   mkdir -p "$NETMON_PROC/$1"
@@ -61,53 +68,73 @@ cell_proc() { # pid cmdline
 cell_proc 4321 "dnsmasq --no-daemon --port=5354 --listen-address=192.168.1.1"
 printf '4321\n' > "$DIR/dns-cell.pid"
 
+# ---- 1a. 现代引擎（内置 2.93）：primary + 直连 fallback + --strict-order + --user= ----
+t_eq "$(dns_engine_label)" "bundled-2.93-failover" "内置 2.93 + multi → bundled-2.93-failover"
 A=$(dns_build_args 192.168.1.1 198.19.255.254)
-has "$A" "--server=198.19.255.254#53" "单一主上游：--server=<up>#53"
-lacks "$A" "--server=192.168.1.1#5354" "不再把 5354 当第二 default 上游（设备实测 dnsmasq 2.51 多 upstream 会 Recv-Q 堆积/卡死）"
-lacks "$A" "--strict-order" "不带 --strict-order（慢主上游时 strict-order 会串行阻塞 → 队列堆积/探针假失败；实机 13:07 实测）"
+has "$A" "--server=198.19.255.254#53" "现代：主上游 --server=<up>#53"
+has "$A" "--server=223.5.5.5#53" "现代：第二 default 上游 = 直连 fallback 223.5.5.5#53"
+lacks "$A" "--server=192.168.1.1#5354" "现代：5354 不再作为 5353 上游（少一层进程依赖）"
+has "$A" "--strict-order" "现代：--strict-order（主优先，主不可达才落备）"
+lacks "$A" "--all-servers" "不用 --all-servers（避免 223.5.5.5 抢先答外域被投毒）"
 has "$A" "--no-resolv" "保留 --no-resolv"
 has "$A" "--server=/example.cn/223.5.5.5#53" "保留 CN 分流 --server=/domain/223.5.5.5#53"
 has "$A" "--listen-address=192.168.1.1 --bind-interfaces" "监听地址/绑定参数仍在"
-has "$A" "--cache-size=1000 --log-queries --user=root" "cache/日志/user 参数仍在"
-lacks "$A" "--all-servers" "没有 --all-servers"
-t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "2" "--server 参数 = 主 + 1 条 CN 分流（单 default 上游）"
-t_eq "$(dns_fallback_upstream)" "192.168.1.1#5354" "dns_fallback_upstream → alias#5354（5354 活着）"
+has "$A" "--cache-size=1000 --log-queries --user=" "现代：--user=（Android /etc/passwd 无 root；--user=root 会启动失败）"
+lacks "$A" "--user=root" "现代不再用 --user=root（2.93 实测 unknown user）"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "3" "--server = 主 + 直连 fallback + 1 条 CN 分流"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=[0-9][^ /]*' | wc -l | tr -d ' ')" "2" "default --server = 主 + fallback（2 个）"
+t_eq "$(dns_modern_fb 198.19.255.254)" "223.5.5.5#53" "dns_modern_fb：主≠fallback → 223.5.5.5#53"
+t_eq "$(dns_modern_fb 223.5.5.5)" "none" "dns_modern_fb：主=fallback → none（不重复）"
+t_eq "$(dns_fb_sig 198.19.255.254)" "223.5.5.5#53" "dns_fb_sig 现代 → fallback IP#53（写入 dns.fallback）"
+t_eq "$(dns_fb_sig 223.5.5.5)" "none" "dns_fb_sig：fail_open 主=223.5.5.5 → none"
+t_eq "$(dns_fallback_upstream)" "192.168.1.1#5354" "legacy 助手 dns_fallback_upstream 仍保留（5354 活着 → alias#5354）"
 
-# 5354 不在 → 直连 223.5.5.5#53
-rm -f "$DIR/dns-cell.pid"
-A=$(dns_build_args 192.168.1.1 198.19.255.254)
-has "$A" "--server=198.19.255.254#53" "5354 不在：仍只用主上游（不再展开第二 default）"
-lacks "$A" "--server=223.5.5.5#53" "5354 不在也不再生成 generic 第二上游"
-lacks "$A" "192.168.1.1#5354" "5354 不在：不引用 alias#5354"
-t_eq "$(dns_fallback_upstream)" "223.5.5.5#53" "dns_fallback_upstream → 223.5.5.5#53（5354 不在）"
-
-# pid 在但 cmdline 不是 :5354 的 dnsmasq（pid 复用/别的端口）→ 不信任
-cell_proc 4321 "dnsmasq --no-daemon --port=5353 --listen-address=192.168.1.1"
-printf '4321\n' > "$DIR/dns-cell.pid"
-t_eq "$(dns_fallback_upstream)" "223.5.5.5#53" "5354 pid cmdline 端口不符 → 不用 alias#5354"
-rm -rf "$NETMON_PROC/4321"
-
-# fail_open 主上游 = 223.5.5.5，5354 在 → 仍可作第二上游
-cell_proc 4321 "dnsmasq --no-daemon --port=5354 --listen-address=192.168.1.1"
-printf '4321\n' > "$DIR/dns-cell.pid"
+# ---- 1b. fail_open 时主上游 = 223.5.5.5：不重复加 fallback ----
 A=$(dns_build_args 192.168.1.1 223.5.5.5)
 has "$A" "--server=223.5.5.5#53" "fail_open：主上游切换为 223.5.5.5#53"
-lacks "$A" "--server=192.168.1.1#5354" "fail_open 也不把 5354 作第二上游"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=223.5.5.5#53' | wc -l | tr -d ' ')" "1" "主=fallback 时只加一次 223.5.5.5#53"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "2" "fail_open：主 + CN 分流 = 2 个 --server"
+has "$A" "--strict-order" "fail_open 仍有 --strict-order"
 
-# 配置里 fallback 写坏 → 回落 223.5.5.5
-rm -f "$DIR/dns-cell.pid"
+# ---- 1c. 配置 fallback 写坏 → 回落 223.5.5.5；DNSMASQ_MULTI=0 → 单主上游（仍内置 --user=） ----
 VPN_SHARE_DNS_FALLBACK="not-an-ip"
 A=$(dns_build_args 192.168.1.1 198.19.255.254)
-has "$A" "--server=198.19.255.254#53" "fallback 配置非法也不影响单主上游"
+has "$A" "--server=223.5.5.5#53" "fallback 配置非法 → 回落 223.5.5.5#53"
+has "$A" "--strict-order" "fallback 写坏仍保持多上游"
 VPN_SHARE_DNS_FALLBACK=223.5.5.5
+DNSMASQ_MULTI=0
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+lacks "$A" "--strict-order" "DNSMASQ_MULTI=0：单主上游（无 strict-order）"
+lacks "$A" "--server=223.5.5.5#53" "DNSMASQ_MULTI=0：不生成 default fallback"
+has "$A" "--log-queries --user=" "DNSMASQ_MULTI=0：仍是内置二进制 → --user="
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=[0-9][^ /]*' | wc -l | tr -d ' ')" "1" "DNSMASQ_MULTI=0：仅 1 个 default --server"
+DNSMASQ_MULTI=1
 
-# 源级：dns_build_args 不带 strict-order；dns_start 对比 oldfb（fallback 变了会重启）
-has "$NETMON_SRC" "--no-resolv \$(dns_server_args" "dns_build_args 源里没有 --strict-order（直接接 --server 参数）"
-lacks "$NETMON_SRC" "--no-resolv --strict-order" "dns_build_args 代码里不再出现 --strict-order"
+# ---- 1d. 回退系统 2.51（bin/dnsmasq 缺失 / DNSMASQ_BIN=/system/bin/dnsmasq）：1.77 单上游旧参数 ----
+ODD_BIN="$DNSMASQ_BIN"; ODD_MULTI="$DNSMASQ_MULTI"; DNSMASQ_BIN=/system/bin/dnsmasq; DNSMASQ_MULTI=auto
+t_eq "$(dns_engine_label)" "system-2.51-single" "系统回退 → system-2.51-single"
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+lacks "$A" "--strict-order" "系统 2.51：无 --strict-order（旧行为）"
+lacks "$A" "--server=223.5.5.5#53" "系统 2.51：不生成 default fallback（避免 Recv-Q 卡死）"
+has "$A" "--log-queries --user=root" "系统 2.51：仍 --user=root"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "2" "系统 2.51：主 + CN 分流 = 2 个 --server"
+t_eq "$(dns_fb_sig 198.19.255.254)" "single" "系统 2.51：dns.fallback=single"
+DNSMASQ_BIN="$ODD_BIN"; DNSMASQ_MULTI="$ODD_MULTI"
+
+# 源级：现代/回退分支 + spawn 用 $DNSMASQ_BIN + fallback 状态
+has "$NETMON_SRC" 'DNSMASQ_BIN=${DNSMASQ_BIN:-}' "netmon 支持 DNSMASQ_BIN 覆盖"
+has "$NETMON_SRC" 'bin/dnsmasq' "netmon 引用内置 bin/dnsmasq"
+has "$NETMON_SRC" 'dns_engine_bundled()' "有 dns_engine_bundled 判定"
+has "$NETMON_SRC" 'dns_engine_modern()' "有 dns_engine_modern 判定"
+has "$NETMON_SRC" '--strict-order ' "dns_build_args 现代分支带 --strict-order"
+has "$NETMON_SRC" 'dns_modern_fb()' "有直连 fallback 计算函数"
+has "$NETMON_SRC" 'user="--user=root"' "legacy --user=root 保留"
+has "$NETMON_SRC" '"$DNSMASQ_BIN" $args 0<>"$DNSFIFO"' "dns_spawn 用 $DNSMASQ_BIN 启动"
+lacks "$NETMON_SRC" '/system/bin/dnsmasq $args' "不再硬编码 /system/bin/dnsmasq 启动"
 has "$NETMON_SRC" 'oldfb=$(cat "$DNSFB" 2>/dev/null)' "dns_start 读取上次 fallback（dns.fallback）"
 has "$NETMON_SRC" '[ "$oldfb" = "$fb" ]' "dns_start 把 fallback 纳入是否重启的比较"
-has "$NETMON_SRC" '_aw "$DNSFB" "single"' "dns_spawn 标记 dns.fallback=single（单上游）"
-
+has "$NETMON_SRC" '_aw "$DNSFB" "$(dns_fb_sig "$2")"' "dns_spawn 写 dns.fallback=签名（IP#53 或 single）"
+has "$NETMON_SRC" '$1 ~ /^dnsmasq(\[[0-9]+\])?:$/' "tick_dns 解析同时接受 dnsmasq: 与 dnsmasq[pid]:"
 # ---- 1b. netmon dns_upstream：健康 failover 覆盖（dns.force_fb）----
 echo "== 1b. netmon dns_upstream：fail_open / dns.force_fb =="
 eval "$(fn "$NETMON" dns_upstream)"
@@ -438,7 +465,7 @@ has "$DW" 'sleep 0.05' "dns_wait_ready 轮询 0.05s（1.79）"
 has "$DW" '"$i" -lt 36' "dns_wait_ready 上限仍 36×0.05s=1.8s"
 has "$DS" 'dns_wait_ready' "dns_start 用 dns_wait_ready 等端口就绪"
 lacks "$DS" 'dns_spawn "$addr" "$up"; sleep 1' "dns_start 不再 dns_spawn 后固定 sleep 1"
-has "$DS" 'upstream $up, single-upstream' "dns_start 日志标明单上游"
+has "$DS" 'upstream $up, fallback $fb, engine $(dns_engine_label) [$DNSMASQ_BIN]' "dns_start 日志标明引擎/备上游"
 
 # ---- 1.79：冻结恢复 ≤5s 的四个改动 ----
 has "$STAB_SRC" 'DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-1}' "stabilityd 默认 DNS_PROBE_EVERY=1（1s 探针）"
@@ -472,6 +499,7 @@ has "$STAB_SRC" 'hi=$((hi + 1))' "Recv-Q 持续高计数"
 has "$STAB_SRC" 'dns_tether_running()' "看门狗检测系统 dns_tether 重生"
 has "$STAB_SRC" 'dnsstop-watch: system dns_tether reappeared → dhcpdns ensure' "tether guard 日志"
 has "$STAB_SRC" 'DNS_TETHER_GUARD_EVERY=${DNS_TETHER_GUARD_EVERY:-8}' "tether guard 每 ~2s"
+has "$STAB_SRC" 'DNS_TETHER_SCAN' "tether 检测：pgrep 可用且无匹配时直接返回，不再全扫 /proc（1.81 修 load 飙升）"
 has "$STAB_SRC" 'timeout 15 sh "$MODDIR/tools/dhcpdns.sh" ensure' "tether guard 调 dhcpdns ensure（先写 DHCP DNS 再停）"
 has "$STAB_SRC" '[ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ]' "tether guard 仅在 NETMON_DNS=1 时生效（关闭代理不碰 tether）"
 has "$STAB_SRC" 'if [ "$DNS_PROC_STOPPED" = 1 ]; then' "主循环在 VPN 探针前处理 T 冻结（避免 curl 拖延重启）"
@@ -545,6 +573,8 @@ EOF
 t_eq "$(dns_udp_recvq)" "0" "Recv-Q 0 → 返回 0"
 PATH="$_oldpath"
 # tether 重生检测：只认 dnsmasq --user dns_tether / --listen-mark
+# 1.81：有 pgrep 时不会走 $PROC 扫描（避免设备每 2s 全扫 ~1000 进程）；测试用 DNS_TETHER_SCAN=1 强制扫描
+DNS_TETHER_SCAN=1
 PROC="$WORK/tproc"; mkdir -p "$PROC/501" "$PROC/503"
 printf '%s\n' '/system/bin/dnsmasq --no-daemon --port=5353 --user=root ' > "$PROC/501/cmdline"
 printf '%s\n' '/system/bin/sleep 100 ' > "$PROC/503/cmdline"
@@ -552,5 +582,35 @@ t_ne "$(dns_tether_running; echo $?)" "0" "只有 5353/root 时 dns_tether_runni
 mkdir -p "$PROC/502"; printf '%s\n' '/system/bin/dnsmasq --listen-mark 0xf0063 ' > "$PROC/502/cmdline"
 t_eq "$(dns_tether_running; echo $?)" "0" "--listen-mark 形状 → dns_tether_running 为真"
 PROC="$WORK/noproc"
+DNS_TETHER_SCAN=0
+
+# ---- 9. tick_dns：旧 2.51 与 2.93 日志格式都入库（query/reply/cached + dnsmasq[pid]:）----
+echo "== 9. tick_dns 日志解析（2.51 旧 / 2.93 新）=="
+eval "$(fn "$NETMON" _aw)"
+eval "$(fn "$NETMON" tick_dns)"
+DNST="$WORK/tickdns"; mkdir -p "$DNST"
+DIR="$DNST"; DNSLOG="$DNST/dns.log"; DNSOFF="$DNST/dns.off"
+cat > "$DNSLOG" <<'EOF'
+dnsmasq: query[A] one.one.one.one from 192.168.1.1
+dnsmasq: forwarded one.one.one.one to 198.19.255.254
+dnsmasq: reply one.one.one.one is 1.0.0.1
+dnsmasq: reply one.one.one.one is 1.1.1.1
+dnsmasq: cached example.com is 93.184.216.34
+dnsmasq: reply www.google.com is 142.251.156.119
+dnsmasq[999]: cached dns.google is 8.8.8.8
+dnsmasq[999]: reply dns.google is 8.8.4.4
+dnsmasq: reply no-ip.example is <CNAME>
+EOF
+tick_dns
+t_eq "$(cat "$DNST/dns.tsv" 2>/dev/null)" "1.0.0.1	one.one.one.one
+1.1.1.1	one.one.one.one
+93.184.216.34	example.com
+142.251.156.119	www.google.com
+8.8.8.8	dns.google
+8.8.4.4	dns.google" "tick_dns 解析 reply/cached（旧+新+[pid]）；非 IP/CNAME 不入库"
+t_eq "$(wc -l < "$DNST/dns.tsv" | tr -d ' ')" "6" "tick_dns 入 6 行"
+tick_dns
+t_eq "$(wc -l < "$DNST/dns.tsv" | tr -d ' ')" "6" "tick_dns 幂等：offset 生效不重复入库"
+t_eq "$(cat "$DNSOFF" 2>/dev/null)" "9" "tick_dns 更新 DNSOFF=9 行"
 
 t_summary
