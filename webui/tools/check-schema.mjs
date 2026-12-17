@@ -15,7 +15,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SCHEMA, BASIC_KEYS } from '../src/lib/schema.js';
+import { SCHEMA, BASIC_KEYS, RANGES } from '../src/lib/schema.js';
+import { parseRange, inRange, rangeError } from '../src/lib/range.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TSV = resolve(HERE, '../../conf/config.schema.tsv');
@@ -59,14 +60,56 @@ export function parseTsv(text) {
   return { rows, errors };
 }
 
-/** 比对 TSV 文本与 SCHEMA，返回 { errors, missing, extra, duplicates, rows, items, sections } */
-export function checkSchema(tsvText, schema = SCHEMA, basicKeys = BASIC_KEYS) {
+/**
+ * 比对 schema.js 的 RANGES 与 TSV 里 int/num 的 rule（`min..max`）。
+ *   - 每个 int/num 键必须有 RANGES 条目，且 {min,max} 与 TSV rule 完全一致；
+ *   - 非 int/num 键（bool/enum/uid/...）不允许出现在 RANGES；
+ *   - RANGES 不允许有 TSV 里没有的键；
+ *   - TSV int/num 的 rule 不是 a..b → 报错（TSV 契约要求 min..max）。
+ */
+export function checkRanges(rows, ranges = RANGES) {
+  const errors = [];
+  const map = ranges && typeof ranges === 'object' ? ranges : {};
+  const want = new Map();
+  const byKey = new Map((rows || []).map((r) => [r.key, r]));
+  for (const r of rows || []) {
+    if (r.type !== 'int' && r.type !== 'num') continue;
+    const parsed = parseRange(r.rule);
+    if (!parsed) {
+      errors.push(`${r.key}: TSV ${r.type} 的 rule=${JSON.stringify(r.rule)} 不是 a..b 数值范围`);
+      continue;
+    }
+    want.set(r.key, parsed);
+    const got = map[r.key];
+    if (!got || typeof got !== 'object') {
+      errors.push(`${r.key}: RANGES 缺少该键（TSV rule=${r.rule}）`);
+      continue;
+    }
+    if (!Number.isFinite(got.min) || !Number.isFinite(got.max) || got.min !== parsed.min || got.max !== parsed.max) {
+      errors.push(`${r.key}: RANGES {min:${got.min},max:${got.max}} 与 TSV rule=${r.rule} 不一致`);
+    }
+  }
+  for (const k of Object.keys(map)) {
+    const row = byKey.get(k);
+    if (!row) {
+      errors.push(`RANGES 含未知键：${k}`);
+    } else if (row.type !== 'int' && row.type !== 'num') {
+      errors.push(`${k}: TSV type=${row.type} 不是 int/num，RANGES 不应设置数值范围`);
+    } else if (!want.has(k)) {
+      errors.push(`${k}: RANGES 有值，但 TSV rule=${JSON.stringify(row.rule)} 不是可解析的 a..b`);
+    }
+  }
+  return { errors, keys: want.size };
+}
+
+/** 比对 TSV 文本与 SCHEMA，返回 { errors, missing, extra, duplicates, rows, items, sections, ranges } */
+export function checkSchema(tsvText, schema = SCHEMA, basicKeys = BASIC_KEYS, ranges = RANGES) {
   const errors = [];
   const { rows, errors: tsvErrors } = parseTsv(tsvText);
   errors.push(...tsvErrors);
   if (!Array.isArray(schema)) {
     errors.push('SCHEMA 不是数组');
-    return { errors, missing: [], extra: [], duplicates: [], rows: rows.length, items: 0, sections: 0 };
+    return { errors, missing: [], extra: [], duplicates: [], rows: rows.length, items: 0, sections: 0, ranges: 0 };
   }
 
   const tsv = new Map(rows.map((r) => [r.key, r]));
@@ -96,6 +139,9 @@ export function checkSchema(tsvText, schema = SCHEMA, basicKeys = BASIC_KEYS) {
 
   if (new Set(basicKeys).size !== basicKeys.length) errors.push('BASIC_KEYS 有重复键');
   for (const k of basicKeys) if (!uiSet.has(k)) errors.push(`BASIC_KEYS 含未知键：${k}`);
+
+  const rangeCheck = checkRanges(rows, ranges);
+  errors.push(...rangeCheck.errors);
 
   const seenItemKeys = new Set();
   for (const it of items) {
@@ -154,7 +200,10 @@ export function checkSchema(tsvText, schema = SCHEMA, basicKeys = BASIC_KEYS) {
     }
   }
 
-  return { errors, missing, extra, duplicates, rows: rows.length, items: items.length, sections: schema.length };
+  return {
+    errors, missing, extra, duplicates, rows: rows.length, items: items.length, sections: schema.length,
+    ranges: rangeCheck.keys,
+  };
 }
 
 /* 自检：构造几种坏输入，确认检查确实会报错（退出码 1 的判定不是空跑）。 */
@@ -216,12 +265,57 @@ function selfTest() {
     if (!rDef.errors.some((e) => e.includes('DNS_RESTART_AFTER'))) problems.push('未报告 def 与 TSV default 不一致');
   }
 
+  // 数值范围：RANGES 与 TSV rule 的漂移 / 缺失 / 非数值键误设，都必须报错
+  const rangesClone = () => Object.fromEntries(Object.entries(RANGES).map(([k, v]) => [k, { ...v }]));
+  const badRange = rangesClone();
+  badRange.POLL_INTERVAL = { min: 1, max: 100 };
+  const rRange = checkSchema(baseText, cloneSchema(), BASIC_KEYS, badRange);
+  if (!rRange.errors.some((e) => e.includes('POLL_INTERVAL') && e.includes('RANGES'))) {
+    problems.push('未报告 RANGES 与 TSV rule 不一致');
+  }
+  const missingRange = rangesClone();
+  delete missingRange.POLL_INTERVAL;
+  const rRangeMissing = checkSchema(baseText, cloneSchema(), BASIC_KEYS, missingRange);
+  if (!rRangeMissing.errors.some((e) => e.includes('POLL_INTERVAL') && e.includes('RANGES'))) {
+    problems.push('未报告 RANGES 缺少 int/num 键');
+  }
+  const extraRange = rangesClone();
+  extraRange.HOTSPOT_BAND = { min: 2, max: 6 };
+  const rRangeExtra = checkSchema(baseText, cloneSchema(), BASIC_KEYS, extraRange);
+  if (!rRangeExtra.errors.some((e) => e.includes('HOTSPOT_BAND') && e.includes('RANGES'))) {
+    problems.push('未报告非 int/num 键误设 RANGES');
+  }
+  const unknownRange = rangesClone();
+  unknownRange.NOT_A_REAL_KEY = { min: 0, max: 1 };
+  const rRangeUnknown = checkSchema(baseText, cloneSchema(), BASIC_KEYS, unknownRange);
+  if (!rRangeUnknown.errors.some((e) => e.includes('NOT_A_REAL_KEY'))) {
+    problems.push('未报告 RANGES 未知键');
+  }
+  // 纯函数边界：min..max 解析、边界值、负数/小数、空值/无范围/非法 rule 不误杀
+  const rr = parseRange('1..3600');
+  if (!rr || rr.min !== 1 || rr.max !== 3600) problems.push('parseRange 1..3600 解析错误');
+  const rn = parseRange('-90..90');
+  if (!rn || rn.min !== -90 || rn.max !== 90) problems.push('parseRange 负数范围解析错误');
+  if (parseRange('0|1') !== null || parseRange('-') !== null || parseRange('5..1') !== null) {
+    problems.push('parseRange 对非 a..b / 反向范围未返回 null');
+  }
+  if (!inRange('1', rr) || !inRange('3600', rr) || inRange('0', rr) || inRange('3601', rr)) {
+    problems.push('inRange 边界或越界判定错误');
+  }
+  if (!inRange('', rr) || inRange('abc', rr) || !inRange('999', null)) {
+    problems.push('inRange 空值/非数字/无范围行为错误');
+  }
+  if (rangeError('1', rr) !== null || rangeError('', rr) !== null || rangeError('0', rr)?.kind !== 'range'
+      || rangeError('abc', rr)?.kind !== 'number' || rangeError('1', null) !== null) {
+    problems.push('rangeError 分类错误');
+  }
+
   if (problems.length) {
     for (const p of problems) console.error('  ✗ ' + p);
     console.error(`FAIL: self-test ${problems.length} 项未通过`);
     return 1;
   }
-  console.log('self-test OK：缺键 / 多余键 / 重复 k / 类型错配 / enum 选项越界 / 默认值漂移 均能被识别');
+  console.log('self-test OK：缺键 / 多余键 / 重复 k / 类型错配 / enum 选项越界 / 默认值漂移 / 数值范围漂移 均能被识别');
   return 0;
 }
 
@@ -251,6 +345,7 @@ function main(argv) {
   console.log(`  界面: ${r.items} 键 / ${r.sections} 组 (webui/src/lib/schema.js)`);
   console.log(`  缺失: ${r.missing.length}${r.missing.length ? ' → ' + r.missing.join(' ') : ''}`);
   console.log(`  多余: ${r.extra.length}${r.extra.length ? ' → ' + r.extra.join(' ') : ''}`);
+  console.log(`  数值范围: ${r.ranges} 键（TSV rule a..b ↔ RANGES 逐键一致）`);
   if (r.errors.length) {
     console.error(`FAIL: ${r.errors.length} 个问题`);
     for (const e of r.errors) console.error('  - ' + e);

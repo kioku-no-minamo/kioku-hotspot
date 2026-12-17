@@ -592,6 +592,21 @@ Object.assign(DICT, {
   '充电 + 电量 + 温度 + 围栏全满足才开热点；热点流量可选走 VPN 或 sing-box 中转。': ['Opens the hotspot only when charging, battery, temperature and geofence all pass. Hotspot traffic can optionally go through a VPN or the sing-box relay.', '充電・バッテリー・温度・ジオフェンスが全て満たされたときだけホットスポットを開きます。ホットスポットの通信は VPN または sing-box 中継を経由できます。'],
 });
 
+/* 1.84 日志归档浏览器（关于页日志卡；归档名/大小为数据，不进词表） */
+Object.assign(DICT, {
+  '日志归档': ['Log archives', 'ログアーカイブ'],
+  '当前日志': ['Live log', '現在のログ'],
+  '返回当前日志': ['Back to live log', '現在のログに戻る'],
+  '正在查看归档': ['Viewing archive', 'アーカイブを表示中'],
+  '归档': ['Archive', 'アーカイブ'],
+  '读取归档失败': ['Could not read archive', 'アーカイブの読み込みに失敗しました'],
+  '归档为空': ['Archive is empty', 'アーカイブは空です'],
+  '暂无日志归档': ['No log archives', 'ログアーカイブはありません'],
+  '归档列表读取失败': ['Could not load log archives', 'ログアーカイブ一覧の読み込みに失敗しました'],
+  '重试': ['Retry', '再試行'],
+  '最近 160 行': ['Last 160 lines', '最新 160 行'],
+});
+
 /* 热点中转（sing-box）配置组 —— 整套放进 DICT，避免被逐词机翻 */
 Object.assign(DICT, {
   '热点中转（sing-box）': ['Hotspot relay (sing-box)', 'ホットスポット中継（sing-box）'],
@@ -866,6 +881,11 @@ const RULES = [
   [/^允许上网 · 信号 (.+) dBm$/, 'Allowed · {1} dBm', '許可 · {1} dBm'],
   [/^已封禁 · 信号 (.+) dBm$/, 'Blocked · {1} dBm', 'ブロック · {1} dBm'],
   [/^未授权 · 信号 (.+) dBm$/, 'Not allowed · {1} dBm', '未許可 · {1} dBm'],
+
+  /* 1.84：配置表单数值越界（整句动态拼；避免用短词「范围」进 DICT 误伤别句） */
+  [/^范围 (-?\d+(?:\.\d+)?)–(-?\d+(?:\.\d+)?)$/, 'Range {1}–{2}', '範囲 {1}–{2}'],
+  /* 1.84：日志归档多于 12 个时只显示最近的若干个 */
+  [/^仅显示最近 (\d+) 个归档$/, 'Showing the latest {1} archives', '最新 {1} 件のみ表示'],
 
 ];
 

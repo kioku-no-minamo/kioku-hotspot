@@ -759,6 +759,8 @@ dns_restart_claim() { # $1=now
   case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
   last=$(cat "$f" 2>/dev/null)
   case "$last" in ''|*[!0-9]*) last="" ;; esac
+  # 1.84：损坏/空占位文件会让 set -C 永远失败 → 视为陈旧，先删再抢（Go 侧同样处理）。
+  if [ -z "$last" ] && [ -f "$f" ]; then rm -f "$f" 2>/dev/null; fi
   if [ -n "$last" ] && [ $((now - last)) -lt "$DNS_RESTART_CLAIM_WINDOW" ]; then
     return 1
   fi
@@ -810,12 +812,24 @@ dns_tether_running() {
   return 1
 }
 
+# 1.84：看门狗主体已迁入 Go ah-netd（src/ahnetd/dnswatch.go），它每拍原子写
+# $NETMON_DIR/dns.watch_go（epoch）。本 shell 循环变成**兜底**：心跳 ≤3s 新鲜时只
+# sleep 不做任何检查；心跳过期/缺失（ah-netd 没跑、回退 shell netwatch、被停）→
+# 立即恢复 1.80–1.83 的完整 T/S-hang/tether guard 逻辑。ah-netd 正常时由 Go 触发，
+# 共享 dns.restart_req 去重（Go 用 O_EXCL 等效 set -C）。
 dns_stop_watch_loop() {
-  local now last=0 i=0 q hi=0 tether_last=0
+  local now last=0 i=0 q hi=0 tether_last=0 hb
   while :; do
     sleep 0.25 2>/dev/null || sleep 1
-    i=$((i + 1))
+    hb=$(cat "$NETMON_DIR/dns.watch_go" 2>/dev/null | tr -d ' \r\n')
+    case "$hb" in ''|*[!0-9]*) hb=0 ;; esac
     now=$(date +%s)
+    if [ "$hb" -gt 0 ] && [ "$now" -le $((hb + 3)) ] && [ $((now - hb)) -le 3 ]; then
+      # Go 看门狗接管中：shell 退避（保留 last/tether_last，回退后不重置节流状态）。
+      i=0; hi=0
+      continue
+    fi
+    i=$((i + 1))
     if dns5353_stopped; then
       # SIGSTOP/T 冻结：立即（2s 内最多一次）
       hi=0

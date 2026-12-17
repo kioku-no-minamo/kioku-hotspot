@@ -30,7 +30,7 @@ jobs:
             esac
           done
 
-      - name: Offline shell tests (22 files, ~1820 assertions)
+      - name: Offline shell tests (25 files, ~1956 assertions)
         run: sh tests/run.sh
 
       # 离线 smoke 在 CI runner 上必然缺 /system/bin/iptables 与 /system/bin/ip 两项

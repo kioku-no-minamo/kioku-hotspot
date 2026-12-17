@@ -12,6 +12,8 @@
 #   sh api.sh ap              # 热点 AP 配置原文
 #   sh api.sh loc             # 立即定位（可能耗时 10~40s）
 #   sh api.sh log [N|err]     # 日志
+#   sh api.sh logarchives     # 日志归档列表（KV：count=N + archive=name|size|mtime，新→旧）
+#   sh api.sh logarchive NAME [LINES]  # 读取归档（basename；默认最后 300 行，夹在 1..1000）
 #   sh api.sh forceap on|off  # 强制模式（转 tools/forceap.sh）
 #   sh api.sh restart         # 重启守护（转 tools/restart.sh）
 #   sh api.sh vpn ...         # VPN 共享（转 tools/vpn.sh）
@@ -24,6 +26,7 @@ MOD=$(cd "${0%/*}/.." 2>/dev/null && pwd)
 [ -d "$MOD" ] || MOD=/data/adb/modules/auto_hotspot
 T=/data/local/tmp
 LOG=$T/auto_hotspot.log
+AH_LOG_DIR=${AH_LOG_DIR:-$T/ah_logs}   # logrotate.sh 的归档目录；测试/离线用 env 覆盖
 CFG=$MOD/config.conf
 NEW=$T/ah_webui.conf.new
 
@@ -268,6 +271,90 @@ do_log() {
     ''|*[!0-9]*) tail -n 60 "$LOG" 2>/dev/null ;;
     *) tail -n "$1" "$LOG" 2>/dev/null ;;
   esac
+}
+
+log_archive_name_ok() {
+  local n="${1-}"
+  # 只接受 logrotate.sh 生成的 basename：auto_hotspot-YYYYmmdd-HHMMSS*.log。
+  # 先限制时间戳形状，再限制字符集，最后挡掉 ../ 与子目录（不依赖外部命令）。
+  case "$n" in
+    auto_hotspot-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*.log) ;;
+    *) return 1 ;;
+  esac
+  case "$n" in
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*|*..*|*/*) return 1 ;;
+  esac
+  return 0
+}
+
+log_file_size() {
+  local s
+  s=$(stat -c %s "$1" 2>/dev/null)
+  case "$s" in ''|*[!0-9]*) s=$(wc -c < "$1" 2>/dev/null | tr -d ' \r') ;; esac
+  case "$s" in ''|*[!0-9]*) s=0 ;; esac
+  printf '%s' "$s"
+}
+
+log_file_mtime() {
+  local t
+  # Android 的 stat -c %Y；Windows/MSYS 无 stat 时退回 GNU/BusyBox date -r。
+  t=$(stat -c %Y "$1" 2>/dev/null)
+  case "$t" in ''|*[!0-9]*) t=$(date -r "$1" +%s 2>/dev/null) ;; esac
+  case "$t" in ''|*[!0-9]*) t=0 ;; esac
+  printf '%s' "$t"
+}
+
+# 列出 AH_LOG_DIR 下的归档：count=N + 每行 archive=<name>|<size>|<mtime_epoch>，按 mtime/名称新→旧。
+# 目录不存在 / 没有归档时只输出 count=0 并 exit 0。
+do_logarchives() {
+  local dir="$AH_LOG_DIR" f b sz mt n=0 rows=""
+  if [ -d "$dir" ]; then
+    for f in "$dir"/auto_hotspot-*.log; do
+      [ -f "$f" ] || continue
+      b=${f##*/}
+      log_archive_name_ok "$b" || continue
+      sz=$(log_file_size "$f")
+      mt=$(log_file_mtime "$f")
+      rows="${rows}${mt}|${b}|${sz}
+"
+      n=$((n + 1))
+    done
+  fi
+  printf 'count=%s\n' "$n"
+  [ "$n" -gt 0 ] || return 0
+  # 不用 sort：mtime 数值降序，其次名称降序（同秒归档也能稳定倒序）。awk 插入排序，归档量很小。
+  printf '%s' "$rows" | awk -F'|' '
+    $0 == "" { next }
+    { n++; mt[n] = $1 + 0; nm[n] = $2; sz[n] = $3 + 0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        vmt = mt[i]; vnm = nm[i]; vsz = sz[i]; j = i - 1
+        while (j >= 1 && (mt[j] < vmt || (mt[j] == vmt && nm[j] < vnm))) {
+          mt[j+1] = mt[j]; nm[j+1] = nm[j]; sz[j+1] = sz[j]; j--
+        }
+        mt[j+1] = vmt; nm[j+1] = vnm; sz[j+1] = vsz
+      }
+      for (i = 1; i <= n; i++) printf "archive=%s|%s|%s\n", nm[i], sz[i], mt[i]
+    }'
+}
+
+# 读取某个归档的最后 N 行。只 tail 不 cat 整文件；清掉 NUL/ANSI 等控制字节，保留 UTF-8 高位字节。
+do_logarchive() {
+  local name="${1-}" lines="${2:-300}" f
+  if ! log_archive_name_ok "$name"; then
+    echo "ERR 归档名不合法"
+    return 2
+  fi
+  f="$AH_LOG_DIR/$name"
+  if [ -L "$f" ] || [ ! -f "$f" ]; then
+    echo "ERR 归档不存在"
+    return 1
+  fi
+  case "$lines" in ''|*[!0-9]*) lines=300 ;; esac
+  [ "$lines" -lt 1 ] && lines=1
+  [ "$lines" -gt 1000 ] && lines=1000
+  LC_ALL=C tail -n "$lines" "$f" 2>/dev/null \
+    | LC_ALL=C tr -d '\000-\010\013\014\016-\037\177'
 }
 
 do_save() {
@@ -572,6 +659,8 @@ case "$1" in
   ap)       dumpsys wifi 2>/dev/null | awk '/mCurrentSoftApConfiguration/{f=1} f{print; n++} n>12{exit}' ;;
   loc)      do_loc ;;
   log)      shift; do_log "$@" ;;
+  logarchives) do_logarchives ;;
+  logarchive)  shift; do_logarchive "$@" ;;
   forceap)  shift; sh "$MOD/tools/forceap.sh" "$@" ;;
   restart)  sh "$MOD/tools/restart.sh" ;;
   vpn)      shift; sh "$MOD/tools/vpn.sh" "$@" ;;

@@ -8,11 +8,13 @@ import { icon, mountIcons } from './icons.js';
 import { inManager } from './ksu.js';
 import * as A from './api.js';
 import { t, tf, unit, setLang, getLang, curLang, localizeDom } from './lib/i18n.js';
-import { SCHEMA, BASIC_KEYS } from './lib/schema.js';
+import { SCHEMA, BASIC_KEYS, RANGES } from './lib/schema.js';
+import { rangeError } from './lib/range.js';
 import { qrSvg, wifiPayload } from './lib/qr.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
   fmtClock, fmtAge, fmtDur, fmtSize, haversine, unquote, fmtValue, logCls, esc as rawEsc,
+  parseLogArchives,
 } from './lib/pure.js';
 
 const ic = (n, s = 24, slot = '') => unsafeHTML(icon(n, s, slot));
@@ -47,6 +49,12 @@ const S = {
   logText: '',
   logErr: false,
   logFollow: false,
+  logFull: false,
+  logArchives: null,      // 归档列表（api logarchives）；null = 还没拉过
+  logArchivesErr: false,  // 归档列表读取失败
+  logArchive: '',         // 正在查看的归档名；空串 = 实时主日志
+  logArchiveErr: false,   // 当前归档读取失败（空态）
+  logArchiveBusy: false,  // 正在读取归档
   clientsOpen: false,
   clientSel: null,
   clientVipInput: '',
@@ -63,6 +71,9 @@ const S = {
   busy: 0,
   busyText: '',
 };
+
+const LOG_ARCHIVE_LIMIT = 12;   // 归档列表最多显示多少个
+const LOG_ARCHIVE_LINES = 400;  // 查看归档时请求的最后 N 行
 
 const store = {
   get(k, d) { try { return localStorage.getItem('ah.' + k) ?? d; } catch { return d; } },
@@ -129,6 +140,8 @@ function setLogFollow(on) {
   S.logFollow = !!on;
   if (logTimer) { clearInterval(logTimer); logTimer = null; }
   if (on) {
+    // 实时跟随只对主日志有意义：归档是静态快照。查看归档时打开跟随 = 回到当前日志。
+    if (S.logArchive) { S.logArchive = ''; S.logArchiveErr = false; S.logArchiveBusy = false; }
     refreshLog();
     logTimer = setInterval(refreshLog, 3000);
   }
@@ -314,10 +327,101 @@ async function loadCfg() {
   paint();
 }
 
-async function refreshLog() {
-  if (!inManager || A.isDemo()) { S.logText = demoLog(); paint(); return; }
-  S.logText = await A.api('log', S.logErr ? 'err' : '160');
+let logReq = 0;
+let logArchivesReq = 0;
+const LOG_ERROR_RE = /✗|ERROR|FAIL|ERR/;
+
+function stopLogFollow() {
+  S.logFollow = false;
+  if (logTimer) { clearInterval(logTimer); logTimer = null; }
+}
+
+/* 拉归档列表（api logarchives → KV count=N + archive=name|size|mtime）。 */
+async function loadLogArchives() {
+  if (!inManager || A.isDemo()) {
+    S.logArchives = demoLogArchives();
+    S.logArchivesErr = false;
+    paint();
+    return;
+  }
+  const tok = ++logArchivesReq;
+  try {
+    const r = await A.apiRaw('logarchives');
+    if (tok !== logArchivesReq) return;
+    if (r.code !== 0) throw new Error(A.lastLine(r.err || r.out) || ('exit ' + r.code));
+    S.logArchives = parseLogArchives(r.out);
+    S.logArchivesErr = false;
+  } catch {
+    if (tok !== logArchivesReq) return;
+    S.logArchives = [];
+    S.logArchivesErr = true;
+  }
   paint();
+}
+
+/* 实时主日志。查看归档时 refreshLog 只重读当前归档，绝不把归档内容覆盖成主日志。 */
+async function refreshLog() {
+  if (S.logArchive) return refreshArchive();
+  if (!inManager || A.isDemo()) { S.logText = demoLog(); paint(); return; }
+  const tok = ++logReq;
+  const out = await A.api('log', S.logErr ? 'err' : '160');
+  if (tok !== logReq || S.logArchive) return;
+  S.logText = out;
+  paint();
+}
+
+async function refreshArchive() {
+  const name = S.logArchive;
+  if (!name) return;
+  if (!inManager || A.isDemo()) {
+    S.logText = demoLogArchive(name);
+    S.logArchiveErr = false;
+    S.logArchiveBusy = false;
+    paint();
+    return;
+  }
+  const tok = ++logReq;
+  S.logArchiveBusy = true;
+  paint();
+  let ok = true;
+  try {
+    const r = await A.apiRaw('logarchive', name, LOG_ARCHIVE_LINES);
+    if (tok !== logReq || S.logArchive !== name) return;
+    if (r.code !== 0) ok = false;
+    else { S.logText = r.out || ''; S.logArchiveErr = false; }
+  } catch {
+    ok = false;
+  }
+  if (tok !== logReq || S.logArchive !== name) return;
+  S.logArchiveBusy = false;
+  if (!ok) {
+    S.logText = '';
+    S.logArchiveErr = true;
+    snack('读取归档失败');
+    loadLogArchives();   // 归档可能已被轮转清掉，同步刷新列表
+  }
+  paint();
+}
+
+/* 选择归档：停掉实时跟随（归档是静态快照），载入最后 LOG_ARCHIVE_LINES 行。 */
+async function selectLogArchive(name) {
+  stopLogFollow();
+  S.logArchive = name;
+  S.logErr = false;
+  S.logArchiveErr = false;
+  S.logArchiveBusy = true;
+  S.logText = '';
+  paint();
+  await refreshArchive();
+}
+
+function selectLogLive() {
+  S.logArchive = '';
+  S.logArchiveErr = false;
+  S.logArchiveBusy = false;
+  S.logErr = false;
+  paint();
+  refreshLog();
 }
 
 async function switchTab(id) {
@@ -326,13 +430,16 @@ async function switchTab(id) {
   paint();
   if (id === 'status' && !S.st) refreshStatus();
   if (id === 'dev' && (!S.dev || !S.net)) refreshDev();
-  if (id === 'cfg' && !S.cfg) loadCfg();
+  // 进入配置页就重读：其它页动作 / CLI 可能绕过配置页改过 config.conf；
+  // 未保存的 S.edits 仍优先显示（editedVal），不会丢。
+  if (id === 'cfg') loadCfg();
   if (id === 'cfg' && !S.dev) refreshDev(false);   // 备份列表的数据在 dev 里，不用拉流量
   if (id === 'conn') refreshConn();
   if (id === 'about') {
     if (!S.about) refreshAbout();                  // 版本 / 作者 / 仓库
     if (!S.dev || !S.net) refreshDev(true);        // 耗电统计 + 按域名统计
     if (!S.logText) refreshLog();
+    loadLogArchives();                             // 日志归档列表（日志页的归档浏览器）
   }
 }
 
@@ -466,22 +573,35 @@ async function saveCfg(restart) {
   if (restart) doRestart();
 }
 
-function itemValid(it) {
+/**
+ * 校验单个字段，返回空串（通过）或中文错误原因。渲染时统一过 t()：
+ *   - 空值 = 不写这个键，交给 daemon 默认值，不算格式错误（见 1.22 的回归）；
+ *   - int/num 除类型外，再按 RANGES（TSV rule 的镜像）做闭区间范围校验（含负数/小数）；
+ *     越界返回「范围 min–max」，不再笼统显示「取值非法」；
+ *   - 只有改动过的字段会被 badEdits 用于拦保存（没碰过的旧值不拦）。
+ */
+function itemError(it) {
   const raw = editedVal(it.k, it.def === undefined ? '' : it.def);
   const v = String(raw == null ? '' : raw).trim();
   // 留空 = 这个键不写，交给 daemon 的默认值 —— 不算格式错误。
   // config.conf 里少几个键是常态（有些项是后来版本才加的），1.22 时期这里
   // 把空值判成非法，结果 anyInvalid() 永远为真，保存栏三个按钮全部禁用，
   // 连“放弃”都点不动。
-  if (v === '') return true;
-  if (it.type === 'int') return /^-?\d+$/.test(v);
-  if (it.type === 'num') return /^-?\d+(\.\d+)?$/.test(v);
-  if (it.type === 'enum') return it.options.indexOf(v) >= 0;
-  if (it.type === 'bool') return v === '0' || v === '1';
-  if (it.type === 'uid') return v === '0' || v === 'companion' || /^\d+$/.test(v);
-  if (it.type === 'pkg') return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(v);
-  return v.indexOf('\n') < 0;
+  if (v === '') return '';
+  if (it.type === 'int' && !/^-?\d+$/.test(v)) return '需要整数';
+  if (it.type === 'num' && !/^-?\d+(\.\d+)?$/.test(v)) return '需要数字';
+  if (it.type === 'int' || it.type === 'num') {
+    const re = rangeError(v, RANGES[it.k] || null);
+    if (re) return re.kind === 'range' ? `范围 ${re.min}–${re.max}` : (it.type === 'int' ? '需要整数' : '需要数字');
+    return '';
+  }
+  if (it.type === 'enum') return it.options.indexOf(v) >= 0 ? '' : '取值非法';
+  if (it.type === 'bool') return v === '0' || v === '1' ? '' : '取值非法';
+  if (it.type === 'uid') return v === '0' || v === 'companion' || /^\d+$/.test(v) ? '' : '需要整数';
+  if (it.type === 'pkg') return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(v) ? '' : '取值非法';
+  return v.indexOf('\n') < 0 ? '' : '取值非法';
 }
+function itemValid(it) { return itemError(it) === ''; }
 const ALL_ITEMS = SCHEMA.flatMap((g) => g.items);
 /** 只有「改动过的」字段才可能拦住保存；没碰过的键不参与校验 */
 const badEdits = () => ALL_ITEMS.filter((it) => it.k in S.edits && !itemValid(it));
@@ -498,7 +618,19 @@ function buildConfig() {
 }
 
 /* ------------------------------------------------------------ 设备页动作 -- */
-const devAct = (action, ...args) => act(async () => { await A.devact(action, ...args); await refreshDev(); }, '处理中…');
+/* 这些 devact 动作会绕过配置页直接改写 config.conf：
+ *   whitelist/portal/max → tools/clients.sh set_cfg（CLIENT_WHITELIST / CLIENT_PORTAL / MAX_CLIENTS）
+ *   netmon             → api.sh do_devact 直接改 NETMON
+ *   restore            → tools/backup.sh restore 用备份覆盖 config.conf
+ * 执行完必须重读 S.cfg，否则配置页拿着旧底稿，下一次保存会把刚改的值覆盖回去。
+ * 其余 devact 只写名单/暂停/规则/统计/备份包，不碰 config.conf。
+ * vpn on|off|detect 只写临时标记；vpnshare.sh 只有 CLI 的 `usb on|off` 会写 VPN_SHARE_USB（WebUI 未暴露）。 */
+const CFG_WRITE_DEVACTS = new Set(['whitelist', 'portal', 'max', 'netmon', 'restore']);
+const devAct = (action, ...args) => act(async () => {
+  await A.devact(action, ...args);
+  await refreshDev();
+  if (CFG_WRITE_DEVACTS.has(action)) await loadCfg();
+}, '处理中…');
 
 async function pfAdd() {
   const { lport, dip, dport } = S.pf;
@@ -513,7 +645,12 @@ async function pfAdd() {
 async function restoreBk(f) {
   const ok = await confirmDlg('恢复备份', `会用 ${f.replace(/^ah_backup_/, '')} 覆盖当前配置与名单，确定吗？`);
   if (!ok) return;
-  await act(async () => { await A.devact('restore', f); await refreshDev(); }, '恢复中…');
+  await act(async () => {
+    await A.devact('restore', f);
+    S.edits = {};            // 备份覆盖了当前配置，旧草稿没有意义了
+    await refreshDev();
+    await loadCfg();         // 恢复的 config.conf 可能和 S.cfg 完全不同
+  }, '恢复中…');
 }
 
 /* ---------------------------------------------------------------- 提示 -- */
@@ -945,7 +1082,9 @@ function cfgView() {
 
   const field = (it) => {
     const v = editedVal(it.k, it.def === undefined ? '' : it.def);
-    const bad = !itemValid(it);
+    // 只给「改动过的」字段标红：config.conf 里没碰过的旧值不拦保存，也不平白变红。
+    const bad = (it.k in S.edits) && !itemValid(it);
+    const err = bad ? itemError(it) : '';
     if (it.type === 'enum') {
       return html`
         <div style="margin-bottom:18px">
@@ -988,7 +1127,7 @@ function cfgView() {
           ${mode === 'manual' ? html`
             <md-outlined-text-field style="margin-top:12px;max-width:220px"
               label="uid" type="text" .value=${String(v)}
-              ?error=${bad} .errorText=${bad ? t('需要整数') : ''}
+              ?error=${bad} .errorText=${err ? t(err) : ''}
               supporting-text=${bad ? '' : t('例如 10100')}
               @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}></md-outlined-text-field>` : nothing}
           ${it.hint ? html`<div class="small muted" style="margin-top:6px">${tf(it.hint)}</div>` : nothing}
@@ -1005,7 +1144,7 @@ function cfgView() {
           type=${it.type === 'secret' ? 'password' : (it.type === 'text' ? 'text' : 'text')}
           .value=${String(v)}
           ?error=${bad}
-          .errorText=${bad ? (it.type === 'int' ? '需要整数' : it.type === 'num' ? '需要数字' : '取值非法') : ''}
+          .errorText=${err ? t(err) : ''}
           supporting-text=${it.hint ? tf(it.hint) : ''}
           @input=${(e) => { S.edits[it.k] = e.target.value; paint(); }}
         ></md-outlined-text-field>
@@ -1476,37 +1615,112 @@ function aboutView() {
           : html`<span class="small muted">${t('暂无日志')}</span>`}</pre></div>
         <div class="row" style="flex-wrap:wrap">
           <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}${t('刷新')}</md-filled-tonal-button>
-          <md-text-button @click=${() => { S.logFull = true; if (!S.logText) refreshLog(); paint(); }}>${t('查看全部')}</md-text-button>
+          <md-text-button @click=${openLogFull}>${t('查看全部')}</md-text-button>
           <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
         </div>
       </div>`}`;
 }
 
+/* 归档显示用：优先 mtime；mtime 缺失时从文件名 YYYYmmdd-HHMMSS 还原 */
+function logArchiveStamp(a) {
+  const m = /^auto_hotspot-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(String(a.name || ''));
+  const d = a.mtime > 0 ? new Date(a.mtime * 1000) : null;
+  if (d && !isNaN(d.getTime())) {
+    const p = (x) => String(x).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : String(a.name || '');
+}
+function logArchiveLabel(a) { return `${logArchiveStamp(a)} · ${fmtSize(a.size)}`; }
+
+/* 归档视图也支持「只看错误」：按 api log err 的同一组关键字过滤取回的 400 行 */
+function visibleLogLines() {
+  let lines = String(S.logText || '').split('\n').filter((x) => x !== '');
+  if (S.logArchive && S.logErr) lines = lines.filter((l) => LOG_ERROR_RE.test(l));
+  return lines;
+}
+
+function openLogFull() {
+  S.logFull = true;
+  if (!S.logText) refreshLog();
+  loadLogArchives();
+  paint();
+}
+
+function closeLogFull() {
+  const wasArchive = !!S.logArchive;
+  S.logFull = false;
+  S.logArchive = '';
+  S.logArchiveErr = false;
+  S.logArchiveBusy = false;
+  paint();
+  if (wasArchive) refreshLog();   // 从归档视图收起时，把摘要卡换回主日志
+}
+
 function logView() {
-  const lines = String(S.logText || '').split('\n');
-  const n = lines.filter((x) => x !== '').length;
+  const lines = visibleLogLines();
+  const n = lines.length;
+  const arch = S.logArchive;
+  const all = S.logArchives || [];
+  const archives = all.slice(0, LOG_ARCHIVE_LIMIT);
+  const emptyText = arch
+    ? (S.logArchiveErr ? '读取归档失败' : (S.logErr ? '暂无日志' : '归档为空'))
+    : '暂无日志';
   return html`
     <div class="card" style="gap:12px">
-      <div class="card-head"><h2>运行日志</h2><span class="sub">${t(`${n} 行`)}</span></div>
+      <div class="card-head">
+        <h2>${ic('terminal', 20)}${t('运行日志')}</h2>
+        <span class="sub">${arch ? `${t('正在查看归档')} · ${t(`${n} 行`)}` : t(`${n} 行`)}</span>
+      </div>
       <div class="row row-wrap" style="gap:8px">
-        <md-filter-chip label="最近 160 行" ?selected=${!S.logErr}
+        <md-filter-chip label=${arch ? t(`最近 ${LOG_ARCHIVE_LINES} 行`) : t('最近 160 行')} ?selected=${!S.logErr}
           @click=${() => { S.logErr = false; refreshLog(); }}></md-filter-chip>
-        <md-filter-chip label="只看错误" ?selected=${S.logErr}
+        <md-filter-chip label=${t('只看错误')} ?selected=${S.logErr}
           @click=${() => { S.logErr = true; refreshLog(); }}></md-filter-chip>
         <span class="spacer"></span>
-        <span class="row" style="gap:8px;align-items:center">
-          <span class="small muted">${t('实时跟随')}</span>
-          <md-switch ?selected=${S.logFollow}
-            @change=${(e) => setLogFollow(e.target.selected)}></md-switch>
-        </span>
+        ${arch ? html`
+          <md-filled-tonal-button @click=${selectLogLive}>${ic('refresh', 18, 'icon')}${t('返回当前日志')}</md-filled-tonal-button>
+        ` : html`
+          <span class="row" style="gap:8px;align-items:center">
+            <span class="small muted">${t('实时跟随')}</span>
+            <md-switch ?selected=${S.logFollow}
+              @change=${(e) => setLogFollow(e.target.selected)}></md-switch>
+          </span>`}
       </div>
-      <div class="log-box"><pre>${lines.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)}</pre></div>
+      ${arch ? html`<p class="small muted" style="margin:0">${t('归档')} <span class="mono">${arch}</span>${S.logArchiveErr ? ' · ' + t('读取归档失败') : ''}</p>` : nothing}
+      <div class="log-box"><pre>${S.logArchiveBusy
+        ? html`<span class="small muted">${t('正在读取…')}</span>`
+        : (lines.length
+          ? lines.map((l) => html`<span class=${logCls(l)}>${t(l)}</span>\n`)
+          : html`<span class="small muted">${t(emptyText)}</span>`)}</pre></div>
       <div class="row" style="flex-wrap:wrap">
-        <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}刷新</md-filled-tonal-button>
+        <md-filled-tonal-button @click=${refreshLog}>${ic('refresh', 18, 'icon')}${t('刷新')}</md-filled-tonal-button>
         <md-outlined-button @click=${copyLog}>${ic('copy', 18, 'icon')}${t('复制')}</md-outlined-button>
-        <md-text-button @click=${() => { S.logFull = false; paint(); }}>${t('收起')}</md-text-button>
+        <md-text-button @click=${closeLogFull}>${t('收起')}</md-text-button>
       </div>
-      <p class="small muted" style="margin:0">来源 <span class="mono">/data/local/tmp/auto_hotspot.log</span></p>
+      <p class="small muted" style="margin:0">${t('来源')} <span class="mono">${arch || '/data/local/tmp/auto_hotspot.log'}</span></p>
+
+      <div class="sep"></div>
+      <div class="card-head" style="margin:0">
+        <h2>${ic('terminal', 20)}${t('日志归档')}</h2>
+        <span class="sub">${t(`${all.length} 个`)}</span>
+      </div>
+      ${S.logArchivesErr
+        ? html`<div class="note warn">${ic('warn', 20)}<div>${t('归档列表读取失败')} <md-text-button @click=${loadLogArchives}>${t('重试')}</md-text-button></div></div>`
+        : S.logArchives === null
+          ? html`<p class="small muted" style="margin:0">${t('正在读取…')}</p>`
+          : all.length
+            ? html`
+                <div class="row row-wrap" style="gap:8px">
+                  <md-filter-chip label=${t('当前日志')} ?selected=${!arch} @click=${selectLogLive}></md-filter-chip>
+                  ${archives.map((a) => html`
+                    <md-filter-chip label=${logArchiveLabel(a)} ?selected=${arch === a.name} title=${a.name}
+                      @click=${() => selectLogArchive(a.name)}></md-filter-chip>`)}
+                </div>
+                ${all.length > LOG_ARCHIVE_LIMIT
+                  ? html`<p class="small muted" style="margin:0">${t(`仅显示最近 ${LOG_ARCHIVE_LIMIT} 个归档`)}</p>`
+                  : nothing}`
+            : html`<p class="small muted" style="margin:0">${t('暂无日志归档')}</p>`}
     </div>`;
 }
 
@@ -1622,7 +1836,7 @@ function onRefresh() {
   else if (S.tab === 'dev') refreshDev();
   else if (S.tab === 'cfg') loadCfg();
   else if (S.tab === 'conn') refreshConn();
-  else { refreshAbout(); refreshLog(); refreshDev(false); }
+  else { refreshAbout(); refreshLog(); refreshDev(false); loadLogArchives(); }
 }
 
 function bottomNav() {
@@ -2182,6 +2396,23 @@ function demoLog() {
     '[18:02:30] [vipmap] ✓ vip: 192.168.1.2→10.203.100.207(wlan2)',
     '[18:02:52] ✗ skin temp 56.4℃ > 55℃',
     '[18:03:10] · conditions met, hotspot was opened manually, leaving it alone',
+  ].join('\n');
+}
+
+/** 归档样例（展示模式 / 无管理器预览）：与 logrotate.sh 的命名/格式一致 */
+function demoLogArchives() {
+  const now = Math.floor(Date.now() / 1000);
+  return [
+    { name: 'auto_hotspot-20261217-235959-22886.log', size: 148512, mtime: now - 1800 },
+    { name: 'auto_hotspot-20261217-210000-21540.log', size: 96320, mtime: now - 14000 },
+    { name: 'auto_hotspot-20261216-080000-19001.log', size: 58112, mtime: now - 90000 },
+  ];
+}
+function demoLogArchive(name) {
+  return [
+    `[12-17 23:59:58] · archived snapshot: ${name}`,
+    '[12-17 23:59:59] ✓ on charger (AC), battery 75% > 50% (12.3W)',
+    '[12-17 23:59:59] · hotspot state: off',
   ].join('\n');
 }
 

@@ -15,6 +15,10 @@
 > **2026-12-17 第五轮（1.80）**：DNS 非 T 探针 2-strike + 0.3s 复检（T 仍立即）；看门狗加 Recv-Q ≥512B×4 的 S 挂死检测；
 > cpuwatch 的 dns_tether 旧 stop/start 退役（改 dhcpdns ensure；看门狗 2s tether guard）；CI 三 job。详见 [docs/33](33-round5-2026-12-17.md)。
 >
+> **2026-12-18 第九轮（1.84）**：5353 DNS 看门狗（T/t、Recv-Q S-hang、tether guard）迁入 Go `ah-netd`（`src/ahnetd/dnswatch.go`），
+> 心跳 `ah_net/dns.watch_go` + stabilityd shell 兜底；WebUI 日志归档浏览器/48 键数值范围校验/S.cfg 修复；设备 config 66→113；
+> VPN 保活/自动重拉启用 + 通知“VPN 未连接”。详见 [docs/37](37-round9-2026-12-18.md)。
+>
 > **2026-12-17 第八轮（1.83）**：DNS 可观测性（`dns_proxy_start`/`dns_restart_storm`、`tools/dns-report.sh`、WebUI DNS 卡/告警、
 > `status.sh` DNS/监督段）；`config-validate --missing` + `tools/config-migrate.sh`；`dhcpdns native`（抑制文件 + detached
 > tether stop→start 重建；`NETMON_DNS=0` 自动拉回 tether）；`tools/soak.sh` 24h 采样。详见 [docs/36](36-round8-2026-12-17.md)。

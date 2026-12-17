@@ -25,12 +25,15 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 # ============================================================================
 for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go \
          src/ahnetd/netlink_other.go src/ahnetd/proc_other.go src/ahnetd/go.mod \
-         src/ahnetd/main_test.go tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
+         src/ahnetd/main_test.go src/ahnetd/dnswatch.go src/ahnetd/dnswatch_linux.go \
+         src/ahnetd/dnswatch_other.go src/ahnetd/dnswatch_test.go \
+         tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
 
 SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
-          "$ROOT/src/ahnetd/proc_linux.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
+          "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -65,9 +68,30 @@ t_contains '"+%z"' "$SRC" "日志本地时区：启动时用 date +%z 探测（�
 t_contains "time.FixedZone" "$SRC" "日志本地时区：time.Local 用固定偏移"
 t_contains "applyLocalTimezone()" "$SRC" "常驻启动在写首行 [netd] 日志前应用本地时区"
 
+# 1.84：5353 DNS 看门狗迁入 Go（阶段 1）+ 心跳/shell 兜底。
+t_contains "go runDNSWatch" "$SRC" "ah-netd 启动 Go DNS 看门狗 goroutine"
+t_contains "AH_DNS_WATCH" "$SRC" "AH_DNS_WATCH=0 可关闭 Go 看门狗（shell 兜底接管）"
+t_contains "dns.watch_go" "$SRC" "Go 写心跳 ah_net/dns.watch_go"
+t_contains "dns.restart_req" "$SRC" "共享 3s 去重占位 dns.restart_req"
+t_contains "dns_stopped_watch" "$SRC" "触发写 dns_stopped_watch 事件"
+t_contains "dnsstop-watch: 5353 pid=" "$SRC" "触发日志沿用 stabilityd dnsstop-watch 措辞"
+t_contains "system dns_tether reappeared" "$SRC" "tether guard 日志/语义与 shell 一致"
+t_contains "(S-hang?)" "$SRC" "S 挂死 reason 文案一致"
+t_contains "state=T" "$SRC" "T 冻结 reason 文案一致"
+t_contains "readUDPRecvQFrom" "$SRC" "直接读 /proc/net/udp 的 rx_queue（不再 fork ss/awk）"
+t_contains 'Join(procRoot, "net", "udp")' "$SRC" "读 fake/real procRoot 的 net/udp（可单测）"
+t_contains "tetherRunningInProc" "$SRC" "扫 /proc cmdline 找 dns_tether（不再 fork pgrep）"
+t_contains "O_EXCL" "$SRC" "claim 使用 O_EXCL（等效 set -C）"
+t_contains "startDetachedProcess" "$SRC" "netmon dns restart 用 setsid detached"
+t_contains "dnswatch started" "$SRC" "启动日志 dnswatch started（设备可验证）"
+t_contains "dnswatch stopped" "$SRC" "退出清理心跳并打 dnswatch stopped"
+t_contains "dnsWatchClaimWindow" "$SRC" "claim 窗口常量与 shell 一致（3s）"
+t_contains "dnsWatchHeartbeatFresh" "$SRC" "心跳新鲜阈值常量"
+
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
-              "$ROOT/src/ahnetd/proc_linux.go" 2>/dev/null | sed 's#//.*$##')
+              "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
+              "$ROOT/src/ahnetd/dnswatch_linux.go" 2>/dev/null | sed 's#//.*$##')
 for pat in iptables ip6tables "ip rule add" "ip route replace" "ip route add" "ip route del"; do
   t_not_contains "$pat" "$GOCODE" "ah-netd 不直接写内核策略（无 '$pat'）"
 done

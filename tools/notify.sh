@@ -36,6 +36,7 @@ st=$(sh "$MODDIR/webroot/api.sh" status 2>/dev/null)
 g() { echo "$st" | grep -m1 "^$1=" | cut -d= -f2-; }
 alive=$(g alive); force=$(g force); ap=$(g ap); ncli=$(g clients)
 lvl=$(g batt_level); bat=$(g batt_temp); vrules=$(g vpn_rules); vif=$(g vpn_iface)
+voff=$(g vpn_off); vstate=$(g vpn_state)
 
 hr() {
   b=${1:-0}
@@ -73,6 +74,21 @@ case "${vrules:-0}" in
   ''|*[!0-9]*) ;;
   *) [ "$vrules" -gt 0 ] && vpn="VPN ${vif:-?}" ;;
 esac
+# 1.84：VPN 应在线（用户没关 vpn_off=1）但状态不是 on / 状态缺失 → 常驻通知直接显示未连接，
+# 不再只靠「VPN tun0」/「—」让用户猜。vpn_state 形如 `want=1 state=on tun=tun0 dns=…`。
+if [ "${voff:-0}" != "1" ]; then
+  case "$vstate" in
+    *want=1*)
+      case "$vstate" in
+        *state=on*) ;;
+        *) case "$LNG" in
+             zh) vpn="VPN 未连接" ;;
+             ja) vpn="VPN 未接続" ;;
+             *)  vpn="VPN disconnected" ;;
+           esac ;;
+      esac ;;
+  esac
+fi
 
 n=${ncli:-0}; L=${lvl:-?}; T=${bat:-?}
 if [ -n "$ap" ]; then

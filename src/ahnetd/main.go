@@ -833,6 +833,15 @@ func runDaemon() int {
 		pid, version, runtime.GOOS, runtime.GOARCH, netlinkGroupsText,
 		cfg.debounce, cfg.maxDelay, cfg.minInterval, cfg.wake, cfg.netctl)
 
+	// 1.84：5353 DNS 看门狗迁入 Go（第一阶段）。心跳 ah_net/dns.watch_go 供 stabilityd 的
+	// shell 看门狗判断是否退避；Go 不在/心跳过期时 shell 自动恢复原逻辑。
+	dnsCfg := loadDNSWatchConfig(cfg)
+	if dnsCfg.enabled {
+		go runDNSWatch(ctx, dnsCfg, log)
+	} else {
+		log.printf("dnswatch disabled (AH_DNS_WATCH=0); stabilityd shell watchdog stays active")
+	}
+
 	var (
 		pending     eventKind
 		pcount      int64

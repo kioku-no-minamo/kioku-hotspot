@@ -167,6 +167,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.84 | **Go 看门狗阶段 1 + WebUI 收尾 + 迁移落地 + VPN 保活**：5353 DNS 看门狗（T/t、Recv-Q S-hang、tether guard）迁入 `ah-netd`（`src/ahnetd/dnswatch.go`，直接读 `/proc/net/udp`/stat，无 fork），写 `ah_net/dns.watch_go` 心跳；stabilityd shell 看门狗保留兜底（心跳 ≤3s 退避，过期接管）；日志归档浏览器（`api.sh logarchives/logarchive` + WebUI chips）；48 个 int/num 键范围校验（RANGES↔TSV 由 check-schema 校验）；S.cfg 陈旧修复；设备 config 66→113（47 键）；VPN 保活/重拉启用 + 通知“VPN 未连接”；docs/37 |
 | 1.83 | **可观测性 / 配置迁移 / native DNS / 24h 采样**：`dns_proxy_start`/`dns_restart_storm` 事件 + `tools/dns-report.sh`（21 KV：引擎/重启今日与1h/最近原因/force_fb/tether/告警）+ `api.sh dnshealth` + `status.sh` DNS/监督段 + WebUI 稳定性卡 DNS 块与告警；`config-validate --missing` + `tools/config-migrate.sh`；`dhcpdns.sh native`（抑制文件 + detached tether stop→start 重建，`NETMON_DNS=0` 自动拉回 tether）；`tools/soak.sh` 24h 采样（设备已启动）；清旧备份 122MB；docs/02、README 版本表、新 docs/36 |
 | 1.82 | **tunshare 采用 + T 冻结去重**：supervisor `adopt_tunshare` 采用既有 tunshare（结束 60s rc=0 重启循环；采用后 stop/restart/退出都按该 pid 工作）；stabilityd 用 `dns.restart_req` + `set -C` 3s 占位，使主循环 early-T 与看门狗只发一次 `netmon dns restart`。`dns-freeze` delta=1，看门狗 T 触发 1.0s |
 | 1.81 | **内置 dnsmasq 2.93（静态 arm64）+ 真正多上游 failover**：`bin/dnsmasq` 用 Zig 0.17.1 从上游源码可复现构建（GPL-2.0，`tools/build-dnsmasq.sh`）；5353 用 `--strict-order` 主上游 + 直连 223.5.5.5 fallback（`--user=` 适配 Android 无 root passwd；系统 2.51 回退仍单上游）；修 tether guard / `dhcpdns tether_pids` 的 `/proc` 全扫性能 bug（`dns-freeze` 回 1.0s、ensure 0.19s） |
@@ -269,4 +270,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-17 (v1.83)*
+*Last updated: 2026-12-18 (v1.84)*

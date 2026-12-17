@@ -83,6 +83,30 @@ export function parseDev(text) {
   return d;
 }
 
+/**
+ * 解析 api.sh `logarchives` 的输出（1.84）：
+ *   count=N
+ *   archive=<name>|<size>|<mtime_epoch>
+ * 只收 logrotate.sh 命名规则的 basename；按 mtime 降序、名称降序（新→旧）。
+ * count=0 / 空文本 → []；畸形行忽略（前端不用相信 shell 输出）。
+ */
+export function parseLogArchives(text) {
+  const out = [];
+  String(text || '').split('\n').forEach((line) => {
+    const m = /^archive=(.+)$/.exec(line.trim());
+    if (!m) return;
+    const p = m[1].split('|');
+    if (p.length !== 3) return;
+    const name = p[0];
+    if (!/^auto_hotspot-[0-9]{8}-[0-9]{6}[A-Za-z0-9._-]*\.log$/.test(name) || name.indexOf('..') >= 0) return;
+    const size = Number(p[1]), mtime = Number(p[2]);
+    if (!Number.isFinite(size) || !Number.isFinite(mtime) || size < 0 || mtime < 0) return;
+    out.push({ name, size, mtime });
+  });
+  out.sort((a, b) => (b.mtime - a.mtime) || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+  return out;
+}
+
 export function fmtDur(sec) {
   sec = Math.max(0, Math.round(+sec || 0));
   const hh = Math.floor(sec / 3600), mm = Math.round((sec % 3600) / 60);
