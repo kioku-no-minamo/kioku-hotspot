@@ -9,11 +9,13 @@
 #   - hard（立刻 fail-open）：vpn=absent|unknown、tunshare 不活（ts_ok=0）、sing-box 不活
 #     （sb_ok=0）、客户端路径连续失败（path_fails>=2）。
 #   - vpn=down：先给 SB_FAILOPEN_DELAY 秒迟滞（数据面继续走 sb0），超时才 fail-open；
-#     DNS 故障不迟滞（DNS 先切 5354，因为 DNS 黑洞比数据面假死更隐蔽）。
+#     DNS 故障不迟滞（DNS 探针失败立即置 dns_failover 诊断位；1.78 起客户端 DNS 仍是 5353，
+#     由 5353 内部上游 failover + stabilityd watchdog 重启处理，没有顶层 5354 规则）。
 #   - latch：一旦 fail-open，必须等 vpn 回到 up 且 ts_ok/sb_ok/path 都恢复才清除，
 #     避免边缘隧道 1 秒内来回抖。
 #   - dns_failover：fail_open、vpn≠up、DNS 探针连续失败（hint）、5353 不活、路径失败，
-#     任一成立就切 5354（netctl 会同时要求 fallback_alive）。
+#     任一成立就置 1。**仅诊断/UI**：1.78 起 netctl 不再据此生成 AHCTL_DNS_TOP，客户端
+#     唯一 DNS 目标仍是 AHCTL_DNS→5353（proxy 不在时才由 netctl 按 base 优先级应急）。
 #
 # 用法：sh tools/decide.sh vpn=up down_for=0 delay=10 ts_ok=1 sb_ok=1 dns_up=1 dns_hint=0 path_fails=0 latch=0
 # 输出：fail_open=0|1 / dns_failover=0|1 / latch=0|1 / note=...

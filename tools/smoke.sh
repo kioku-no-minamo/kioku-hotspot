@@ -281,13 +281,14 @@ if [ "$LIVE" = "1" ]; then
     if [ "${untagged53:-0}" = "0" ]; then ok "无旧版无注释 53 DNAT 残留"
     else bad "还有 $untagged53 条无注释 53 DNAT（netmon 旧规则）"; fi
 
-    # ---- DNS 劫持目标 ↔ 实际监听（netctl 的 AHCTL_DNS* 链）----
+    # ---- DNS 劫持目标 ↔ 实际监听（netctl 的 AHCTL_DNS；1.78 单一客户端解析器）----
     DNSPID=/data/local/tmp/ah_net/dns.pid
-    target=$(iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
-    top_on=0; [ -n "$target" ] && top_on=1
-    [ -z "$target" ] && target=$(iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
-    [ -n "$target" ] && { [ "$top_on" = 1 ] && ok "DNS 顶层兜底生效 → $target" || ok "DNS 劫持目标 $target"; } \
+    target=$(iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null | sed -n 's/.*--to-destination \([^ ]*\).*/\1/p' | head -1)
+    [ -n "$target" ] && ok "DNS 劫持目标 $target（单一客户端解析器 AHCTL_DNS）" \
       || warn "AHCTL_DNS 里没有 DNS 劫持目标（客户端 DNS 可能走系统解析器）"
+    legacy_top=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null | grep -F -- '-j AHCTL_DNS_TOP' | head -1)
+    if [ -z "$legacy_top" ]; then ok "无旧 AHCTL_DNS_TOP 顶层兜底（1.78 单解析器，客户端 DNS 只走 AHCTL_DNS）"
+    else bad "仍有旧 AHCTL_DNS_TOP 顶层钩子（应跑 netctl.sh cleanup-legacy）"; fi
 
     # 5353 代理：pid 活着 + 命令行对 + 真的在 listen + 不空转
     d53ok=0
@@ -312,15 +313,15 @@ if [ "$LIVE" = "1" ]; then
         else bad "5353 dnsmasq CPU ${d} ticks/2s（疑似 stdin 空转）"; fi
       fi
     else
-      warn "5353 dnsmasq 未运行（dns.pid: ${p:-空}；此时应由 5354 顶层兜底）"
+      warn "5353 dnsmasq 未运行（dns.pid: ${p:-空}；客户端 DNS 会失败：5354 只作应急 base，不再接常规客户端 DNAT）"
     fi
 
-    # 5354 蜂窝兜底 DNS：常驻 + 不空转
+    # 5354 应急 base：常驻 + 不空转（1.78 起只在 dns.json proxy_alive=0 时作客户端 base；不作第二上游）
     c54ok=0
     cp=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
     if [ -n "$cp" ] && [ -d "/proc/$cp" ] \
        && case "$(cat "/proc/$cp/cmdline" 2>/dev/null | tr '\0' ' ')" in *'port=5354'*) true;; *) false;; esac; then
-      c54ok=1; ok "DNS 备用实例 5354 运行中 (pid=$cp)"
+      c54ok=1; ok "DNS 应急 base 5354 运行中 (pid=$cp)"
       a=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
       sleep 1
       b=$(awk '{print $14 + $15}' "/proc/$cp/stat" 2>/dev/null)
@@ -330,13 +331,13 @@ if [ "$LIVE" = "1" ]; then
         else bad "5354 CPU ${d} ticks/1s（疑似 stdin 空转/耗电）"; fi
       fi
     else
-      warn "DNS 备用实例 5354 未运行（DNS 故障时没有兜底）"
+      warn "DNS 应急 base 5354 未运行（5353 单上游不受影响；proxy 不在时没有 5354 应急 base）"
     fi
 
     # 目标与 listener 对齐
     case "$target" in
       *:5353) [ "$d53ok" = 1 ] && ok "DNS 目标 5353 确实在监听" || bad "DNS 目标指向 5353，但代理没在监听" ;;
-      *:5354) [ "$c54ok" = 1 ] && ok "DNS 目标 5354 确实在运行" || bad "DNS 目标指向 5354，但兜底实例不在" ;;
+      *:5354) [ "$c54ok" = 1 ] && ok "DNS 目标 5354 确实在运行（应急 base）" || bad "DNS 目标指向 5354，但应急实例不在" ;;
       '') ;;
       *) ok "DNS 目标 $target（直连隧道 DNS，无本机实例可查）" ;;
     esac
@@ -359,10 +360,10 @@ if [ "$LIVE" = "1" ]; then
         up) ok "VPN 健康探测 vpn=up" ;;
         *)  warn "VPN 健康探测 vpn=${hs:-?}" ;;
       esac
-      if [ "$fo" = "1" ]; then warn "fail-open 生效（客户端直连 + DNS 兜底 5354）"; else ok "fail-open 未触发"; fi
+      if [ "$fo" = "1" ]; then warn "fail-open 生效（客户端直连；DNS 仍走 5353，上游由 fail_open 切到 223.5.5.5）"; else ok "fail-open 未触发"; fi
       if [ "$dp" = "ok" ]; then ok "DNS 主动探针：5353 答对（one.one.one.one → 1.1.1.1/1.0.0.1）"; else warn "DNS 主动探针=$dp"; fi
       [ -n "$cp" ] && { if [ "$cp" = "weak" ]; then bad "客户端路径探针：weak（客户端第一跳走错）"; else ok "客户端路径探针：$cp"; fi; }
-      [ "$df" = "1" ] && warn "dns_failover=1（DNS 当前由 5354 兜底）" || ok "dns_failover=0"
+      [ "$df" = "1" ] && warn "dns_failover=1（诊断：DNS 探针失败/兜底；客户端 DNS 仍是 5353，无顶层切换）" || ok "dns_failover=0"
     else
       warn "缺 net.json（stabilityd 可能未运行）"
     fi

@@ -2,6 +2,14 @@
 
 > [← 返回文档索引](README.md) · [← 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md)
 >
+> **2026-12-17 第三轮（1.78）变更**：客户端 DNS 收敛为**单一解析器 5353**；`AHCTL_DNS_TOP` 链/钩子已删除
+> （`nat PREROUTING` 顺序现为 `AHCTL_VIP_PRE → AHCTL_DNS → AHCTL_PFWD`）；5354 只作应急 base（proxy 不在时）
+> 与 CPU 看门狗对象（**不再作第二上游**：dnsmasq 2.51 多 default 上游实测会卡死）；上游 failover 由 stabilityd
+> 探针驱动的 `dns.force_fb`（120s TTL）+ fail_open 切换完成；`dns_failover` 仅诊断（不再切 DNAT）；netwatch
+> 优先用 Go `bin/ah-netd`（netlink 事件→wake + reconcile）；主日志由 `tools/logrotate.sh` 归档 24h。
+> 下文 §1/§2/§4 的 DNS 顶层描述是 1.77 时的设计，
+> 最新以 [docs/31 §1](31-round3-2026-12-17.md) 为准（其余矩阵/状态契约仍有效）。
+>
 > 对应 docs/27 的 **P0-1（单一 owner）/ P0-2（状态机）/ P0-3（状态收敛）/ P0-4（客户端探针）/ P0-5（契约去重）**。
 > 写于 2026-12-17。文中的「现在」指本仓库 HEAD（整改后）；整改记录见 [29](29-rectification-2026-12-17.md)。
 

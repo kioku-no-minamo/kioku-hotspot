@@ -33,7 +33,7 @@ done
 t_contains "破坏性" "$LIST" "--list 标注破坏性"
 t_contains "是(VPN)" "$LIST" "--list 标注 vpn-absent 动真实 VPN"
 t_contains "目标" "$LIST" "--list 显示断言目标阈值"
-t_contains "切兜底≤8s" "$LIST" "--list dns-freeze 目标默认 ≤8s（lead 决策）"
+t_contains "重启恢复≤12s" "$LIST" "--list dns-freeze 目标默认 ≤12s（watchdog 重启 5353）"
 t_contains "fail-open≤25s" "$LIST" "--list stabilityd-freeze 目标 ≤25s"
 t_contains "自愈≤12s" "$LIST" "--list rule-drift 目标 ≤12s"
 
@@ -59,11 +59,11 @@ AH_STATE_DIR="$NO_STATE" DRILL_SCALE=2 "$SELF_SH" "$DRILL" --list > "$WORK/list2
 t_zero $? "DRILL_SCALE=2 --list 退出 0"
 LIST2=$(cat "$WORK/list2.out")
 t_contains "DRILL_SCALE=2" "$LIST2" "列表显示倍率"
-t_contains "切兜底≤16s" "$LIST2" "DRILL_SCALE=2 放大 dns-freeze 目标"
+t_contains "重启恢复≤24s" "$LIST2" "DRILL_SCALE=2 放大 dns-freeze 目标"
 
 AH_STATE_DIR="$NO_STATE" DRILL_SCALE=1 "$SELF_SH" "$DRILL" --list --scale 2 > "$WORK/list3.out" 2>&1
 t_zero $? "--scale 2 --list 退出 0"
-t_contains "切兜底≤16s" "$(cat "$WORK/list3.out")" "--scale 2 放大目标"
+t_contains "重启恢复≤24s" "$(cat "$WORK/list3.out")" "--scale 2 放大目标"
 t_contains "DRILL_SCALE=2" "$(cat "$WORK/list3.out")" "--scale 2 列表显示倍率"
 
 AH_STATE_DIR="$NO_STATE" DRILL_SCALE=1 "$SELF_SH" "$DRILL" --list --scale 0 > "$WORK/badscale.out" 2>&1
@@ -99,8 +99,11 @@ t_contains "state_get" "$SRC" "使用 state.sh state_get"
 t_contains "nl_client_src" "$SRC" "使用 netlib nl_client_src"
 t_contains "nl_share_ifaces" "$SRC" "使用 netlib nl_share_ifaces"
 t_contains "nl_tun_iface" "$SRC" "使用 netlib nl_tun_iface"
-t_contains "AHCTL_DNS_TOP" "$SRC" "client_dns 解析 AHCTL_DNS_TOP"
-t_contains "AHCTL_DNS" "$SRC" "client_dns 回退 AHCTL_DNS"
+t_contains "dns_top_absent" "$SRC" "drill 断言旧 AHCTL_DNS_TOP 顶层不存在（单解析器）"
+t_not_contains "dns_top_fallback_client_ok" "$SRC" "drill 不再有 5354 顶层兜底断言"
+t_contains "dns5353_restarted" "$SRC" "dns-freeze 断言 watchdog 重启 5353（新 pid）"
+t_contains "AHCTL_DNS" "$SRC" "client_dns 解析 AHCTL_DNS（唯一客户端目标）"
+t_contains "T_DNS_FAILOPEN" "$SRC" "singbox/tunshare 的 DNS 恢复有独立阈值"
 t_contains "--to-destination" "$SRC" "从 DNAT 规则提取目标"
 t_contains "+time=1 +tries=1 +short" "$SRC" "dig 参数按规格"
 t_contains "curl -4 -sS -o /dev/null" "$SRC" "client_http 用 curl 取 http_code"

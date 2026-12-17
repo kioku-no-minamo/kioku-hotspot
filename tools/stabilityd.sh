@@ -8,7 +8,10 @@
 # 每个循环（健康 2s / 异常 1s）做这些事：
 #   1. VPN 健康探测（经上游隧道接口；路由 + curl 主动探测；down 有迟滞，恢复要连续 2 次 OK）
 #   2. DNS 主动探针（客户端实际用的 192.168.1.1:5353 是否"答对" one.one.one.one → 1.1.1.1/1.0.0.1）
-#      + 5354 蜂窝兜底实例的生命周期（DNS 故障 ≤5s 能切过去；x2 重启 5353，x4 顶层切 5354）
+#      + 5354 实例生命周期（1.78 起只作应急 base（proxy 不在时）/ CPU 看门狗对象，不再有客户端顶层 DNAT；
+#        常驻但不接客户端流量，仍受 cpu-restart / spin 看门狗管理）
+#      + 首次彻底失败（UDP+TCP 都不对）→ 置 dns_hint/dns_failover（诊断/UI）并立即（30s 冷却）
+#        异步请 netmon 重启 5353；fail_open 切换时也请 netmon 重启以切换主上游
 #      + 消费 cpuwatch 的 dns-cell.cpu-restart 请求：校验 pidfile + cmdline 后重启 5354
 #   3. 客户端视角路径探针（从真实客户端地址 `ip route get ... from <client> iif <iface>` 看是否进 sb0）
 #   4. VIP 探针（启用时：VIP DNAT 规则在不在 + 目标 ping 得通；规则注释 ahctl-vip，
@@ -29,7 +32,11 @@ nl_defaults
 
 LOG=$AH_LOG
 PIDF=/data/local/tmp/stabilityd.pid
-NETMON="$MODDIR/tools/netmon.sh"
+# 注意：不要叫 NETMON —— config.conf 的 NETMON=1 是流量统计开关，read_cfg() 每次
+# source 配置都会把它覆盖成 "1"，导致 `sh "$NETMON" dns restart` 变成 `sh 1 ...`
+# 静默失败（2026-12-17 12:22 P1-8 事故）。路径类内部变量统一以 _SH 结尾，并在
+# read_cfg() 里用 local 影子保护（见该函数）。
+NETMON_SH="$MODDIR/tools/netmon.sh"
 NETCTL="$MODDIR/tools/netctl.sh"
 DECIDE="$MODDIR/tools/decide.sh"
 NETMON_DIR=/data/local/tmp/ah_net
@@ -39,6 +46,7 @@ CELLFIFO="$NETMON_DIR/dns-cell.fifo"
 # cpuwatch 的 5354 CPU 重启请求（内容 = 期望的 5354 pid）；stabilityd 负责消费并重启。
 CELL_CPU_REQ="$NETMON_DIR/dns-cell.cpu-restart"
 CELL_CPU_REQ_WORK="$NETMON_DIR/dns-cell.cpu-restart.take.$$"
+DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
 # 5354 的 pid/cmdline 校验默认读 /proc；STABILITYD_PROC 仅离线测试覆盖。
 CELL_PROC=${STABILITYD_PROC:-/proc}
 CELLPORT=${DNS_FALLBACK_PORT:-5354}
@@ -46,12 +54,18 @@ ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
 DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
 DNS_DIG=${DNS_DIG:-/data/data/com.termux/files/usr/bin/dig}
 VIP_STATE=/data/local/tmp/ah_vip.state
-DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-2}     # 2s 一次：DNS 故障 ≤5s 就要切到 5354（audit P0-4）
+DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-2}     # 2s 一次：首次彻底失败即触发重启（单解析器，目标 ≤5s 恢复）
 DNS_PROBE_NAME=${DNS_PROBE_NAME:-one.one.one.one}
 DNS_PROBE_EXPECT=${DNS_PROBE_EXPECT:-"1.1.1.1 1.0.0.1"}
-DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-2}  # 连续 2 次不答对 → 请 netmon 重启 5353
-DNS_HINT_AFTER=${DNS_HINT_AFTER:-1}        # 首次探针彻底失败（UDP+TCP 都不对）→ 顶层切 5354（≤~5s）；x2 再重启 5353
+DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-1}  # 首次彻底失败（UDP+TCP 都不对）→ 请 netmon 重启 5353
+DNS_HINT_AFTER=${DNS_HINT_AFTER:-1}        # 首次彻底失败 → dns_hint/dns_failover=1（仅诊断/UI，不改客户端 DNAT）
 DNS_RESTART_COOLDOWN=${DNS_RESTART_COOLDOWN:-30}
+DNS_FO_DEBOUNCE=${DNS_FO_DEBOUNCE:-3}      # fail_open 0↔1 引起的 5353 重启去抖（秒）；与探针冷却独立
+# 健康驱动的上游 failover（dnsmasq 2.51 多 default server 会卡死，不能用多 --server）：
+# 探针连续失败 ≥ DNS_FALLBACK_AFTER 次 → 写 ah_net/dns.force_fb（now+TTL）→ 重启 5353，
+# netmon dns_upstream() 改返回 VPN_SHARE_DNS_FALLBACK；TTL 过期后下一次 tick/重启回隧道 DNS。
+DNS_FALLBACK_AFTER=${DNS_FALLBACK_AFTER:-2}
+DNS_FALLBACK_TTL=${DNS_FALLBACK_TTL:-120}
 PATH_PROBE_EVERY=${PATH_PROBE_EVERY:-3}
 VIP_PROBE_EVERY=${VIP_PROBE_EVERY:-15}
 NETCTL_EVERY=${NETCTL_EVERY:-4}
@@ -86,6 +100,8 @@ DNS_PROBE_HINT=0
 DNS_PROBE_STATE=unknown
 DNS_ANSWER=""
 LAST_DNS_RESTART=0
+DNS_RESTART_PENDING=0
+LAST_DNS_FO_RESTART=0
 LAST_DNS_OK_LOG=0
 LAST_DNS_ON=0
 
@@ -113,11 +129,28 @@ IFACES=""
 ALIAS_UP=0
 CELL_TICKS=0
 CELL_TS=0
+WOKE=0
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [stabilityd] $*" >> "$LOG"; }
 event() { state_event "$1" "${2:-}" 2>/dev/null; }
 
 read_cfg() {
+  # P1-8：config.conf 的键和 stabilityd 内部变量在同一 shell 里，直接 `. "$CONF"` 时
+  # 同名键会把内部值覆盖（事故：NETMON=1 覆盖 netmon.sh 路径，重启变 `sh 1 dns restart`）。
+  # 这里把「非配置键」的内部路径/状态变量声明为 local：source 的赋值只落在局部，
+  # 不会动全局；真正的配置键（SB_*/DNS_*_AFTER/VPN_SHARE_*/PHONE_ALIAS_IP/...）照旧
+  # 写全局。已知唯一同名键是 NETMON（已改名 NETMON_SH 并不再使用）；新增内部变量时
+  # 请把名字加进这个 local 列表，避免再次被将来的配置键覆盖。
+  local NETMON NETMON_DIR NETMON_SH NETCTL DECIDE LOG PIDF \
+    CELLPID CELLLOG CELLFIFO CELL_CPU_REQ CELL_CPU_REQ_WORK CELL_PROC \
+    VIP_STATE IFACES VIF ALIAS_UP P_TUN_READY FO DNSFO LATCH_NEXT DNOTE \
+    PROBE_TS FAILS OKS DOWN_SINCE SB_API_TS SB_API_OK HEALTH_STATE HEALTH_CODE \
+    HEALTH_WHY HEALTH_TS LAST_HEALTH LAST_HEALTH_EVT DNS_PROBE_TS DNS_PROBE_FAILS \
+    DNS_PROBE_OKS DNS_PROBE_HINT DNS_PROBE_STATE DNS_ANSWER DNS_DIG \
+    LAST_DNS_RESTART DNS_RESTART_PENDING LAST_DNS_FO_RESTART LAST_DNS_OK_LOG DNS_FORCE_FB \
+    LAST_DNS_ON PATH_TS PATH_OK PATH_WHY CLIENT_PATH CLIENT_SRC PATH_FAILS \
+    VIP_TS VIP_OK VIP_TARGET VIP_LAST_OK FAILOPEN_LATCH LAST_FAILOPEN LAST_DNSFO \
+    LAST_NC_TS LAST_NC_SIG LAST_CFG_TS CFG_SIG WOKE EDGE_OKS PROXY_WARNED
   SB_PATH_PROBE=1
   SB_PATH_PROBE_FAILS=2
   SB_FAILOPEN_DELAY=10
@@ -129,6 +162,7 @@ read_cfg() {
   [ -f "$CONF" ] && . "$CONF" 2>/dev/null
   ALIAS=${PHONE_ALIAS_IP:-192.168.1.1}
   DNS_FALLBACK=${VPN_SHARE_DNS_FALLBACK:-223.5.5.5}
+  CELLPORT=${DNS_FALLBACK_PORT:-5354}
   case "$DNS_FALLBACK" in
     ''|*[!0-9.]*|*.*.*.*.*) DNS_FALLBACK=223.5.5.5 ;;
   esac
@@ -449,6 +483,87 @@ dns_probe_once() { # $1=port, $2=extra dig args（可空）
   return 0
 }
 
+# 异步调用 netmon 的 DNS 子命令（on|restart）。固定走 NETMON_SH 绝对路径；
+# 不经过 $PATH，也不再引用可能被 config 覆盖的变量。
+dns_ctl_async() { # $1=on|restart
+  ( setsid sh "$NETMON_SH" dns "$1" >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+}
+
+# 一次"彻底失败"（UDP+TCP 都不对）的 DNS 探针结果：
+#   - x DNS_HINT_AFTER 次：置 dns_hint=1（decide → dns_failover=1，仅诊断/UI；不再切客户端 DNAT）
+#   - x DNS_RESTART_AFTER 次且过了冷却：置 DNS_RESTART_PENDING=1，由主循环在 net.json 写完后
+#     统一异步重启 5353（此时 dnsmasq 读到的 fail_open 已是最新，避免拿旧上游白重启）。
+dns_probe_failed() { # $1=now
+  local now="${1:-0}"
+  case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  DNS_PROBE_STATE=fail
+  DNS_PROBE_FAILS=$((DNS_PROBE_FAILS + 1))
+  DNS_PROBE_OKS=0
+  [ "$DNS_PROBE_FAILS" = 1 ] && event dns_probe_fail "$DNS_PROBE_NAME"
+  if [ "$DNS_PROBE_FAILS" -ge "$DNS_HINT_AFTER" ] && [ "$DNS_PROBE_HINT" != 1 ]; then
+    DNS_PROBE_HINT=1
+    log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → dns_hint=1 (diagnostic only; client DNS stays on 5353, upstream failover handles it)"
+    event dns_probe_fallback "$DNS_PROBE_NAME"
+  fi
+  case "$LAST_DNS_RESTART" in ''|*[!0-9]*) LAST_DNS_RESTART=0 ;; esac
+  if [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; then
+    LAST_DNS_RESTART=$now
+    DNS_RESTART_PENDING=1
+    log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → restart netmon dnsmasq (owner: netmon)"
+    event dns_probe_restart "$DNS_PROBE_NAME"
+  fi
+  # 健康驱动的上游 failover：普通重启（同主上游）x2 仍失败 → 切 VPN_SHARE_DNS_FALLBACK 120s。
+  # 只写一次（未过期的 force_fb 存在就不重复写/不重复重启）；TTL 过期后 netmon 下次 tick
+  # 会把主上游切回隧道 DNS（dns_upstream 的 up 变化触发一次正常重启）。
+  if [ "$DNS_PROBE_FAILS" -ge "$DNS_FALLBACK_AFTER" ]; then
+    local _ff _need=0 _exp
+    _ff=$(cat "$DNS_FORCE_FB" 2>/dev/null | tr -d ' \r\n')
+    case "$_ff" in ''|*[!0-9]*) _need=1 ;; *) [ "$_ff" -le "$now" ] && _need=1 ;; esac
+    if [ "$_need" = 1 ]; then
+      _exp=$((now + DNS_FALLBACK_TTL))
+      if printf '%s\n' "$_exp" > "$DNS_FORCE_FB.$$" 2>/dev/null && mv -f "$DNS_FORCE_FB.$$" "$DNS_FORCE_FB" 2>/dev/null; then
+        log "⚠ DNS probe failed x$DNS_PROBE_FAILS → upstream failover to ${DNS_FALLBACK} for ${DNS_FALLBACK_TTL}s; restart 5353 (owner: netmon)"
+        event dns_upstream_fallback "ttl=$DNS_FALLBACK_TTL"
+        DNS_RESTART_PENDING=1
+        LAST_DNS_RESTART=$now
+      else
+        rm -f "$DNS_FORCE_FB.$$" 2>/dev/null
+      fi
+    fi
+  fi
+}
+
+dns_probe_succeeded() { # $1=now
+  local now="${1:-0}"
+  case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  DNS_PROBE_STATE=ok
+  if [ "$DNS_PROBE_FAILS" -gt 0 ] || [ "$DNS_PROBE_HINT" = 1 ]; then
+    log "DNS probe: 5353 answers correctly again ($DNS_ANSWER; after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT, pid=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null))"
+    event dns_probe_ok "$DNS_ANSWER"
+  fi
+  DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
+  if [ $((now - LAST_DNS_OK_LOG)) -ge 60 ]; then
+    LAST_DNS_OK_LOG=$now
+    log "DNS probe ok (5353 answered $DNS_PROBE_NAME → $DNS_ANSWER)"
+  fi
+}
+
+# fail_open 0↔1：5353 的主上游要在 隧道 DNS ↔ 223.5.5.5 之间切换（dns_upstream()）。
+# 不去等 netmon 的 30s tick，尽快请它重启 5353；DNS_FO_DEBOUNCE 秒内至多一次，
+# 防止 VPN 抖动时反复重启（被合并的那次最迟由 netmon tick 收敛）。与探针冷却独立。
+dns_failopen_switch() { # $1=new fail_open (0|1) [$2=now]
+  local now="${2:-}" last
+  [ -n "$now" ] || now=$(date +%s)
+  last=$LAST_DNS_FO_RESTART
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $((now - last)) -ge "$DNS_FO_DEBOUNCE" ] || return 1
+  LAST_DNS_FO_RESTART=$now
+  DNS_RESTART_PENDING=1
+  log "fail-open=$1 → restart 5353 to switch DNS upstream (owner: netmon, debounce ${DNS_FO_DEBOUNCE}s)"
+  event dns_upstream_switch "fail_open=$1"
+  return 0
+}
+
 # ---------------- 客户端视角路径探针 ----------------
 # 用真实客户端源地址做一次内核路由查询：
 #   ip route get 1.1.1.1 from <client> iif <iface> → dev ?
@@ -538,17 +653,20 @@ probe_vip() {
   return 0
 }
 
-# 主循环节拍睡眠：切成 0.5s 片；若 5354 CPU 重启请求文件出现则提前醒来，
-# 下一轮开头 cell_cpu_request 立即处理（正常健康拍仍为 2s）。
+# 主循环节拍睡眠：切成 0.5s 片；若 5354 CPU 重启请求文件或 netwatch 的 wake 文件
+# 出现则提前醒来。wake 由下一轮开头消费（rm -f）并立即重跑 VPN/DNS/路径探针 + reconcile；
+# 不在 sleep 里删，避免文件在探针前被删掉后又立刻被写→忙等（正常健康拍仍为 2s）。
 sleep_loop() {
   local _s="${1:-1}" _n=0 _max
   case "$_s" in ''|*[!0-9]*) _s=1 ;; esac
   _max=$((_s * 2))
   while [ "$_n" -lt "$_max" ]; do
     [ -f "$CELL_CPU_REQ" ] && return 0
+    [ -f "$AH_STATE_DIR/wake" ] && return 0
     sleep 0.5 2>/dev/null || sleep 1
     _n=$((_n + 1))
     [ -f "$CELL_CPU_REQ" ] && return 0
+    [ -f "$AH_STATE_DIR/wake" ] && return 0
   done
   return 0
 }
@@ -567,12 +685,21 @@ fi
 echo $$ > "$PIDF"
 printf '%s\n' -900 > "/proc/$$/oom_score_adj" 2>/dev/null
 trap 'stop_cell_dns 2>/dev/null; rm -f "$PIDF" "$CELL_CPU_REQ_WORK"; exit 0' TERM INT
-log "started (probe=$SB_PATH_PROBE delay=$SB_FAILOPEN_DELAY fallback=$DNS_FALLBACK)"
+log "started (probe=$SB_PATH_PROBE delay=$SB_FAILOPEN_DELAY fallback=$DNS_FALLBACK dns_probe_every=$DNS_PROBE_EVERY dns_restart_after=$DNS_RESTART_AFTER dns_hint_after=$DNS_HINT_AFTER dns_cooldown=$DNS_RESTART_COOLDOWN)"
 event stability_start
 
 while true; do
   read_cfg
   now=$(date +%s)
+  # netwatch（netlink 事件）写 wake：在跑探针前消费掉，并把本轮的探针/对账定时器清零，
+  # 让 VPN/DNS/路径探针与 netctl reconcile 立即执行一次（下一轮恢复常规 2s 节奏）。
+  WOKE=0
+  if [ -f "$AH_STATE_DIR/wake" ]; then
+    rm -f "$AH_STATE_DIR/wake" 2>/dev/null
+    WOKE=1
+    PROBE_TS=0; DNS_PROBE_TS=0; PATH_TS=0; LAST_NC_TS=0
+  fi
+  DNS_RESTART_PENDING=0
   nl_refresh
   nl_load_state
 
@@ -614,7 +741,7 @@ while true; do
   if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then
     if [ $((now - LAST_DNS_ON)) -ge 3 ]; then
       LAST_DNS_ON=$now
-      ( setsid sh "$NETMON" dns on >/dev/null 2>&1 </dev/null & ) 2>/dev/null
+      dns_ctl_async on
     fi
   fi
   # ---- DNS 主动探针：客户端实际用的 5353 能不能答对 ----
@@ -623,31 +750,9 @@ while true; do
   elif [ -x "$DNS_DIG" ] && [ $((now - DNS_PROBE_TS)) -ge "$DNS_PROBE_EVERY" ]; then
     DNS_PROBE_TS=$now
     if dns_probe_once 5353 || dns_probe_once 5353 "+tcp"; then
-      DNS_PROBE_STATE=ok
-      if [ "$DNS_PROBE_FAILS" -gt 0 ] || [ "$DNS_PROBE_HINT" = 1 ]; then
-        log "DNS probe: 5353 answers correctly again ($DNS_ANSWER; after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT)"
-        event dns_probe_ok "$DNS_ANSWER"
-      fi
-      DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
-      if [ $((now - LAST_DNS_OK_LOG)) -ge 60 ]; then
-        LAST_DNS_OK_LOG=$now
-        log "DNS probe ok (5353 answered $DNS_PROBE_NAME → $DNS_ANSWER)"
-      fi
+      dns_probe_succeeded "$now"
     else
-      DNS_PROBE_STATE=fail
-      DNS_PROBE_FAILS=$((DNS_PROBE_FAILS + 1))
-      DNS_PROBE_OKS=0
-      if [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; then
-        LAST_DNS_RESTART=$now
-        log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → restart netmon dnsmasq (owner: netmon)"
-        event dns_probe_fail "$DNS_PROBE_NAME"
-        ( setsid sh "$NETMON" dns restart >/dev/null 2>&1 </dev/null & ) 2>/dev/null
-      fi
-      if [ "$DNS_PROBE_FAILS" -ge "$DNS_HINT_AFTER" ] && [ "$DNS_PROBE_HINT" != 1 ]; then
-        DNS_PROBE_HINT=1
-        log "⚠ DNS probe failed x$DNS_PROBE_FAILS → client DNS to fallback $ALIAS:$CELLPORT (cellular) until 5353 answers correctly"
-        event dns_probe_fallback "$DNS_PROBE_NAME"
-      fi
+      dns_probe_failed "$now"
     fi
   fi
   # dns_hint 也覆盖"5353 进程/端口不活"的情况（不用等 dig 失败）
@@ -699,10 +804,19 @@ EOF
       event failopen_off ""
     fi
     LAST_FAILOPEN=$FO
+    # 主上游随 fail_open 在隧道 DNS 与 223.5.5.5 间切换：尽快重启 5353（去抖 3s）。
+    # 若本轮探针失败也已请求重启，合并成一次（在 net.json 写入之后执行，读到新上游）。
+    dns_failopen_switch "$FO" "$now" || :
   fi
   if [ "$DNSFO" != "$LAST_DNSFO" ]; then
     if [ "$DNSFO" = 1 ]; then event dns_fb_on "hint=$dns_hint dns_up=$d53"; else event dns_fb_off ""; fi
     LAST_DNSFO=$DNSFO
+  fi
+  # 本轮所有"该重启 5353"的理由都已合并到 DNS_RESTART_PENDING；此时 net.json 已写入，
+  # 异步重启读到的 fail_open/dns_up 是最新值（探针失败或 fail_open 切换都只重启一次）。
+  if [ "$DNS_RESTART_PENDING" = 1 ]; then
+    DNS_RESTART_PENDING=0
+    dns_ctl_async restart
   fi
 
   # ---- 通知 netctl 对账（它才是规则的唯一 writer）----
@@ -714,7 +828,7 @@ EOF
     [ -x "$NETCTL" ] && ( sh "$NETCTL" reconcile >/dev/null 2>&1 </dev/null & ) 2>/dev/null
   fi
 
-  # 全健康时 2 秒一轮；异常/DNS 兜底时 1 秒一轮，不牺牲恢复速度。
+  # 全健康时 2 秒一轮；异常/dns_failover 诊断态时 1 秒一轮，不牺牲恢复速度。
   if [ "$HEALTH_STATE" = "up" ] && [ "$FO" = 0 ] && [ "$DNSFO" = 0 ]; then
     sleep_loop 2
   else

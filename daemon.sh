@@ -110,20 +110,17 @@ poll_sleep() {
   sleep "$w"
 }
 
+# 日志轮转已抽到 tools/logrotate.sh：轮转前完整主日志归档到 AH_LOG_DIR
+# （默认 /data/local/tmp/ah_logs，保留 24h），活跃日志仍截为末尾 LOG_KEEP_LINES
+# 行 + 一行轮转标记；log_rotate / log_archive_pruned 事件写入 state.sh 的 JSONL。
+# 阈值/保留行数语义（非法值回落、MAX>=64、KEEP>=50 下限）在脚本里保持一致。
+# 这里显式传 daemon 的 $LOG 与配置值；失败/缺脚本不阻塞主循环；标记行只由脚本
+# 写一次（daemon 不再 log 一次，避免重复）。
 log_rotate() {
-  local sz max keep
-  max=${LOG_MAX_KB:-512}
-  keep=${LOG_KEEP_LINES:-400}
-  case "$max"  in ''|*[!0-9]*) max=512 ;; esac
-  case "$keep" in ''|*[!0-9]*) keep=400 ;; esac
-  [ "$max" -lt 64 ] && max=64
-  [ "$keep" -lt 50 ] && keep=50
-  sz=$(wc -c < "$LOG" 2>/dev/null || echo 0)
-  case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
-  if [ "$sz" -gt $(( max * 1024 )) ]; then
-    tail -n "$keep" "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
-    log "(log rotated: exceeded ${max} KB, kept the last ${keep} lines)"
-  fi
+  [ -f "$MODDIR/tools/logrotate.sh" ] || return 0
+  AH_LOG="$LOG" AH_LOG_DIR="${AH_LOG_DIR:-/data/local/tmp/ah_logs}" \
+    LOG_MAX_KB="${LOG_MAX_KB:-512}" LOG_KEEP_LINES="${LOG_KEEP_LINES:-400}" \
+    AH_STATE_DIR="${AH_STATE_DIR:-}" sh "$MODDIR/tools/logrotate.sh" >/dev/null 2>&1 || true
 }
 
 # ---------------- 运行环境能力探测 ----------------

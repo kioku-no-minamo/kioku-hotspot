@@ -148,8 +148,9 @@ t_contains "CHAIN|4|mangle|AHCTL_MANGLE|-i wlan2 -o sb0 -p tcp -m tcp --tcp-flag
 t_contains "CHAIN|6|filter|AHCTL_FWD6|-i wlan2 -m comment --comment ahctl-v6 -j REJECT --reject-with icmp6-adm-prohibited" "$P" "IPv6 客户端阻断"
 t_contains "CHAIN|4|filter|AHCTL_FWD|-d 1.1.1.1/32 -i wlan2 -p tcp -m tcp --dport 443 -m comment --comment ahctl-doh -j REJECT --reject-with tcp-reset" "$P" "DoH 拦截"
 t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "常规 DNS → 5353 代理"
-t_not_contains "AHCTL_DNS_TOP|" "$P" "无 failover 时不产生顶层 5354 规则"
-t_not_contains "AHCTL_DNS_TOP" "$P" "无 failover 时顶层链为空"
+t_not_contains "AHCTL_DNS_TOP" "$P" "1.78 单解析器：期望里没有旧顶层 DNS 链"
+t_not_contains "192.168.1.1:5354" "$P" "正常状态客户端 DNS 不指向 5354"
+t_eq "$(printf '%s\n' "$P" | grep -c '^CHAIN|4|nat|AHCTL_DNS|')" "2" "AHCTL_DNS 只有 udp+tcp 两条（唯一客户端目标）"
 t_not_contains "tun0" "$P" "tunshare 模式下不再往 tun0 写转发/NAT 规则"
 t_eq "$(printf '%s\n' "$P" | grep -c '^CHAIN|4|filter|AHCTL_FWD|')" "4" "FWD 链 = 2 放行 + 2 DoH"
 
@@ -167,13 +168,18 @@ case "$order" in
   *"AH_PAUSE"*"AHCTL_FWD"*"oem_fwd"*) t_ok "钩子顺序：AH_PAUSE → AHCTL_FWD → oem_fwd（$order）" ;;
   *) t_bad "钩子顺序不对：$order" ;;
 esac
-t_contains "-A PREROUTING -j AHCTL_DNS_TOP" "$(cat "$MOCK_ROOT/ipt4/nat")" "nat 顶层 DNS 钩子存在"
 t_contains "-A PREROUTING -j AHCTL_DNS" "$(cat "$MOCK_ROOT/ipt4/nat")" "nat 常规 DNS 钩子存在"
+t_not_contains "AHCTL_DNS_TOP" "$(cat "$MOCK_ROOT/ipt4/nat")" "nat 无旧 AHCTL_DNS_TOP 钩子/链（单解析器）"
 t_contains "-A FORWARD -j AHCTL_MANGLE" "$(cat "$MOCK_ROOT/ipt4/mangle")" "mangle 钩子存在"
 t_contains "-A FORWARD -j AHCTL_FWD6" "$(cat "$MOCK_ROOT/ipt6/filter")" "IPv6 钩子存在"
-topidx=$(grep -n '^-A PREROUTING -j AHCTL_DNS_TOP' "$MOCK_ROOT/ipt4/nat" | cut -d: -f1)
+vipidx=$(grep -n '^-A PREROUTING -j AHCTL_VIP_PRE$' "$MOCK_ROOT/ipt4/nat" | cut -d: -f1)
 dnsidx=$(grep -n '^-A PREROUTING -j AHCTL_DNS$' "$MOCK_ROOT/ipt4/nat" | cut -d: -f1)
-if [ -n "$topidx" ] && [ -n "$dnsidx" ] && [ "$topidx" -lt "$dnsidx" ]; then t_ok "DNS 顶层钩子在常规钩子之前 ($topidx < $dnsidx)"; else t_bad "DNS 钩子顺序不对 ($topidx,$dnsidx)"; fi
+pfidx=$(grep -n '^-A PREROUTING -j AHCTL_PFWD$' "$MOCK_ROOT/ipt4/nat" | cut -d: -f1)
+if [ -n "$vipidx" ] && [ -n "$dnsidx" ] && [ -n "$pfidx" ] && [ "$vipidx" -lt "$dnsidx" ] && [ "$dnsidx" -lt "$pfidx" ]; then
+  t_ok "PREROUTING 钩子顺序：VIP_PRE < DNS < PFWD ($vipidx < $dnsidx < $pfidx)"
+else
+  t_bad "PREROUTING 钩子顺序不对 (vip=$vipidx dns=$dnsidx pf=$pfidx)"
+fi
 R=$($STATE get "$AH_STATE_DIR/netctl.json" status)
 t_eq "$R" "ok" "netctl.json status=ok"
 t_eq "$($STATE get "$AH_STATE_DIR/netctl.json" mode)" "tun" "netctl.json mode=tun"
@@ -201,7 +207,7 @@ reconcile
 t_eq "$(grep -c '^-A FORWARD -j AHCTL_FWD$' "$MOCK_ROOT/ipt4/filter")" "1" "reconcile 补回 FORWARD 钩子"
 audit; t_zero $? "自愈后 audit 通过"
 
-# ============================================================ 4. fail-open：撤 20450、DNS 顶层切 5354、直连兜底
+# ============================================================ 4. fail-open：撤 20450、DNS 仍 5353（无顶层）、直连兜底
 echo "== 4. fail-open =="
 NET_FAILOPEN=1 NET_DNSFO=1 NET_VPN=down
 write_all
@@ -211,14 +217,16 @@ t_not_contains "ROUTE4|2001|" "$P" "fail-open 期望里没有 table 2001 路由"
 t_not_contains "CHAIN|4|filter|AHCTL_FWD|" "$P" "fail-open 清空 sb0 放行/DoH 规则"
 t_not_contains "CHAIN|6|filter|AHCTL_FWD6|" "$P" "fail-open 清空 IPv6 阻断"
 t_contains "RULE4|20500|from all iif wlan2 lookup 1022" "$P" "fail-open 保留 20500 直连兜底"
-t_contains "CHAIN|4|nat|AHCTL_DNS_TOP|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination 192.168.1.1:5354" "$P" "fail-open DNS → 5354"
-t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "fail-open 下常规 5353 规则仍保留在第二层"
+t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "fail-open 下客户端 DNS 仍唯一指向 5353"
+t_not_contains "AHCTL_DNS_TOP" "$P" "fail-open 不再生成 AHCTL_DNS_TOP 顶层"
+t_not_contains "DNAT --to-destination 192.168.1.1:5354" "$P" "fail-open 不把客户端 DNS 切到 5354"
 reconcile
 t_eq "$(grep -c '^20450:' "$MOCK_ROOT/rules4")" "0" "reconcile 撤掉 20450"
 t_eq "$(grep -c '^20500:' "$MOCK_ROOT/rules4")" "1" "reconcile 保留 20500"
 t_eq "$(grep -c '^AHCTL_FWD$' "$MOCK_ROOT/ipt4/filter")" "0" "AHCTL_FWD 中规则已清空"
 t_eq "$(grep -c . "$MOCK_ROOT/route_2001")" "0" "table 2001 已 flush"
-t_eq "$(grep -c 'DNAT --to-destination 192.168.1.1:5354' "$MOCK_ROOT/ipt4/nat")" "2" "nat 顶层两条 5354 规则"
+t_eq "$(grep -c 'DNAT --to-destination 192.168.1.1:5354' "$MOCK_ROOT/ipt4/nat")" "0" "fail-open 后 nat 仍无 5354 客户端规则"
+t_eq "$(grep -c 'DNAT --to-destination 192.168.1.1:5353' "$MOCK_ROOT/ipt4/nat")" "2" "fail-open 后 nat 仍是两条 5353 客户端规则"
 audit; t_zero $? "fail-open 后 audit 通过"
 
 # 恢复
@@ -226,7 +234,7 @@ NET_FAILOPEN=0 NET_DNSFO=0 NET_VPN=up
 write_all
 reconcile
 t_eq "$(grep -c '^20450:' "$MOCK_ROOT/rules4")" "1" "恢复后 20450 回来"
-t_eq "$(grep -c 'DNAT --to-destination 192.168.1.1:5354' "$MOCK_ROOT/ipt4/nat")" "0" "恢复后 5354 顶层规则撤掉"
+t_eq "$(grep -c 'DNAT --to-destination 192.168.1.1:5354' "$MOCK_ROOT/ipt4/nat")" "0" "恢复后仍无 5354 客户端规则"
 audit; t_zero $? "恢复后 audit 通过"
 
 # ============================================================ 5. VPN absent（tun 消失）：只留 DNS + 12550
@@ -238,7 +246,8 @@ P=$(plan)
 t_not_contains "RULE4|20400|" "$P" "VPN absent：无 LAN 例外"
 t_not_contains "RULE4|20500|" "$P" "VPN absent：无 20500"
 t_contains "RULE4|12550|" "$P" "VPN absent：12550 仍在（5354 要用蜂窝）"
-t_contains "AHCTL_DNS_TOP" "$P" "VPN absent：DNS 顶层切 5354"
+t_not_contains "AHCTL_DNS_TOP" "$P" "VPN absent：无旧顶层 DNS 兜底"
+t_not_contains "192.168.1.1:5354" "$P" "VPN absent：不把客户端 DNS 切 5354（仍 5353）"
 t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "VPN absent：5353 代理仍服务客户端"
 reconcile
 audit; t_zero $? "VPN absent 后 audit 通过"
@@ -257,8 +266,17 @@ DNS_ALIVE=0; write_dns
 P=$(plan)
 t_contains "AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 198.19.255.254:53" "$P" "代理不在：DNS 直接 DNAT 到隧道 DNS"
 t_not_contains "192.168.1.1:5353" "$P" "代理不在：不再指向 5353"
+t_not_contains "AHCTL_DNS_TOP" "$P" "代理不在：仍无顶层 DNS 链"
 reconcile; audit; t_zero $? "代理不在时 audit 通过"
-DNS_ALIVE=1; write_dns; reconcile
+# 6b. 代理不在 + 隧道未 ready（mode=direct）+ 5354 在 → base 应急目标 5354（单层 AHCTL_DNS，无 top）
+TUN_READY=0 TUN_PHASE=paused
+write_all
+P=$(plan)
+t_not_contains "RULE4|20450|" "$P" "代理不在 + tun 未 ready：无 20450"
+t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5354" "$P" "代理不在 + tun 未 ready：base 应急目标 5354"
+t_not_contains "AHCTL_DNS_TOP" "$P" "应急 5354 仍是单层 AHCTL_DNS（无 top）"
+reconcile; audit; t_zero $? "应急 5354 base 时 audit 通过"
+TUN_READY=1 TUN_PHASE=up DNS_ALIVE=1; write_all; reconcile
 
 # ============================================================ 7. tunshare 未 ready（sing-box 不在）：20500 直连、无 20450
 echo "== 7. sing-box 未 ready =="
@@ -277,20 +295,28 @@ NET_FAILOPEN=0 NET_DNSFO=0 write_net
 age_state net 100
 P=$(NETCTL_STATE_TTL=20 $NETCTL plan)
 t_not_contains "RULE4|20450|" "$P" "net.json 过期：不装 20450（保守）"
-t_not_contains "AHCTL_DNS_TOP" "$P" "net.json 过期：DNS 不做 failover 切换"
+t_not_contains "AHCTL_DNS_TOP" "$P" "net.json 过期：无顶层 DNS 兜底"
+t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "net.json 过期 + 代理活着：DNS 仍 base 5353"
+t_not_contains "192.168.1.1:5354" "$P" "net.json 过期：不因 stale 把客户端 DNS 切 5354"
 write_net; reconcile
 # tun.json 过期同样不装 20450
 age_state tun 100
 P=$(NETCTL_STATE_TTL=20 $NETCTL plan)
 t_not_contains "RULE4|20450|" "$P" "tun.json 过期：不装 20450"
 write_tun; reconcile
-# 决策器失联（net.json 过期）+ 5354 兜底进程在 → 保守 fail-open，DNS 顶层切 5354
+# 决策器失联（net.json 过期）+ 5354 在：保守 fail-open；代理活着时 DNS 仍 5353（无 top）
 echo $$ > "$WORK/cell.pid"
 age_state net 100
 P=$(NETCTL_STATE_TTL=20 NETCTL_CELLPID="$WORK/cell.pid" $NETCTL plan)
 t_not_contains "RULE4|20450|" "$P" "决策器失联：不装 20450（保守）"
-t_contains "CHAIN|4|nat|AHCTL_DNS_TOP|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination 192.168.1.1:5354" "$P" "决策器失联 + 5354 在：DNS 顶层切 5354"
-rm -f "$WORK/cell.pid"; write_net; reconcile
+t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5353" "$P" "决策器失联 + 代理活着：DNS 仍 5353"
+t_not_contains "AHCTL_DNS_TOP" "$P" "决策器失联：无顶层 DNS 切换"
+# 决策器失联 + 代理也不在 + 5354 在 → base 应急 5354
+DNS_ALIVE=0; write_dns
+P=$(NETCTL_STATE_TTL=20 NETCTL_CELLPID="$WORK/cell.pid" $NETCTL plan)
+t_contains "CHAIN|4|nat|AHCTL_DNS|-i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination 192.168.1.1:5354" "$P" "决策器失联 + 代理不在 + 5354 在：base 应急 5354"
+t_not_contains "AHCTL_DNS_TOP" "$P" "决策器失联 + 代理不在：仍是单层 AHCTL_DNS"
+rm -f "$WORK/cell.pid"; DNS_ALIVE=1; write_dns; write_net; reconcile
 
 # ============================================================ 9. 多接口（wlan2 + rndis0）
 echo "== 9. 多接口 =="
@@ -329,6 +355,9 @@ EOF
 cat >> "$MOCK_ROOT/ipt4/nat" <<'EOF'
 -A PREROUTING -i wlan2 -p udp -m udp --dport 53 -j DNAT --to-destination 192.168.1.1:5353
 -A PREROUTING -i wlan2 -p tcp -m tcp --dport 53 -m comment --comment autohs-vpn -j DNAT --to-destination 192.168.1.1:5353
+-A PREROUTING -j AHCTL_DNS_TOP
+-N AHCTL_DNS_TOP
+-A AHCTL_DNS_TOP -i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination 192.168.1.1:5354
 EOF
 cat >> "$MOCK_ROOT/ipt6/filter" <<'EOF'
 -A FORWARD -i wlan2 -m comment --comment autohs-vpn -j REJECT --reject-with icmp6-adm-prohibited
@@ -341,18 +370,38 @@ $NETCTL cleanup-legacy
 t_not_contains "--comment tunshare" "$(cat "$MOCK_ROOT/ipt4/filter")" "旧 tunshare 规则已清"
 t_not_contains "--comment autohs-vpn" "$(cat "$MOCK_ROOT/ipt4/filter")" "旧 autohs-vpn 规则已清"
 t_eq "$(grep -E '^-A PREROUTING .*--dport 53 .*-j DNAT' "$MOCK_ROOT/ipt4/nat" | grep -vc -- '--comment ')" "0" "旧无注释 53 DNAT 已清"
-t_contains "AHCTL_DNS" "$(cat "$MOCK_ROOT/ipt4/nat")" "cleanup 不碰 netctl 自己的 DNS 链"
+t_not_contains "AHCTL_DNS_TOP" "$(cat "$MOCK_ROOT/ipt4/nat")" "旧 AHCTL_DNS_TOP 钩子/链已清（1.77→1.78）"
+t_not_contains "192.168.1.1:5354" "$(cat "$MOCK_ROOT/ipt4/nat")" "旧顶层 5354 DNAT 已清"
+t_contains "-A AHCTL_DNS -i wlan2" "$(cat "$MOCK_ROOT/ipt4/nat")" "cleanup 不碰 netctl 自己的 DNS 链"
 t_not_contains "--comment autohs-vpn" "$(cat "$MOCK_ROOT/ipt6/filter")" "旧 IPv6 阻断已清"
 t_not_contains "9.9.9.0/24" "$(cat "$MOCK_ROOT/rules4")" "旧 ip rule 已清"
 t_eq "$(grep -c . "$MOCK_ROOT/rules6")" "0" "旧 ip -6 rule 已清"
 t_contains "AHCTL_FWD" "$(cat "$MOCK_ROOT/ipt4/filter")" "cleanup 不碰 netctl 自己的链/钩子"
 reconcile; audit; t_zero $? "cleanup 后 reconcile + audit 通过"
 
+# 11b. 未跑 cleanup-legacy 的升级：audit 报旧顶层漂移；reconcile 自动清掉钩子/链
+cat >> "$MOCK_ROOT/ipt4/nat" <<'EOF'
+-A PREROUTING -j AHCTL_DNS_TOP
+-N AHCTL_DNS_TOP
+-A AHCTL_DNS_TOP -i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination 192.168.1.1:5354
+EOF
+if audit; then t_bad "旧 AHCTL_DNS_TOP 存在时 audit 应报漂移"; else t_ok "audit 发现旧 AHCTL_DNS_TOP 漂移"; fi
+reconcile
+t_not_contains "AHCTL_DNS_TOP" "$(cat "$MOCK_ROOT/ipt4/nat")" "reconcile 自动清掉旧 AHCTL_DNS_TOP 钩子/链"
+t_not_contains "192.168.1.1:5354" "$(cat "$MOCK_ROOT/ipt4/nat")" "reconcile 自动清掉旧顶层 5354 DNAT"
+audit; t_zero $? "自动清旧顶层后 audit 通过"
+
 # ============================================================ 12. flush
 echo "== 12. flush =="
+cat >> "$MOCK_ROOT/ipt4/nat" <<'EOF'
+-A PREROUTING -j AHCTL_DNS_TOP
+-N AHCTL_DNS_TOP
+-A AHCTL_DNS_TOP -i wlan2 -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination 192.168.1.1:5354
+EOF
 $NETCTL flush
 t_not_contains "AHCTL_" "$(cat "$MOCK_ROOT/ipt4/filter")" "flush 移除 filter 钩子/链"
 t_not_contains "AHCTL_" "$(cat "$MOCK_ROOT/ipt4/nat")" "flush 移除 nat 钩子/链"
+t_not_contains "AHCTL_DNS_TOP" "$(cat "$MOCK_ROOT/ipt4/nat")" "flush 也清掉旧 AHCTL_DNS_TOP（经 cleanup-legacy）"
 t_not_contains "AHCTL_" "$(cat "$MOCK_ROOT/ipt4/mangle")" "flush 移除 mangle 钩子/链"
 t_eq "$(ip -4 rule show | grep -cE '^(12500|12550|20400|20450|20500):')" "0" "flush 移除全部受管 ip rule"
 t_eq "$(grep -c . "$MOCK_ROOT/route_2001")" "0" "flush 清空 table 2001"

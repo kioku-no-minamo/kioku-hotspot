@@ -5,12 +5,12 @@
 #   1. 我们自己的 iptables / ip6tables 链 + 固定跳转（只写这些链，不再直接往系统链里塞规则）
 #        filter FORWARD              → AHCTL_FWD（端口转发 ACCEPT 在最前，随后 sb0 放行 / DoH）
 #        filter FORWARD (IPv6)       → AHCTL_FWD6
-#        nat PREROUTING              → AHCTL_VIP_PRE（VIP DNAT，最优先）、AHCTL_DNS_TOP（DNS 兜底）、
-#                                      AHCTL_DNS（常规 53 劫持）、AHCTL_PFWD（端口转发）
+#        nat PREROUTING              → AHCTL_VIP_PRE（VIP DNAT，最优先）、AHCTL_DNS（53 劫持，
+#                                      单一客户端 DNS 目标）、AHCTL_PFWD（端口转发）
 #        nat OUTPUT                  → AHCTL_VIP_OUT（本机发往 VIP 的 DNAT）
 #        nat POSTROUTING             → AHCTL_VIP_POST（VIP 反向 SNAT）
 #        mangle FORWARD              → AHCTL_MANGLE（MSS clamp）
-#   2. 我们自己拥有的 ip rule 优先级：12500（LAN self）、12550（DNS 兜底走蜂窝）、
+#   2. 我们自己拥有的 ip rule 优先级：12500（LAN self）、12550（蜂窝上游 223.5.5.5 走蜂窝）、
 #      20400（LAN 例外）、20450（进 sb0 / table 2001）、20500（直连兜底 / VPN 表）
 #   3. 路由表 2001（0.0.0.0/1 + 128.0.0.0/1 → sb0）
 #
@@ -33,7 +33,8 @@
 #   netctl.sh audit                 # 对比期望与现状；有漂移则 exit 1
 #   netctl.sh status                # 人读摘要
 #   netctl.sh cleanup-legacy        # 清掉旧版本（autohs-vpn/tunshare/ahs-dns-fb/无注释 53/
-#                                    #   ah-vip/旧 portfwd + ah_portfwd.applied）写入的规则
+#                                    #   ah-vip/旧 portfwd + ah_portfwd.applied）写入的规则；
+#                                    #   1.77→1.78 还会删旧的 AHCTL_DNS_TOP 顶层 DNS 链/钩子
 #   netctl.sh flush                 # 撤掉 netctl 自己的全部链/钩子/ip rule/路由（卸载用）
 #
 # 环境变量（离线测试用）：AH_STATE_DIR、STATE_SCHEMA_DIR、AH_LOG、NETCTL_VERIFY_EVERY、
@@ -61,7 +62,7 @@ IPT6_RESTORE="ip6tables-restore --noflush -w 5"
 
 # netctl 自己的链（顺序即 restore 时的重建顺序）
 NC_CHAINS_4_FILTER="AHCTL_FWD"
-NC_CHAINS_4_NAT="AHCTL_VIP_PRE AHCTL_DNS_TOP AHCTL_DNS AHCTL_PFWD AHCTL_VIP_OUT AHCTL_VIP_POST"
+NC_CHAINS_4_NAT="AHCTL_VIP_PRE AHCTL_DNS AHCTL_PFWD AHCTL_VIP_OUT AHCTL_VIP_POST"
 NC_CHAINS_4_MANGLE="AHCTL_MANGLE"
 NC_CHAINS_6_FILTER="AHCTL_FWD6"
 
@@ -138,21 +139,16 @@ nc_compute() {
   if [ "$NC_NET_FRESH" = 1 ]; then
     [ "$S_NET_FALLBACK_ALIVE" = "1" ] && NC_FALLBACK_ALIVE=1
   else
-    # 决策器失联（stabilityd 死/冻住）时 net.json 不可信：保守 fail-open。
-    # 如果 5354 兜底 dnsmasq 还活着，DNS 也直接切过去（否则客户端会继续问
-    # 上游可能已经坏掉的 5353）。5354 不在就绝不切——宁可不叠顶层规则。
+    # 决策器失联（stabilityd 死/冻住）时 net.json 不可信：保守 fail-open（撤 20450）。
+    # DNS 不额外切顶层（1.78 起没有 AHCTL_DNS_TOP）：目标仍按下面的 base 优先级——
+    # 5353 代理活着就继续用 5353；代理不在时 5354 才作为应急 base。
     __cp=$(cat "${NETCTL_CELLPID:-/data/local/tmp/ah_net/dns-cell.pid}" 2>/dev/null)
     case "$__cp" in
       ''|*[!0-9]*) ;;
       *) [ -d "/proc/$__cp" ] && NC_FALLBACK_ALIVE=1 ;;
     esac
   fi
-  NC_DNSFO=0
-  if [ "$NC_NET_FRESH" = 1 ]; then
-    [ "$S_NET_DNSFO" = "1" ] && [ "$NC_FALLBACK_ALIVE" = 1 ] && NC_DNSFO=1
-  elif [ "$NC_FALLBACK_ALIVE" = 1 ]; then
-    NC_DNSFO=1
-  fi
+  # 注意：net.json 的 dns_failover 只作诊断/UI，**不再参与 DNAT**（不再生成顶层规则）。
 
   # ---- tunshare 是否真正 ready（tun.json 新鲜 + sb0 真的在）----
   NC_TUN_READY=0
@@ -171,7 +167,10 @@ nc_compute() {
   elif [ "$NC_WANT" = 1 ]; then NC_MODE=none
   else NC_MODE=off; fi
 
-  # ---- DNS 目标 ----
+  # ---- DNS 目标（单一客户端目标，1.78）----
+  # 优先级不变：5353 代理活着 → 5353；否则 tunnel 模式用隧道 DNS；再否则 5354（应急 base）。
+  # 5354 不再是"常规客户端目标"，也不再叠加在 5353 之上；DNS 故障由 5353 自身的上游
+  # failover（5354/223.5.5.5）+ stabilityd watchdog 重启处理。
   NC_DNS_ADDR=$NC_ALIAS
   [ -n "$S_DNS_ADDR" ] && NC_DNS_ADDR=$S_DNS_ADDR
   NC_PROXY_OK=0
@@ -189,10 +188,6 @@ nc_compute() {
     NC_DNS_BASE="$NC_DNS_ADDR:$NC_FBPORT"
   fi
   [ -n "$NC_IFACES" ] || NC_DNS_BASE=""
-  NC_DNS_TOP=""
-  if [ "$NC_DNSFO" = 1 ] && [ -n "$NC_IFACES" ]; then NC_DNS_TOP="$NC_DNS_ADDR:$NC_FBPORT"; fi
-  # 兜底目标与常规目标相同的时候没必要叠两层
-  if [ -n "$NC_DNS_TOP" ] && [ "$NC_DNS_TOP" = "$NC_DNS_BASE" ]; then NC_DNS_TOP=""; fi
 
   # ---- 功能组意图（端口转发 / VIP）----
   nc_load_features
@@ -245,7 +240,7 @@ nc_desired() {
   local ifc net dohip
   local ipt_comment
 
-  # ① 常驻：DNS 兜底走蜂窝（12550）——只在这个蜂窝表存在时
+  # ① 常驻：蜂窝 DNS 上游（5353 的 5354/223.5.5.5 fallback）走蜂窝表 12550 —— 只在这个表存在时
   if [ -n "$NC_CELL_ID" ]; then
     echo "RULE4|12550|from all to $NC_FALLBACK lookup $NC_CELL_ID"
   fi
@@ -312,17 +307,13 @@ nc_desired() {
     done
   fi
 
-  # ③ DNS 劫持：常规目标（5353 代理 / 隧道 DNS / 5354）在最前，兜底（5354）优先
+  # ③ DNS 劫持：单一客户端目标（5353 代理 / 隧道 DNS / 应急 5354）。
+  #    1.78 起没有 AHCTL_DNS_TOP：不再把客户端切到 5354；DNS 故障由 5353 内上游 failover
+  #    + stabilityd watchdog 重启处理。
   if [ -n "$NC_DNS_BASE" ]; then
     for ifc in $NC_IFACES; do
       echo "CHAIN|4|nat|AHCTL_DNS|-i $ifc -p udp -m udp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination $NC_DNS_BASE"
       echo "CHAIN|4|nat|AHCTL_DNS|-i $ifc -p tcp -m tcp --dport 53 -m comment --comment ahctl-dns -j DNAT --to-destination $NC_DNS_BASE"
-    done
-  fi
-  if [ -n "$NC_DNS_TOP" ]; then
-    for ifc in $NC_IFACES; do
-      echo "CHAIN|4|nat|AHCTL_DNS_TOP|-i $ifc -p udp -m udp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination $NC_DNS_TOP"
-      echo "CHAIN|4|nat|AHCTL_DNS_TOP|-i $ifc -p tcp -m tcp --dport 53 -m comment --comment ahctl-fb -j DNAT --to-destination $NC_DNS_TOP"
     done
   fi
 }
@@ -445,12 +436,12 @@ nc_chain_desired() { # fam table chain < desired file
 # 输出行：fam|table|builtin|chain|anchors|after
 #   anchors: 允许排在这些客户端管控链之后的锚点（空格分隔）；after: 必须排在该 netctl 钩子之后（@name）
 # nat PREROUTING 顺序契约（VIP 必须先于 DNS，DNS 必须先于端口转发）：
-#   AHCTL_VIP_PRE(1) → AHCTL_DNS_TOP → AHCTL_DNS → AHCTL_PFWD
+#   AHCTL_VIP_PRE(1) → AHCTL_DNS → AHCTL_PFWD
+# 1.78：AHCTL_DNS_TOP 已删除（旧版升级时由 nc_cleanup_legacy_dns_top / reconcile 自动清理）。
 nc_hook_defs() {
   echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
   echo "4|nat|PREROUTING|AHCTL_VIP_PRE||"
-  echo "4|nat|PREROUTING|AHCTL_DNS_TOP||@AHCTL_VIP_PRE"
-  echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_DNS_TOP"
+  echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_VIP_PRE"
   echo "4|nat|PREROUTING|AHCTL_PFWD||@AHCTL_DNS"
   echo "4|nat|OUTPUT|AHCTL_VIP_OUT||"
   echo "4|nat|POSTROUTING|AHCTL_VIP_POST||"
@@ -726,6 +717,13 @@ nc_reconcile() {
 
   nc_snapshot_now || { nc_log "✗ snapshot failed"; nc_cleanup_tmp; return 1; }
 
+  # 1.77→1.78 升级自愈：nat 里还留着旧 AHCTL_DNS_TOP 钩子/链就先清掉（不用等 cleanup-legacy）。
+  if grep -qF -- 'AHCTL_DNS_TOP' "$NC_TMP/nat" 2>/dev/null; then
+    nc_log "· removing legacy AHCTL_DNS_TOP hook/chain (single-resolver upgrade)"
+    nc_cleanup_legacy_dns_top
+    nc_snapshot_now || { nc_log "✗ snapshot failed after legacy cleanup"; nc_cleanup_tmp; return 1; }
+  fi
+
   # ---- 计算是否需要变更 ----
   local table_changed=0 hooks_need=1 hook_st
   for tbl in 4:filter 4:nat 4:mangle 6:filter; do
@@ -797,7 +795,7 @@ nc_reconcile() {
     nc_write_state drift 1 "$digest" "$NC_MODE" "$ip4_n" "$ipt_n" "$NC_DNS_BASE" "$NC_FAILOPEN"
     state_event netctl_error "drift remains after apply"
   else
-    nc_log "✓ applied: mode=$NC_MODE iprule=$ip4_n iptable=$ipt_n dns=${NC_DNS_BASE:-none} fb=${NC_DNS_TOP:-off}"
+    nc_log "✓ applied: mode=$NC_MODE iprule=$ip4_n iptable=$ipt_n dns=${NC_DNS_BASE:-none}"
     nc_write_state ok 1 "$digest" "$NC_MODE" "$ip4_n" "$ipt_n" "$NC_DNS_BASE" "$NC_FAILOPEN"
     state_event netctl_apply "mode=$NC_MODE iprule=$ip4_n iptable=$ipt_n dns=${NC_DNS_BASE:-none}"
   fi
@@ -814,6 +812,12 @@ nc_audit() {
   d="$NC_TMP/desired.txt"
   nc_desired > "$d" || { echo "desired generation failed" >&2; nc_cleanup_tmp; return 2; }
   nc_snapshot_now || return 2
+  # 1.78：旧版 AHCTL_DNS_TOP（客户端 DNS 顶层兜底）必须已不存在；还在就报漂移
+  # （reconcile / cleanup-legacy 会清）。否则旧顶层会抢在 AHCTL_DNS 之前截走 DNS。
+  if grep -qF -- 'AHCTL_DNS_TOP' "$NC_TMP/nat" 2>/dev/null; then
+    drift=$((drift + 1))
+    echo "DRIFT legacy nat AHCTL_DNS_TOP (removed in 1.78; run cleanup-legacy): $(grep -F -- 'AHCTL_DNS_TOP' "$NC_TMP/nat" | head -1)"
+  fi
   for tbl in 4:filter 4:nat 4:mangle 6:filter; do
     fam=${tbl%%:*}; tbl=${tbl#*:}
     [ "$fam" = "6" ] && [ "$NC_HAVE_IP6" != "1" ] && continue
@@ -909,8 +913,22 @@ nc_cleanup_legacy_portfwd() {
   nc_log "· legacy portfwd rules cleaned ($f)"
 }
 
+# 1.77→1.78 升级：旧版客户端 DNS 顶层兜底链 AHCTL_DNS_TOP（PREROUTING → 链内 DNAT 5354）。
+# 单解析器后不再有顶层；旧钩子/链若留着会抢在 AHCTL_DNS 之前把客户端 DNS 切到 5354。
+# 先删所有 `-j AHCTL_DNS_TOP` 跳转，再 flush/delete 链本身；幂等（不存在时失败被忽略）。
+nc_cleanup_legacy_dns_top() {
+  local line
+  $IPT -t nat -S PREROUTING 2>/dev/null \
+    | grep -F -- '-j AHCTL_DNS_TOP' \
+    | sed 's/^-A /-D /' \
+    | while IFS= read -r line; do $IPT -t nat $line 2>/dev/null; done
+  $IPT -t nat -F AHCTL_DNS_TOP 2>/dev/null
+  $IPT -t nat -X AHCTL_DNS_TOP 2>/dev/null
+  return 0
+}
+
 # 旧版本写过的规则（autohs-vpn / tunshare / ahs-dns-fb / netmon 无注释 53 DNAT /
-# 旧 ah-vip / 旧 portfwd / 旧 ip rule）
+# 旧 ah-vip / 旧 portfwd / 旧 ip rule / 1.77 的 AHCTL_DNS_TOP 顶层 DNS）
 nc_cleanup_legacy() {
   local spec t c line alias="${PHONE_ALIAS_IP:-192.168.1.1}" ifc p
   for spec in "filter tetherctrl_FORWARD" "filter FORWARD" "nat tetherctrl_nat_POSTROUTING" "nat PREROUTING" "mangle FORWARD"; do
@@ -926,6 +944,8 @@ nc_cleanup_legacy() {
     | grep -v -- '--comment ' \
     | sed 's/^-A /-D /' \
     | while IFS= read -r line; do $IPT -t nat $line 2>/dev/null; done
+  # 1.78：旧的客户端 DNS 顶层兜底链/钩子
+  nc_cleanup_legacy_dns_top
   # ip6tables 旧阻断
   $IPT6 -S FORWARD 2>/dev/null | grep -F -- '--comment autohs-vpn' | sed 's/^-A /-D /' \
     | while IFS= read -r line; do $IPT6 $line 2>/dev/null; done
@@ -950,7 +970,7 @@ nc_cleanup_legacy() {
     while ip -6 rule del pref "$p" 2>/dev/null; do :; done
   done
   ip route flush table 2001 2>/dev/null
-  nc_log "· legacy rules cleaned (autohs-vpn/tunshare/ahs-dns-fb/netmon-53/ah-vip/portfwd/old ip rules)"
+  nc_log "· legacy rules cleaned (autohs-vpn/tunshare/ahs-dns-fb/netmon-53/ah-vip/portfwd/old ip rules/old AHCTL_DNS_TOP)"
 }
 
 nc_flush() {

@@ -44,8 +44,9 @@ T_BASELINE=${DRILL_T_BASELINE:-30}                 # 每个场景后等健康基
 T_CLEANUP=${DRILL_T_CLEANUP:-15}                   # 退出 trap 清理后等基线的上限
 T_HTTP=${DRILL_T_HTTP:-10}                         # client_http 断言的等待上限
 T_WITHDRAW=${DRILL_T_WITHDRAW:-3}                  # 进程死亡后 20450 应撤销（audit：≤3s）
-T_DNS_FREEZE=${DRILL_T_DNS_FREEZE:-${DRILL_DNS_FO_SECS:-8}}  # 5353 冻结后客户端 DNS 切 5354（lead：≤8s，带余量）
-T_DNS_RECOVER=${DRILL_T_DNS_RECOVER:-20}           # 5353 解冻后的恢复上限
+T_DNS_FREEZE=${DRILL_T_DNS_FREEZE:-${DRILL_DNS_FO_SECS:-12}}  # 5353 冻结 → watchdog 重启新 pid 且 client_dns 经 5353 恢复（≤12s）
+T_DNS_FAILOPEN=${DRILL_T_DNS_FAILOPEN:-8}          # sing-box/tunshare 死亡后 fail_open → 5353 换上游重启，client_dns 恢复上限
+T_DNS_RECOVER=${DRILL_T_DNS_RECOVER:-20}           # 5353 解冻/恢复后的恢复上限
 T_SB_RECOVER=${DRILL_T_SB_RECOVER:-20}             # sing-box 被 KILL 后 sing-box + 20450 恢复上限
 T_TS_RECOVER=${DRILL_T_TS_RECOVER:-20}             # tunshare 被 KILL 后恢复上限
 T_SD_RESPAWN=${DRILL_T_SD_RESPAWN:-5}              # stabilityd 被 KILL 后新 pid 出现上限
@@ -53,7 +54,7 @@ T_SD_RECOVER=${DRILL_T_SD_RECOVER:-20}             # stabilityd 被 KILL 后健�
 T_SD_FREEZE_FO=${DRILL_T_SD_FREEZE_FO:-25}         # stabilityd 冻结 → stale fail-open 上限
 T_SD_FREEZE_FALLBACK=${DRILL_T_SD_FREEZE_FALLBACK:-10}  # 自动 reconcile 没发生时，手动 reconcile 的 fallback 断言上限
 T_SD_FREEZE_RECOVER=${DRILL_T_SD_FREEZE_RECOVER:-20}    # stabilityd 解冻后的恢复上限
-T_VPN_ABSENT=${DRILL_T_VPN_ABSENT:-8}              # VPN 接口 down → fail-open + 5354 顶层 + client_dns 上限
+T_VPN_ABSENT=${DRILL_T_VPN_ABSENT:-8}              # VPN 接口 down → fail-open + 5353 换上游 + client_dns 上限
 T_VPN_RECOVER=${DRILL_T_VPN_RECOVER:-25}           # VPN 接口 up 后恢复上限
 T_SELFHEAL=${DRILL_T_SELFHEAL:-12}                 # rule-drift 周期 reconcile 自愈上限
 DRILL_POLL=${DRILL_POLL:-0.2}                      # wait_for 轮询间隔（秒，toybox sleep 支持小数）
@@ -62,12 +63,12 @@ SCENARIO_IDS="dns-freeze singbox-kill tunshare-kill stabilityd-kill stabilityd-f
 
 scenario_meta() { # id -> "flag|description"（flag: 0=只读 1=破坏性 2=破坏性且动真实 VPN）
   case "$1" in
-    dns-freeze)        echo "1|冻结模块 5353 dnsmasq（SIGSTOP）→ 客户端 DNS 应走 5354 顶层仍答对 → SIGCONT 恢复 5353" ;;
-    singbox-kill)      echo "1|KILL 已校验的模块 sing-box → 20450 撤销、客户端直连且 DNS 可用 → 自动拉起 sing-box/20450" ;;
-    tunshare-kill)     echo "1|KILL 已校验的模块 tunshare（需 supervisor）→ 故障窗口无黑洞（撤→直连，或 sb0+sing-box 仍有效）、DNS 可用 → 自动拉起 tunshare/20450" ;;
+    dns-freeze)        echo "1|冻结模块 5353 dnsmasq（SIGSTOP）→ stabilityd watchdog 重启出新的 5353 pid，客户端 DNS 经 AHCTL_DNS→5353 恢复（无顶层兜底）→ CONT（旧 pid 已死则跳过）" ;;
+    singbox-kill)      echo "1|KILL 已校验的模块 sing-box → 20450 撤销、客户端直连且 DNS 可用（5353 fail_open 换上游）→ 自动拉起 sing-box/20450" ;;
+    tunshare-kill)     echo "1|KILL 已校验的模块 tunshare（需 supervisor）→ 故障窗口无黑洞（撤→直连，或 sb0+sing-box 仍有效）、DNS 可用（5353 换上游）→ 自动拉起 tunshare/20450" ;;
     stabilityd-kill)   echo "1|KILL 已校验的 stabilityd（需 supervisor）→ 新 pid 出现 → 健康/审计恢复" ;;
-    stabilityd-freeze) echo "1|SIGSTOP stabilityd → 心跳过期驱动 fail-open（20450 撤/直连/5354 顶层/netctl.json fail_open=1）→ SIGCONT 恢复" ;;
-    vpn-absent)        echo "2|真实 VPN 接口 link down → fail-open 直连 + 5354 顶层 → link up 恢复（trap 必恢复）" ;;
+    stabilityd-freeze) echo "1|SIGSTOP stabilityd → 心跳过期驱动 fail-open（20450 撤/直连/netctl.json fail_open=1；DNS 仍 5353 单解析器答对，无顶层）→ SIGCONT 恢复" ;;
+    vpn-absent)        echo "2|真实 VPN 接口 link down → fail-open 直连（DNS 仍 5353，fail_open 换上游重启，无顶层）→ link up 恢复（trap 必恢复）" ;;
     rule-drift)        echo "1|删一条 20450 ip rule → netctl audit 必须报漂移 → stabilityd 周期 reconcile 自愈" ;;
     rule-drift-hook)   echo "1|删 AHCTL_FWD 钩子（或一条 AHCTL_DNS 规则）→ audit 报漂移 → 周期 reconcile 自愈" ;;
     manifest-check)    echo "0|只读：sh tools/manifest.sh verify 必须 rc=0 且 integrity.json ok=1" ;;
@@ -92,12 +93,12 @@ scenario_timeout() { # 粗略最坏预算（秒，已按 SCALE 放大）
 
 scenario_targets() { # --list 展示的关键断言阈值
   case "$1" in
-    dns-freeze)        echo "切兜底≤${T_DNS_FREEZE}s, 恢复≤${T_DNS_RECOVER}s" ;;
-    singbox-kill)      echo "撤20450≤${T_WITHDRAW}s, 恢复≤${T_SB_RECOVER}s" ;;
-    tunshare-kill)     echo "无黑洞窗口≤${T_WITHDRAW}s（撤→直连 或 sb0+sing-box 有效）, 恢复≤${T_TS_RECOVER}s" ;;
+    dns-freeze)        echo "重启恢复≤${T_DNS_FREEZE}s, 恢复≤${T_DNS_RECOVER}s" ;;
+    singbox-kill)      echo "撤20450≤${T_WITHDRAW}s, DNS≤${T_DNS_FAILOPEN}s, 恢复≤${T_SB_RECOVER}s" ;;
+    tunshare-kill)     echo "无黑洞窗口≤${T_WITHDRAW}s, DNS≤${T_DNS_FAILOPEN}s, 恢复≤${T_TS_RECOVER}s" ;;
     stabilityd-kill)   echo "新pid≤${T_SD_RESPAWN}s, 恢复≤${T_SD_RECOVER}s" ;;
     stabilityd-freeze) echo "fail-open≤${T_SD_FREEZE_FO}s, 恢复≤${T_SD_FREEZE_RECOVER}s" ;;
-    vpn-absent)        echo "fail-open≤${T_VPN_ABSENT}s, 恢复≤${T_VPN_RECOVER}s" ;;
+    vpn-absent)        echo "fail-open+DNS≤${T_VPN_ABSENT}s, 恢复≤${T_VPN_RECOVER}s" ;;
     rule-drift)        echo "自愈≤${T_SELFHEAL}s" ;;
     rule-drift-hook)   echo "自愈≤${T_SELFHEAL}s" ;;
     manifest-check)    echo "rc=0 / ok=1" ;;
@@ -114,7 +115,7 @@ usage() {
   --scale N       把全部等待阈值/预算乘 N（1..50，默认 1；也可 DRILL_SCALE=N）
   -h, --help      本帮助
   scenario...     场景 id（可多个）；不写 = 全部 9 个（含 vpn-absent）；写 all 也可
-环境变量: DRILL_SCALE / DRILL_POLL / DRILL_T_*（如 DRILL_T_WITHDRAW=5、DRILL_T_DNS_FREEZE=8、DRILL_DNS_FO_SECS=8）
+环境变量: DRILL_SCALE / DRILL_POLL / DRILL_T_*（如 DRILL_T_WITHDRAW=5、DRILL_T_DNS_FREEZE=12、DRILL_T_DNS_FAILOPEN=8、DRILL_DNS_FO_SECS=12）
           DRILL_DIG / DRILL_DNS_NAME / DRILL_DNS_EXPECT / DRILL_HTTP_URL / DRILL_STRICT=1（SKIP 也算失败）
 EOF
 }
@@ -478,20 +479,18 @@ rule_pref_absent() {
   return 0
 }
 
-top_dns_present() {
+# 1.78：客户端 DNS 只有一个目标（AHCTL_DNS→5353），旧版 AHCTL_DNS_TOP 顶层兜底链已删除。
+# 升级后若旧链/钩子还在，会抢在 AHCTL_DNS 之前把客户端 DNS 切到 5354 —— 一律算失败。
+dns_top_absent() {
   local out
-  out=$(iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null)
-  case "$out" in *"-A AHCTL_DNS_TOP"*) return 0 ;; esac
-  WHY="AHCTL_DNS_TOP 无规则（5354 顶层兜底未生效）"
-  return 1
-}
-
-top_dns_gone() {
-  local out
+  out=$(iptables -w 5 -t nat -S PREROUTING 2>/dev/null)
+  case "$out" in
+    *"-j AHCTL_DNS_TOP"*) WHY="nat PREROUTING 仍有旧 AHCTL_DNS_TOP 钩子（1.78 单解析器应无顶层 DNS）"; return 1 ;;
+  esac
   out=$(iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null)
   case "$out" in
-    *"-A AHCTL_DNS_TOP"*)
-      WHY="AHCTL_DNS_TOP 仍有规则：$(printf '%s\n' "$out" | awk '$1 == "-A" { print; exit }')"
+    *"-A AHCTL_DNS_TOP"*|*"-N AHCTL_DNS_TOP"*)
+      WHY="旧 AHCTL_DNS_TOP 链仍存在：$(printf '%s\n' "$out" | awk '$1 == "-A" { print; exit }')"
       return 1 ;;
   esac
   return 0
@@ -505,20 +504,15 @@ fwd_hook_present() {
   return 1
 }
 
-# 客户端 DNS 实际会命中的 DNAT 目标：先 AHCTL_DNS_TOP，空则 AHCTL_DNS。
-# 成功时设置 DNS_CHAIN=链名、DNS_TARGET=host:port（host 可能是别名 IP，也可能是隧道 DNS）。
+# 客户端 DNS 实际会命中的 DNAT 目标：1.78 起只看 AHCTL_DNS（唯一客户端目标）。
+# 成功时设置 DNS_CHAIN=AHCTL_DNS、DNS_TARGET=host:port（host 可能是别名 IP、隧道 DNS 或应急 5354）。
 dns_target() {
   local out line
-  DNS_CHAIN=AHCTL_DNS_TOP
+  DNS_CHAIN=AHCTL_DNS
   DNS_TARGET=""
-  out=$(iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null)
+  out=$(iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null)
   line=$(printf '%s\n' "$out" | awk '/--to-destination/ { for (i = 1; i <= NF; i++) if ($i == "--to-destination") { print $(i + 1); exit } }')
-  if [ -z "$line" ]; then
-    DNS_CHAIN=AHCTL_DNS
-    out=$(iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null)
-    line=$(printf '%s\n' "$out" | awk '/--to-destination/ { for (i = 1; i <= NF; i++) if ($i == "--to-destination") { print $(i + 1); exit } }')
-  fi
-  [ -n "$line" ] || { WHY="AHCTL_DNS_TOP / AHCTL_DNS 都没有 --to-destination 规则"; return 1; }
+  [ -n "$line" ] || { WHY="AHCTL_DNS 没有 --to-destination 规则"; return 1; }
   DNS_TARGET=$line
   return 0
 }
@@ -548,24 +542,14 @@ client_dns_ok() {
   return 1
 }
 
-dns_top_fallback_client_ok() { # 5354 顶层规则存在且客户端经它答对
-  top_dns_present || return 1
+# 单一客户端解析器：无旧顶层链，AHCTL_DNS 唯一 DNAT 指向 5353 且客户端真的答对。
+dns_via_5353_ok() {
+  dns_top_absent || return 1
   dns_target || return 1
-  [ "$DNS_CHAIN" = "AHCTL_DNS_TOP" ] || { WHY="DNAT 目标取自 $DNS_CHAIN，不是 AHCTL_DNS_TOP"; return 1; }
-  case "$DNS_TARGET" in
-    *":${DNS_FALLBACK_PORT}") ;;
-    *) WHY="顶层 DNAT 目标 $DNS_TARGET 不是 :$DNS_FALLBACK_PORT 兜底"; return 1 ;;
-  esac
-  client_dns_ok || return 1
-  return 0
-}
-
-dns_via_5353_ok() { # 顶层已撤，常规 DNAT 指向 5353 且答对
-  dns_target || return 1
-  [ "$DNS_CHAIN" = "AHCTL_DNS" ] || { WHY="顶层规则仍在（取到 $DNS_CHAIN:$DNS_TARGET）"; return 1; }
+  [ "$DNS_CHAIN" = "AHCTL_DNS" ] || { WHY="DNAT 目标取自 $DNS_CHAIN，不是 AHCTL_DNS"; return 1; }
   case "$DNS_TARGET" in
     *":${NETMON_DNS_PORT_DEFAULT}") ;;
-    *) WHY="常规 DNAT 目标 $DNS_TARGET 不是 :$NETMON_DNS_PORT_DEFAULT"; return 1 ;;
+    *) WHY="客户端 DNAT 目标 $DNS_TARGET 不是 :$NETMON_DNS_PORT_DEFAULT"; return 1 ;;
   esac
   client_dns_ok || return 1
   return 0
@@ -658,6 +642,7 @@ baseline_ok() {
   if [ "$HAVE_DIG" = 1 ]; then net_expect dns_probe ok || return 1; fi
   rule_pref_present 20450 || return 1
   client_route_expect sb0 || return 1
+  dns_top_absent || return 1
   audit_ok || return 1
   if [ "$HAVE_DIG" = 1 ]; then client_dns_ok || return 1; fi
   return 0
@@ -708,8 +693,8 @@ snapshot_scenario() { # id —— 注入前把相关 pids/内核规则/状态文
     echo "# ip -4 rule show"; ip -4 rule show 2>/dev/null
     echo "# ip route show table 2001"; ip route show table 2001 2>/dev/null
     echo "# ip link show"; ip link show 2>/dev/null
-    echo "# nat AHCTL_DNS_TOP"; iptables -w 5 -t nat -S AHCTL_DNS_TOP 2>/dev/null
     echo "# nat AHCTL_DNS"; iptables -w 5 -t nat -S AHCTL_DNS 2>/dev/null
+    echo "# nat PREROUTING (legacy AHCTL_DNS_TOP must be absent)"; iptables -w 5 -t nat -S PREROUTING 2>/dev/null
     echo "# filter FORWARD"; iptables -w 5 -t filter -S FORWARD 2>/dev/null
     echo "# net.json"; cat "$NET_JSON" 2>/dev/null
     echo "# netctl.json"; cat "$NETCTL_JSON" 2>/dev/null
@@ -793,13 +778,12 @@ drill_restore_faults() {
 }
 
 # ------------------------------ 场景断言辅助 ------------------------------
-dns_failover_active() {
-  local f
-  f=$(net_get dns_failover)
-  [ "$f" = 1 ] && return 0
-  if top_dns_present; then return 0; fi
-  WHY="net.dns_failover=${f:-<空>} 且 AHCTL_DNS_TOP 无规则"
-  return 1
+# dns-freeze：stabilityd watchdog 应已把 5353 重启成新的、通过 cmdline 校验的 dnsmasq pid。
+dns5353_restarted() { # old_pid
+  local p
+  p=$(find_dns5353_pid) || { WHY="没有已验证的 5353 dnsmasq（$NETMON_DIR/dns.pid 缺失或 cmdline 不含 dnsmasq --port=5353）"; return 1; }
+  [ "$p" != "$1" ] || { WHY="5353 pid 未变（$p）：watchdog 没有重启 dnsmasq"; return 1; }
+  return 0
 }
 
 sbkill_window_ok() { # 故障窗口：20450 撤销 + 客户端直连
@@ -850,7 +834,8 @@ stabilityd_respawned() { # old_pid
 sd_freeze_state_ok() {
   rule_pref_absent 20450 || return 1
   client_route_expect direct || return 1
-  dns_top_fallback_client_ok || return 1
+  dns_via_5353_ok || return 1
+  dns_top_absent || return 1
   netctl_expect fail_open 1 || return 1
   audit_ok || return 1
   return 0
@@ -892,19 +877,22 @@ scn_dns_freeze() {
   fi
   mark=$(now_cs)
   printf '  · 注入: kill -STOP %s（模块 5353 dnsmasq，不是系统 dns_tether）\n' "$p"
-  assert_from "failover 状态生效（net.dns_failover=1 或 AHCTL_DNS_TOP 规则存在）" "$mark" "$T_DNS_FREEZE" dns_failover_active
-  assert_from "client_dns 经 5354 顶层兜底仍答对" "$mark" "$T_DNS_FREEZE" dns_top_fallback_client_ok
+  assert_from "watchdog 重启 5353（新 pid，cmdline 校验）" "$mark" "$T_DNS_FREEZE" dns5353_restarted "$p"
+  assert_from "net.dns_probe=ok（新 5353 答对）" "$mark" "$T_DNS_FREEZE" net_expect dns_probe ok
+  assert_from "client_dns 经 AHCTL_DNS→5353 答对（无顶层兜底）" "$mark" "$T_DNS_FREEZE" dns_via_5353_ok
+  assert_from "net.dns_failover 回到 0（诊断位清除）" "$mark" "$T_DNS_FREEZE" net_expect dns_failover 0
   assert_now "data-plane fail_open 仍为 0" net_expect fail_open 0
-  assert_now "net.fallback_alive=1" net_expect fallback_alive 1
+  assert_now "旧 AHCTL_DNS_TOP 顶层不存在（单解析器）" dns_top_absent
+  assert_now "net.fallback_alive=1（5354 应急 base 在线）" net_expect fallback_alive 1
   printf '  · 恢复: kill -CONT %s（若 owner 已重启/替换则不碰新进程）\n' "$p"
   if ! restore_stopped "$p" "$st"; then
     restore_failed "无法 SIGCONT dnsmasq pid=$p" "kill -CONT $p ; sh $MODDIR/tools/netmon.sh dns restart"
   fi
   mark2=$(now_cs)
   assert_from "5353 探针恢复（net.dns_probe=ok）" "$mark2" "$T_DNS_RECOVER" net_expect dns_probe ok
-  assert_from "AHCTL_DNS_TOP 顶层规则撤销" "$mark2" "$T_DNS_RECOVER" top_dns_gone
+  assert_from "旧 AHCTL_DNS_TOP 顶层不存在" "$mark2" "$T_DNS_RECOVER" dns_top_absent
   assert_from "net.dns_failover=0" "$mark2" "$T_DNS_RECOVER" net_expect dns_failover 0
-  assert_from "client_dns 经 5353 常规目标答对" "$mark2" "$T_DNS_RECOVER" dns_via_5353_ok
+  assert_from "client_dns 经 AHCTL_DNS→5353 答对" "$mark2" "$T_DNS_RECOVER" dns_via_5353_ok
   assert_from "netctl audit 0" "$mark2" "$T_DNS_RECOVER" audit_ok
   finish_scenario
 }
@@ -925,7 +913,8 @@ scn_singbox_kill() {
   printf '  · 注入: kill -KILL %s（已校验 cmdline）\n' "$old"
   assert_from "故障窗口：20450 撤销且 client_route 直连" "$mark" "$T_WITHDRAW" sbkill_window_ok
   if [ "$HAVE_DIG" = 1 ]; then
-    assert_wait "故障窗口：client_dns 仍答对" "$T_WITHDRAW" client_dns_ok
+    # 1.78 单解析器：fail_open 后需等 stabilityd 发现 + 5353 换上游重启；单独用 DNS 阈值
+    assert_from "故障窗口：client_dns 仍答对（5353 fail_open 换上游）" "$mark" "$T_DNS_FAILOPEN" client_dns_ok
   else
     warn_note "dig 不存在，跳过故障窗口 client_dns 断言"
   fi
@@ -954,7 +943,7 @@ scn_tunshare_kill() {
   printf '  · 注入: kill -KILL %s（已校验 cmdline；supervisor 负责拉起）\n' "$old"
   assert_from "故障窗口：无黑洞（20450 撤→直连，或 20450 仍在但 sb0+sing-box 有效）" "$mark" "$T_WITHDRAW" tunshare_window_ok
   if [ "$HAVE_DIG" = 1 ]; then
-    assert_wait "故障窗口：client_dns 仍答对" "$T_WITHDRAW" client_dns_ok
+    assert_from "故障窗口：client_dns 仍答对（5353 fail_open 换上游）" "$mark" "$T_DNS_FAILOPEN" client_dns_ok
   else
     warn_note "dig 不存在，跳过故障窗口 client_dns 断言"
   fi
@@ -1001,7 +990,7 @@ scn_stabilityd_freeze() {
   mark=$(now_cs)
   printf '  · 注入: kill -STOP %s（不重启；由 tunshare/netctl 的 stale 路径驱动 fail-open）\n' "$p"
   # 先断言「无人工触发」的自动路径；失败时再用 lead 允许的手动 reconcile fallback 验证 stale 策略本身。
-  if assert_from "stale 自动 fail-open（20450 撤/直连/5354 顶层/netctl.fail_open=1/audit 0）" "$mark" "$T_SD_FREEZE_FO" sd_freeze_state_ok; then
+  if assert_from "stale 自动 fail-open（20450 撤/直连/5353 单解析器仍答对/netctl.fail_open=1/audit 0）" "$mark" "$T_SD_FREEZE_FO" sd_freeze_state_ok; then
     auto_ok=1
   fi
   if [ "$auto_ok" = 0 ]; then
@@ -1016,7 +1005,7 @@ scn_stabilityd_freeze() {
   fi
   mark2=$(now_cs)
   assert_from "恢复：20450 回来" "$mark2" "$T_SD_FREEZE_RECOVER" rule_pref_present 20450
-  assert_from "恢复：AHCTL_DNS_TOP 顶层规则撤销" "$mark2" "$T_SD_FREEZE_RECOVER" top_dns_gone
+  assert_from "恢复：旧 AHCTL_DNS_TOP 顶层不存在" "$mark2" "$T_SD_FREEZE_RECOVER" dns_top_absent
   assert_from "恢复：net.json fail_open=0" "$mark2" "$T_SD_FREEZE_RECOVER" net_expect fail_open 0
   assert_from "恢复：netctl audit 0" "$mark2" "$T_SD_FREEZE_RECOVER" audit_ok
   assert_from "恢复：健康基线（vpn=up/dns_probe=ok/client_dns ok）" "$mark2" "$T_SD_FREEZE_RECOVER" baseline_ok
@@ -1044,7 +1033,7 @@ scn_vpn_absent() {
   assert_from "fail-open：net.fail_open=1" "$mark" "$T_VPN_ABSENT" net_expect fail_open 1
   assert_from "fail-open：net.dns_failover=1" "$mark" "$T_VPN_ABSENT" net_expect dns_failover 1
   assert_from "fail-open：net.fallback_alive=1" "$mark" "$T_VPN_ABSENT" net_expect fallback_alive 1
-  assert_from "fail-open：client_dns 经 5354 顶层仍答对" "$mark" "$T_VPN_ABSENT" dns_top_fallback_client_ok
+  assert_from "fail-open：client_dns 经 AHCTL_DNS→5353 仍答对（fail_open 换上游，无顶层）" "$mark" "$T_VPN_ABSENT" dns_via_5353_ok
   assert_from "fail-open：netctl audit 0" "$mark" "$T_VPN_ABSENT" audit_ok
   printf '  · 恢复: ip link set %s up\n' "$vif"
   mark2=$(now_cs)
@@ -1055,12 +1044,12 @@ scn_vpn_absent() {
   fi
   assert_from "恢复：net.vpn=up" "$mark2" "$T_VPN_RECOVER" net_expect vpn up
   assert_from "恢复：20450 回来" "$mark2" "$T_VPN_RECOVER" rule_pref_present 20450
-  assert_from "恢复：AHCTL_DNS_TOP 顶层规则撤销" "$mark2" "$T_VPN_RECOVER" top_dns_gone
+  assert_from "恢复：旧 AHCTL_DNS_TOP 顶层不存在" "$mark2" "$T_VPN_RECOVER" dns_top_absent
   assert_from "恢复：net.fail_open=0" "$mark2" "$T_VPN_RECOVER" net_expect fail_open 0
   assert_from "恢复：net.dns_failover=0" "$mark2" "$T_VPN_RECOVER" net_expect dns_failover 0
   if [ "$HAVE_DIG" = 1 ]; then
     assert_from "恢复：net.dns_probe=ok" "$mark2" "$T_VPN_RECOVER" net_expect dns_probe ok
-    assert_from "恢复：client_dns 答对" "$mark2" "$T_VPN_RECOVER" client_dns_ok
+    assert_from "恢复：client_dns 经 AHCTL_DNS→5353 答对" "$mark2" "$T_VPN_RECOVER" dns_via_5353_ok
   fi
   assert_from "恢复：netctl audit 0" "$mark2" "$T_VPN_RECOVER" audit_ok
   assert_from "恢复：健康基线" "$mark2" "$T_VPN_RECOVER" baseline_ok
@@ -1258,6 +1247,7 @@ apply_scale() {
   [ "$SCALE" = 1 ] && return 0
   T_BASELINE=$((T_BASELINE * SCALE)); T_CLEANUP=$((T_CLEANUP * SCALE)); T_HTTP=$((T_HTTP * SCALE))
   T_WITHDRAW=$((T_WITHDRAW * SCALE)); T_DNS_FREEZE=$((T_DNS_FREEZE * SCALE)); T_DNS_RECOVER=$((T_DNS_RECOVER * SCALE))
+  T_DNS_FAILOPEN=$((T_DNS_FAILOPEN * SCALE))
   T_SB_RECOVER=$((T_SB_RECOVER * SCALE)); T_TS_RECOVER=$((T_TS_RECOVER * SCALE))
   T_SD_RESPAWN=$((T_SD_RESPAWN * SCALE)); T_SD_RECOVER=$((T_SD_RECOVER * SCALE))
   T_SD_FREEZE_FO=$((T_SD_FREEZE_FO * SCALE)); T_SD_FREEZE_FALLBACK=$((T_SD_FREEZE_FALLBACK * SCALE))

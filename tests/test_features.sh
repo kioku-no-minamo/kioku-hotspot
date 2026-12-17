@@ -129,15 +129,15 @@ reconcile
 audit; t_zero $? "应用后 audit in sync"
 NATF="$MOCK_ROOT/ipt4/nat"; FILF="$MOCK_ROOT/ipt4/filter"
 n_vip=$(line_no "$NATF" '^-A PREROUTING -j AHCTL_VIP_PRE$')
-n_top=$(line_no "$NATF" '^-A PREROUTING -j AHCTL_DNS_TOP$')
 n_dns=$(line_no "$NATF" '^-A PREROUTING -j AHCTL_DNS$')
 n_pf=$(line_no "$NATF" '^-A PREROUTING -j AHCTL_PFWD$')
-if [ -n "$n_vip" ] && [ -n "$n_top" ] && [ -n "$n_dns" ] && [ -n "$n_pf" ] \
-   && [ "$n_vip" -lt "$n_top" ] && [ "$n_top" -lt "$n_dns" ] && [ "$n_dns" -lt "$n_pf" ]; then
-  t_ok "PREROUTING 钩子顺序：VIP_PRE < DNS_TOP < DNS < PFWD（$n_vip<$n_top<$n_dns<$n_pf）"
+if [ -n "$n_vip" ] && [ -n "$n_dns" ] && [ -n "$n_pf" ] \
+   && [ "$n_vip" -lt "$n_dns" ] && [ "$n_dns" -lt "$n_pf" ]; then
+  t_ok "PREROUTING 钩子顺序：VIP_PRE < DNS < PFWD（$n_vip<$n_dns<$n_pf）"
 else
-  t_bad "PREROUTING 钩子顺序不对（vip=$n_vip top=$n_top dns=$n_dns pf=$n_pf）"
+  t_bad "PREROUTING 钩子顺序不对（vip=$n_vip dns=$n_dns pf=$n_pf）"
 fi
+t_not_contains "AHCTL_DNS_TOP" "$(cat "$NATF")" "单解析器：nat 无旧 AHCTL_DNS_TOP 钩子/链"
 t_contains "-A OUTPUT -j AHCTL_VIP_OUT" "$(cat "$NATF")" "nat OUTPUT 钩子 AHCTL_VIP_OUT"
 t_contains "-A POSTROUTING -j AHCTL_VIP_POST" "$(cat "$NATF")" "nat POSTROUTING 钩子 AHCTL_VIP_POST"
 t_contains "-A AHCTL_VIP_PRE ! -s 10.133.16.207/32 -d 192.168.1.2/32 -i wlan2 -m comment --comment ahctl-vip -j DNAT --to-destination 10.133.16.207" "$(cat "$NATF")" "nat 里写入 VIP PRE 规则"

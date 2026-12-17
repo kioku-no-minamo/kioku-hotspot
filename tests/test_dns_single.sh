@@ -1,0 +1,396 @@
+#!/system/bin/sh
+# tests/test_dns_single.sh —— 1.78 单一客户端解析器 / 5353 上游 failover / P1-8 回归（离线）
+#
+# 覆盖：
+#   1) stabilityd：NETMON=1 不再覆盖 netmon.sh 路径（read_cfg 的 local 影子 + NETMON_SH）；
+#      探针失败处理（dns_hint、首次失败即请求重启、30s 冷却、成功后清计数）；
+#      fail_open 切换的 5353 换上游重启（3s 去抖）；dns_ctl_async 用固定绝对路径调用；
+#      wake 文件：sleep_loop 提前醒 + 主循环开头消费并立即探针/对账。
+#   2) netmon：dns_build_args 生成 主上游 + 备上游（5354 存活 → alias#5354，否则 223.5.5.5#53）
+#      + CN 分流参数；无 --all-servers、无 --strict-order（strict-order 会让慢主上游串行阻塞；
+#      2026-12-17 实机实测后改回 dnsmasq 默认 last-good/fallback 行为）。
+#   3) dns_kill/dns_restart 快恢复形状（TERM 等待 ≤1s、fixed sleep 1 换成轮询 ready）。
+set -u
+TESTDIR=$(cd "${0%/*}" && pwd)
+ROOT=$(cd "$TESTDIR/.." && pwd)
+. "$TESTDIR/lib/testlib.sh"
+
+WORK="${TMPDIR:-/tmp}/ah_test_dnssingle.$$"
+rm -rf "$WORK"; mkdir -p "$WORK/ah_net" "$WORK/proc" "$WORK/fakebin" "$WORK/state"
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+NETMON="$ROOT/tools/netmon.sh"
+STAB="$ROOT/tools/stabilityd.sh"
+NETMON_SRC=$(cat "$NETMON")
+STAB_SRC=$(cat "$STAB")
+STAB_CODE=$(sed 's/#.*$//' "$STAB")
+
+fn() { sed -n "/^$2()/,/^}/p" "$1"; }
+has() { # haystack needle label
+  case "$1" in *"$2"*) t_ok "$3" ;; *) t_bad "$3 (未找到 [$2])" ;; esac
+}
+lacks() { # haystack needle label
+  case "$1" in *"$2"*) t_bad "$3 (不应出现 [$2])" ;; *) t_ok "$3" ;; esac
+}
+
+# ============================================================ 1. netmon：上游参数
+echo "== 1. netmon dns_build_args：主上游 + failover + CN 分流 =="
+eval "$(fn "$NETMON" dns_cell_upstream)"
+eval "$(fn "$NETMON" dns_fallback_upstream)"
+eval "$(fn "$NETMON" dns_server_args)"
+eval "$(fn "$NETMON" dns_split_domains)"
+eval "$(fn "$NETMON" dns_split_args)"
+eval "$(fn "$NETMON" dns_build_args)"
+
+DIR="$WORK/ah_net"
+NETMON_PROC="$WORK/proc"
+DNS_FALLBACK_PORT=5354
+PHONE_ALIAS_IP=192.168.1.1
+VPN_SHARE_DNS_FALLBACK=223.5.5.5
+VPN_SHARE_DNS_CN=223.5.5.5
+NETMON_DNS_PORT=5353
+SPLIT_CN_LIST=0
+SPLIT_CN_LIST_FILE="$WORK/no-such-cn-list"
+SPLIT_DIRECT="example.cn"
+MODDIR="$ROOT"
+
+cell_proc() { # pid cmdline
+  mkdir -p "$NETMON_PROC/$1"
+  printf '%s' "$2" > "$NETMON_PROC/$1/cmdline"
+}
+cell_proc 4321 "dnsmasq --no-daemon --port=5354 --listen-address=192.168.1.1"
+printf '4321\n' > "$DIR/dns-cell.pid"
+
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+has "$A" "--server=198.19.255.254#53" "单一主上游：--server=<up>#53"
+lacks "$A" "--server=192.168.1.1#5354" "不再把 5354 当第二 default 上游（设备实测 dnsmasq 2.51 多 upstream 会 Recv-Q 堆积/卡死）"
+lacks "$A" "--strict-order" "不带 --strict-order（慢主上游时 strict-order 会串行阻塞 → 队列堆积/探针假失败；实机 13:07 实测）"
+has "$A" "--no-resolv" "保留 --no-resolv"
+has "$A" "--server=/example.cn/223.5.5.5#53" "保留 CN 分流 --server=/domain/223.5.5.5#53"
+has "$A" "--listen-address=192.168.1.1 --bind-interfaces" "监听地址/绑定参数仍在"
+has "$A" "--cache-size=1000 --log-queries --user=root" "cache/日志/user 参数仍在"
+lacks "$A" "--all-servers" "没有 --all-servers"
+t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "2" "--server 参数 = 主 + 1 条 CN 分流（单 default 上游）"
+t_eq "$(dns_fallback_upstream)" "192.168.1.1#5354" "dns_fallback_upstream → alias#5354（5354 活着）"
+
+# 5354 不在 → 直连 223.5.5.5#53
+rm -f "$DIR/dns-cell.pid"
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+has "$A" "--server=198.19.255.254#53" "5354 不在：仍只用主上游（不再展开第二 default）"
+lacks "$A" "--server=223.5.5.5#53" "5354 不在也不再生成 generic 第二上游"
+lacks "$A" "192.168.1.1#5354" "5354 不在：不引用 alias#5354"
+t_eq "$(dns_fallback_upstream)" "223.5.5.5#53" "dns_fallback_upstream → 223.5.5.5#53（5354 不在）"
+
+# pid 在但 cmdline 不是 :5354 的 dnsmasq（pid 复用/别的端口）→ 不信任
+cell_proc 4321 "dnsmasq --no-daemon --port=5353 --listen-address=192.168.1.1"
+printf '4321\n' > "$DIR/dns-cell.pid"
+t_eq "$(dns_fallback_upstream)" "223.5.5.5#53" "5354 pid cmdline 端口不符 → 不用 alias#5354"
+rm -rf "$NETMON_PROC/4321"
+
+# fail_open 主上游 = 223.5.5.5，5354 在 → 仍可作第二上游
+cell_proc 4321 "dnsmasq --no-daemon --port=5354 --listen-address=192.168.1.1"
+printf '4321\n' > "$DIR/dns-cell.pid"
+A=$(dns_build_args 192.168.1.1 223.5.5.5)
+has "$A" "--server=223.5.5.5#53" "fail_open：主上游切换为 223.5.5.5#53"
+lacks "$A" "--server=192.168.1.1#5354" "fail_open 也不把 5354 作第二上游"
+
+# 配置里 fallback 写坏 → 回落 223.5.5.5
+rm -f "$DIR/dns-cell.pid"
+VPN_SHARE_DNS_FALLBACK="not-an-ip"
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+has "$A" "--server=198.19.255.254#53" "fallback 配置非法也不影响单主上游"
+VPN_SHARE_DNS_FALLBACK=223.5.5.5
+
+# 源级：dns_build_args 不带 strict-order；dns_start 对比 oldfb（fallback 变了会重启）
+has "$NETMON_SRC" "--no-resolv \$(dns_server_args" "dns_build_args 源里没有 --strict-order（直接接 --server 参数）"
+lacks "$NETMON_SRC" "--no-resolv --strict-order" "dns_build_args 代码里不再出现 --strict-order"
+has "$NETMON_SRC" 'oldfb=$(cat "$DNSFB" 2>/dev/null)' "dns_start 读取上次 fallback（dns.fallback）"
+has "$NETMON_SRC" '[ "$oldfb" = "$fb" ]' "dns_start 把 fallback 纳入是否重启的比较"
+has "$NETMON_SRC" '_aw "$DNSFB" "single"' "dns_spawn 标记 dns.fallback=single（单上游）"
+
+# ---- 1b. netmon dns_upstream：健康 failover 覆盖（dns.force_fb）----
+echo "== 1b. netmon dns_upstream：fail_open / dns.force_fb =="
+eval "$(fn "$NETMON" dns_upstream)"
+AH_STATE_DIR="$WORK/upstate"; mkdir -p "$AH_STATE_DIR"
+state_get() {
+  case "$1:$2" in
+    */net.json:fail_open) echo "${STUB_FO:-0}" ;;
+    */net.json:ts) echo "${STUB_TS:-$(date +%s)}" ;;
+    */vpn.json:dns) echo "${STUB_VPN_DNS:-198.19.255.254}" ;;
+    *) echo "" ;;
+  esac
+}
+STUB_FO=0; STUB_TS=$(date +%s); STUB_VPN_DNS=198.19.255.254
+rm -f "$DIR/dns.force_fb"
+t_eq "$(dns_upstream)" "198.19.255.254" "无 force_fb/fail_open=0 → 隧道 DNS"
+printf '%s\n' "$(( $(date +%s) + 100 ))" > "$DIR/dns.force_fb"
+t_eq "$(dns_upstream)" "223.5.5.5" "force_fb 未过期 → 上游 failover 到 223.5.5.5"
+printf '%s\n' "$(( $(date +%s) - 5 ))" > "$DIR/dns.force_fb"
+t_eq "$(dns_upstream)" "198.19.255.254" "force_fb 过期 → 回隧道 DNS"
+STUB_FO=1
+t_eq "$(dns_upstream)" "223.5.5.5" "fail_open=1（ts 新鲜）→ 直接 223.5.5.5"
+STUB_FO=0
+printf 'garbage\n' > "$DIR/dns.force_fb"
+t_eq "$(dns_upstream)" "198.19.255.254" "force_fb 非法 → 忽略，回隧道 DNS"
+rm -f "$DIR/dns.force_fb"
+
+# ============================================================ 2. stabilityd：P1-8 配置覆盖
+echo "== 2. stabilityd read_cfg：config 不能覆盖内部路径/状态 =="
+eval "$(fn "$STAB" read_cfg)"
+
+CONF="$WORK/config.conf"
+cat > "$CONF" <<'EOF'
+# 正常配置键
+DNS_PROBE_EVERY=5
+DNS_RESTART_AFTER=3
+DNS_HINT_AFTER=2
+DNS_RESTART_COOLDOWN=45
+DNS_FO_DEBOUNCE=7
+SB_FAILOPEN_DELAY=7
+SB_PATH_PROBE_FAILS=4
+PHONE_ALIAS_IP=192.168.1.9
+VPN_SHARE_DNS_FALLBACK=9.9.9.9
+DNS_FALLBACK_PORT=5454
+# 与内部变量同名/近似的键：绝不能覆盖全局
+NETMON=1
+NETMON_SH=/evil/netmon
+NETCTL=/evil/netctl
+DECIDE=/evil/decide
+LOG=/evil/log
+PIDF=/evil/pid
+NETMON_DIR=/evil/netmon-dir
+CELLPID=/evil/cell.pid
+CELLLOG=/evil/cell.log
+CELLFIFO=/evil/cell.fifo
+CELLPROC=/evil/proc
+VIP_STATE=/evil/vip.state
+DNS_PROBE_FAILS=99
+DNS_PROBE_HINT=1
+DNS_PROBE_STATE=ok
+HEALTH_STATE=down
+LAST_FAILOPEN=1
+LAST_DNS_RESTART=999
+DNS_RESTART_PENDING=1
+WOKE=1
+EOF
+
+MODDIR="$ROOT"
+LOG="$WORK/stabilityd.log"
+PIDF="$WORK/stabilityd.pid"
+NETMON_SH="$ROOT/tools/netmon.sh"
+NETCTL="$ROOT/tools/netctl.sh"
+DECIDE="$ROOT/tools/decide.sh"
+NETMON_DIR="$WORK/stab-net"
+CELLPID="$NETMON_DIR/dns-cell.pid"
+CELLLOG="$NETMON_DIR/dns-cell.log"
+CELLFIFO="$NETMON_DIR/dns-cell.fifo"
+CELL_PROC=/proc
+CELLPORT=5354
+VIP_STATE="$WORK/ah_vip.state"
+DNS_PROBE_FAILS=2
+DNS_PROBE_HINT=0
+DNS_PROBE_STATE=fail
+HEALTH_STATE=up
+LAST_FAILOPEN=0
+LAST_DNS_RESTART=0
+DNS_RESTART_PENDING=0
+WOKE=0
+
+read_cfg
+t_eq "$NETMON_SH" "$ROOT/tools/netmon.sh" "NETMON=1 不再覆盖 netmon.sh 路径（NETMON_SH）"
+t_eq "$NETCTL" "$ROOT/tools/netctl.sh" "NETCTL 路径不被 config 覆盖"
+t_eq "$DECIDE" "$ROOT/tools/decide.sh" "DECIDE 路径不被 config 覆盖"
+t_eq "$LOG" "$WORK/stabilityd.log" "LOG 不被 config 覆盖"
+t_eq "$PIDF" "$WORK/stabilityd.pid" "PIDF 不被 config 覆盖"
+t_eq "$NETMON_DIR" "$WORK/stab-net" "NETMON_DIR 不被 config 覆盖"
+t_eq "$CELLPID" "$WORK/stab-net/dns-cell.pid" "CELLPID 不被 config 覆盖"
+t_eq "$VIP_STATE" "$WORK/ah_vip.state" "VIP_STATE 不被 config 覆盖"
+t_eq "$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_PROBE_STATE" "2|0|fail" "探针运行态不被 config 覆盖"
+t_eq "$HEALTH_STATE|$LAST_FAILOPEN|$LAST_DNS_RESTART|$DNS_RESTART_PENDING|$WOKE" "up|0|0|0|0" "决策/冷却/wake 状态不被 config 覆盖"
+t_eq "$DNS_PROBE_EVERY|$DNS_RESTART_AFTER|$DNS_HINT_AFTER|$DNS_RESTART_COOLDOWN|$DNS_FO_DEBOUNCE" "5|3|2|45|7" "配置键（DNS_*）正常生效"
+t_eq "$SB_FAILOPEN_DELAY|$SB_PATH_PROBE_FAILS" "7|4" "配置键（SB_*）正常生效"
+t_eq "$ALIAS|$DNS_FALLBACK|$CELLPORT" "192.168.1.9|9.9.9.9|5454" "配置键驱动 ALIAS/DNS_FALLBACK/CELLPORT"
+
+has "$STAB_SRC" 'NETMON_SH="$MODDIR/tools/netmon.sh"' "stabilityd 定义 NETMON_SH 绝对路径"
+lacks "$STAB_CODE" 'NETMON="$MODDIR/tools/netmon.sh"' "不再有会被 config 覆盖的 NETMON 路径变量"
+lacks "$STAB_CODE" 'sh "$NETMON"' "不再有 sh \"\$NETMON\" 调用（注释除外）"
+has "$STAB_SRC" 'local NETMON NETMON_DIR NETMON_SH NETCTL DECIDE LOG PIDF' "read_cfg 用 local 影子保护内部变量"
+has "$STAB_SRC" 'dns_ctl_async restart' "主循环经 dns_ctl_async 请求 restart"
+has "$STAB_SRC" 'dns_ctl_async on' "DNS 死掉时经 dns_ctl_async 请求 on"
+
+# ============================================================ 3. stabilityd：探针失败/恢复/冷却
+echo "== 3. stabilityd DNS 探针失败处理 =="
+eval "$(fn "$STAB" dns_probe_failed)"
+eval "$(fn "$STAB" dns_probe_succeeded)"
+eval "$(fn "$STAB" dns_failopen_switch)"
+
+EV_LOG="$WORK/events.log"
+: > "$EV_LOG"
+log() { printf '%s\n' "$*" >> "$EV_LOG"; }
+event() { printf '%s|%s\n' "$1" "${2:-}" >> "$EV_LOG"; }
+
+DNS_PROBE_STATE=unknown
+DNS_PROBE_FAILS=0
+DNS_PROBE_OKS=0
+DNS_PROBE_HINT=0
+DNS_RESTART_PENDING=0
+LAST_DNS_RESTART=0
+LAST_DNS_FO_RESTART=0
+LAST_DNS_OK_LOG=0
+DNS_PROBE_NAME=one.one.one.one
+ALIAS=192.168.1.1
+DNS_HINT_AFTER=1
+DNS_RESTART_AFTER=1
+DNS_RESTART_COOLDOWN=30
+DNS_FO_DEBOUNCE=3
+DNS_FALLBACK_AFTER=2
+DNS_FALLBACK_TTL=120
+DNS_FALLBACK=223.5.5.5
+DNS_ANSWER="1.1.1.1 1.0.0.1"
+NETMON_DIR="$WORK/stab-net"
+mkdir -p "$NETMON_DIR"; printf '7777\n' > "$NETMON_DIR/dns.pid"
+DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
+export NETMON_DIR
+
+# 首次彻底失败：hint=1、pending=1（由主循环在 net.json 写完后只重启一次）、冷却起点
+dns_probe_failed 1000
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|1|1|1|1000" "首次失败：hint=1/pending=1/冷却起点=now"
+has "$(cat "$EV_LOG")" "dns_probe_fail|one.one.one.one" "发 dns_probe_fail 事件"
+has "$(cat "$EV_LOG")" "dns_probe_fallback|one.one.one.one" "发 dns_probe_fallback（dns_hint 诊断）事件"
+has "$(cat "$EV_LOG")" "dns_probe_restart|one.one.one.one" "发 dns_probe_restart 事件"
+has "$(cat "$EV_LOG")" "restart netmon dnsmasq (owner: netmon)" "失败日志明确 owner=netmon"
+has "$(cat "$EV_LOG")" "dns_hint=1 (diagnostic only" "日志说明 hint 仅诊断、不再切顶层"
+
+# 第 2 次失败（冷却期内）：普通重启仍被冷却挡住，但达到 DNS_FALLBACK_AFTER=2 →
+# 健康驱动上游 failover：写 dns.force_fb(now+120) 并强制排一次重启（换主上游 223.5.5.5）。
+DNS_RESTART_PENDING=0
+dns_probe_failed 1002
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1002" "第 2 次失败：写 force_fb 并强制排重启（绕过 30s 冷却）"
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "1122" "dns.force_fb = now+TTL(120)"
+has "$(cat "$EV_LOG")" "dns_upstream_fallback|ttl=120" "发 dns_upstream_fallback 事件"
+has "$(cat "$EV_LOG")" "upstream failover to 223.5.5.5" "日志记录上游 failover"
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "冷却期内 dns_probe_restart 仍只有 1 次（fallback 走独立路径）"
+t_eq "$(grep -c 'dns_probe_fail|' "$EV_LOG")" "1" "dns_probe_fail 只在首次失败发一次（不刷屏）"
+
+# force_fb 未过期时第 3 次失败：不重复写/不重复重启
+DNS_RESTART_PENDING=0
+dns_probe_failed 1003
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "3|0|1002" "force_fb 生效期间：不再重复 fallback/重启"
+t_eq "$(grep -c 'dns_upstream_fallback|' "$EV_LOG")" "1" "dns_upstream_fallback 只写一次"
+
+# 冷却到期（距 LAST=1002 已 31s）：允许再次重启（force_fb 仍有效，不重写）
+DNS_RESTART_PENDING=0
+dns_probe_failed 1033
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "4|1|1033" "冷却到期（31s>=30s）：再次请求重启"
+t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "2" "第二次 dns_probe_restart"
+
+# force_fb 过期后的失败：重新写新 expiry
+DNS_RESTART_PENDING=0
+dns_probe_failed 1200
+DNS_RESTART_PENDING=0
+dns_probe_failed 1202
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "1320" "force_fb 过期后重写 now+TTL（1200+120）"
+t_eq "$(grep -c 'dns_upstream_fallback|' "$EV_LOG")" "2" "第二次 dns_upstream_fallback"
+
+# 成功：清 hint/fail、发 ok、日志带新 pid
+DNS_RESTART_PENDING=0
+DNS_ANSWER="1.1.1.1 1.0.0.1"
+dns_probe_succeeded 1033
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT" "ok|0|0" "成功后清 dns_probe/dns_fails/dns_hint"
+has "$(cat "$EV_LOG")" "dns_probe_ok|1.1.1.1 1.0.0.1" "发 dns_probe_ok 事件"
+has "$(cat "$EV_LOG")" "pid=7777" "恢复日志记录新 5353 pid"
+dns_probe_succeeded 1034
+t_eq "$(grep -c 'dns_probe_ok|' "$EV_LOG")" "1" "已恢复后成功不再重复发 dns_probe_ok"
+
+# fail_open 0↔1：换上游重启，3s 去抖（独立于探针冷却）
+DNS_RESTART_PENDING=0
+dns_failopen_switch 1 2000; rc=$?
+t_eq "$rc|$DNS_RESTART_PENDING|$LAST_DNS_FO_RESTART" "0|1|2000" "fail_open=1 → pending=1，记录切换时间"
+has "$(cat "$EV_LOG")" "dns_upstream_switch|fail_open=1" "发 dns_upstream_switch|fail_open=1"
+DNS_RESTART_PENDING=0
+dns_failopen_switch 0 2001; rc=$?
+t_eq "$rc|$DNS_RESTART_PENDING|$LAST_DNS_FO_RESTART" "1|0|2000" "去抖内（1s<3s）的 fail_open 切换被合并，不重复重启"
+DNS_RESTART_PENDING=0
+dns_failopen_switch 0 2004; rc=$?
+t_eq "$rc|$DNS_RESTART_PENDING|$LAST_DNS_FO_RESTART" "0|1|2004" "去抖到期（4s>=3s）后允许换上游重启"
+
+# ============================================================ 4. dns_ctl_async：固定路径真正被执行
+echo "== 4. dns_ctl_async 用 NETMON_SH 固定路径 =="
+eval "$(fn "$STAB" dns_ctl_async)"
+FAKE="$WORK/fakebin/netmon.sh"
+cat > "$FAKE" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$*" >> "$WORK/async.calls"
+EOF
+rm -f "$WORK/async.calls"
+NETMON_SH="$FAKE"
+# 本地 Git Bash 没有 setsid；用 shell function 顶上（子 shell 继承函数）
+setsid() { "$@"; }
+dns_ctl_async restart
+i=0
+while [ "$i" -lt 30 ] && [ ! -s "$WORK/async.calls" ]; do
+  sleep 0.1 2>/dev/null || sleep 1
+  i=$((i + 1))
+done
+t_eq "$(cat "$WORK/async.calls" 2>/dev/null)" "dns restart" "dns_ctl_async restart 真的调用 fake netmon.sh dns restart（不是 sh 1）"
+rm -f "$WORK/async.calls"
+dns_ctl_async on
+i=0
+while [ "$i" -lt 30 ] && [ ! -s "$WORK/async.calls" ]; do
+  sleep 0.1 2>/dev/null || sleep 1
+  i=$((i + 1))
+done
+t_eq "$(cat "$WORK/async.calls" 2>/dev/null)" "dns on" "dns_ctl_async on 同样走固定路径"
+
+# ============================================================ 5. wake 文件
+echo "== 5. sleep_loop / wake 文件 =="
+eval "$(fn "$STAB" sleep_loop)"
+AH_STATE_DIR="$WORK/state"
+CELL_CPU_REQ="$WORK/state/no-such-cell-req"
+
+: > "$AH_STATE_DIR/wake"
+st=$(date +%s)
+sleep_loop 2
+en=$(date +%s)
+if [ $((en - st)) -le 1 ]; then t_ok "wake 已存在：sleep_loop 2 立即返回（${en}−${st}≤1s）"; else t_bad "wake 已存在但 sleep_loop 仍睡满 $((en - st))s"; fi
+rm -f "$AH_STATE_DIR/wake"
+
+( sleep 0.5 2>/dev/null || sleep 1; : > "$AH_STATE_DIR/wake" ) &
+st=$(date +%s)
+sleep_loop 2
+en=$(date +%s)
+if [ $((en - st)) -le 1 ]; then t_ok "wake 中途出现：sleep_loop 2 提前醒来（${en}−${st}≤1s）"; else t_bad "wake 中途出现但 sleep_loop 仍睡满 $((en - st))s"; fi
+rm -f "$AH_STATE_DIR/wake"
+wait 2>/dev/null
+
+has "$STAB_SRC" 'rm -f "$AH_STATE_DIR/wake"' "主循环开头消费 wake（rm -f）"
+has "$STAB_SRC" 'WOKE=1' "wake 触发 WOKE=1"
+has "$STAB_SRC" 'PROBE_TS=0; DNS_PROBE_TS=0; PATH_TS=0; LAST_NC_TS=0' "wake 立即触发 VPN/DNS/路径探针与 netctl 对账"
+has "$STAB_SRC" '[ -f "$AH_STATE_DIR/wake" ] && return 0' "sleep_loop 检查 wake 并提前返回"
+
+# ============================================================ 6. dns_kill / dns_restart 快恢复形状
+echo "== 6. dns_kill / dns_restart 快恢复 =="
+DK=$(fn "$NETMON" dns_kill)
+DR=$(fn "$NETMON" dns_restart)
+DW=$(fn "$NETMON" dns_wait_ready)
+DS=$(fn "$NETMON" dns_start)
+has "$DK" "kill -CONT" "dns_kill 先 CONT（SIGSTOP 进程）"
+has "$DK" "kill -TERM" "dns_kill 再 TERM"
+has "$DK" "kill -KILL" "dns_kill 兜底 KILL"
+has "$DK" '"$i" -lt 5' "dns_kill TERM 等待 ≤5×0.2s=1s"
+lacks "$DK" '"$i" -lt 10' "dns_kill 不再等 2s"
+has "$DK" 'sleep 0.1' "dns_kill KILL 后短等（≤0.5s）让端口释放"
+lacks "$DR" 'sleep 0.2' "dns_restart 去掉旧 0.2s 空等"
+lacks "$DR" 'sleep 1' "dns_restart 不再固定 sleep 1"
+has "$DR" 'rm -f "$DNSFIFO" "$DNSFB"' "dns_restart 清 FIFO/fallback 记录"
+has "$DW" 'sleep 0.15' "dns_wait_ready 轮询 0.15s"
+has "$DS" 'dns_wait_ready' "dns_start 用 dns_wait_ready 等端口就绪"
+lacks "$DS" 'dns_spawn "$addr" "$up"; sleep 1' "dns_start 不再 dns_spawn 后固定 sleep 1"
+has "$DS" 'upstream $up, single-upstream' "dns_start 日志标明单上游"
+
+# 配置默认：首次失败即重启（schema/example 与脚本默认一致）
+has "$(cat "$ROOT/config.conf.example")" "DNS_RESTART_AFTER=1" "config.conf.example DNS_RESTART_AFTER=1"
+has "$(awk -F '\t' '$1 == "DNS_RESTART_AFTER" { print $1 "=" $4 }' "$ROOT/conf/config.schema.tsv")" "DNS_RESTART_AFTER=1" "schema DNS_RESTART_AFTER 默认 1"
+has "$STAB_SRC" 'DNS_RESTART_AFTER=${DNS_RESTART_AFTER:-1}' "stabilityd 默认 DNS_RESTART_AFTER=1"
+
+t_summary
