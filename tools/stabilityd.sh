@@ -48,6 +48,11 @@ CELL_CPU_REQ="$NETMON_DIR/dns-cell.cpu-restart"
 CELL_CPU_REQ_WORK="$NETMON_DIR/dns-cell.cpu-restart.take.$$"
 DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
 DNS_WATCH_RESTART="$NETMON_DIR/dns.watch_restart"   # 独立冻结看门狗写的时间戳（主循环据此避免重复重启）
+# 1.82：T 冻结竞态去重——主循环 early-T 与独立看门狗常在同一秒都发现 T，曾各发一次
+# netmon dns restart（22:38 实测同秒 2 次）。dns_restart_claim 用 set -C(noclobber) 原子占位，
+# 3s 内先到者写 DNS_RESTART_REQ 并重启，后来者跳过（真正失败超过 3s 仍可再次请求）。
+DNS_RESTART_REQ="$NETMON_DIR/dns.restart_req"
+DNS_RESTART_CLAIM_WINDOW=${DNS_RESTART_CLAIM_WINDOW:-3}
 PROC=${AH_PROC:-/proc}      # 只用于 dns5353_stopped()；测试可指向假 proc
 # 5354 的 pid/cmdline 校验默认读 /proc；STABILITYD_PROC 仅离线测试覆盖。
 CELL_PROC=${STABILITYD_PROC:-/proc}
@@ -552,6 +557,20 @@ dns_probe_failed() { # $1=now
     event dns_probe_fallback "$DNS_PROBE_NAME"
   fi
   case "$LAST_DNS_RESTART" in ''|*[!0-9]*) LAST_DNS_RESTART=0 ;; esac
+  # 1.82 去重：本轮若会请求重启（T 立即 / 2-strike+冷却 / 需要写 force_fb），先 3s 共享占位；
+  # 失败说明主循环 early-T 或看门狗刚请求过 → 不再重复排重启/重复写 force_fb。
+  _need_claim=0
+  if [ "$_stopped" = 1 ] || { [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; }; then
+    _need_claim=1
+  fi
+  if [ "$DNS_PROBE_FAILS" -ge "$DNS_FALLBACK_AFTER" ] && [ "$_stopped" != 1 ]; then
+    _ff0=$(cat "$DNS_FORCE_FB" 2>/dev/null | tr -d ' \r\n')
+    case "$_ff0" in ''|*[!0-9]*) _need_claim=1 ;; *) [ "$_ff0" -le "$now" ] && _need_claim=1 ;; esac
+  fi
+  if [ "$_need_claim" = 1 ] && ! dns_restart_claim "$now"; then
+    log "DNS probe failed x$DNS_PROBE_FAILS ($DNS_PROBE_NAME) → restart already requested within ${DNS_RESTART_CLAIM_WINDOW}s; skip duplicate"
+    return 0
+  fi
   # T/t 冻结：无视连续次数与 30s 冷却立即重启；普通失败：连续 DNS_RESTART_AFTER(2) 次且过冷却。
   if [ "$_stopped" = 1 ] || { [ "$DNS_PROBE_FAILS" -ge "$DNS_RESTART_AFTER" ] && [ $((now - LAST_DNS_RESTART)) -ge "$DNS_RESTART_COOLDOWN" ]; }; then
     LAST_DNS_RESTART=$now
@@ -611,6 +630,8 @@ dns_failopen_switch() { # $1=new fail_open (0|1) [$2=now]
   [ $((now - last)) -ge "$DNS_FO_DEBOUNCE" ] || return 1
   LAST_DNS_FO_RESTART=$now
   DNS_RESTART_PENDING=1
+  # 也让看门狗 3s 内不重复触发（若探针失败已占位则失败，无妨：本次本来就会重启）。
+  dns_restart_claim "$now" >/dev/null 2>&1 || :
   log "fail-open=$1 → restart 5353 to switch DNS upstream (owner: netmon, debounce ${DNS_FO_DEBOUNCE}s)"
   event dns_upstream_switch "fail_open=$1"
   return 0
@@ -731,9 +752,30 @@ sleep_loop() {
 #       每 0.5s 采样一次 `ss -lun` 的 192.168.1.1:5353 Recv-Q，连续 4 次(≈2s) ≥512 字节即重启。
 #       每 8 拍 (~2s) 还查系统 dns_tether 是否重生 → 调 dhcpdns ensure（先写 DHCP DNS 再停）。
 # 主循环的 early-T 处理看到标记（<4s）只设 grace、不再重复排重启（锁本来也会串行）。
+# 3s 内共享去重占位：成功(0)=由本调用者发重启；失败(1)=已有路径刚请求过。
+# set -C（noclobber）保证并发下只有一个 `>` 能创建成功；陈旧占位先删除再抢。
+dns_restart_claim() { # $1=now
+  local now="${1:-0}" f="$DNS_RESTART_REQ" last
+  case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  last=$(cat "$f" 2>/dev/null)
+  case "$last" in ''|*[!0-9]*) last="" ;; esac
+  if [ -n "$last" ] && [ $((now - last)) -lt "$DNS_RESTART_CLAIM_WINDOW" ]; then
+    return 1
+  fi
+  [ -n "$last" ] && rm -f "$f" 2>/dev/null
+  if ( set -C; printf '%s\n' "$now" > "$f" ) 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 dns_watch_trigger() { # $1=reason 文案
   local p now
   now=$(date +%s)
+  if ! dns_restart_claim "$now"; then
+    log "dnsstop-watch: restart already requested within ${DNS_RESTART_CLAIM_WINDOW}s → skip duplicate ($1)"
+    return 0
+  fi
   p=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null)
   printf '%s\n' "$now" > "$DNS_WATCH_RESTART.$$" 2>/dev/null && mv -f "$DNS_WATCH_RESTART.$$" "$DNS_WATCH_RESTART" 2>/dev/null
   log "⚠ dnsstop-watch: 5353 pid=$p $1 → netmon dns restart (independent of main-loop probes)"

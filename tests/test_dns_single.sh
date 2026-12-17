@@ -251,6 +251,8 @@ eval "$(fn "$STAB" dns_probe_failed)"
 eval "$(fn "$STAB" dns_probe_succeeded)"
 eval "$(fn "$STAB" dns_failopen_switch)"
 eval "$(fn "$STAB" dns5353_stopped)"
+eval "$(fn "$STAB" dns_restart_claim)"
+eval "$(fn "$STAB" dns_watch_trigger)"
 PROC="$WORK/noproc"
 
 EV_LOG="$WORK/events.log"
@@ -282,6 +284,9 @@ NETMON_DIR="$WORK/stab-net"
 mkdir -p "$NETMON_DIR"; printf '7777\n' > "$NETMON_DIR/dns.pid"
 DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
 DNS_WATCH_RESTART="$NETMON_DIR/dns.watch_restart"
+DNS_RESTART_REQ="$NETMON_DIR/dns.restart_req"
+DNS_RESTART_CLAIM_WINDOW=3
+rm -f "$DNS_RESTART_REQ"
 export NETMON_DIR
 
 # ---- 1.80：非 T 失败 2-strike（fail1 只 hint；fail2 才重启，若过冷却）----
@@ -378,6 +383,32 @@ DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; 
 dns_probe_failed 1000000001
 t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|0|999999999" "state S：fail1 不重启（2-strike）"
 printf '7777\n' > "$NETMON_DIR/dns.pid"; PROC="$WORK/noproc"
+
+# ---- 1.82：主循环 early-T 与看门狗共享 3s 占位，避免同秒重复重启 ----
+PROC="$WORK/fakeproc"
+printf '424242 (dnsmasq) T 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
+printf '424242\n' > "$NETMON_DIR/dns.pid"
+DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=0; DNS_GRACE_UNTIL=0
+rm -f "$DNS_RESTART_REQ"
+dns_probe_failed 3000000000
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|1|3000000000" "T fail1 → 占位成功并排重启"
+t_eq "$(cat "$DNS_RESTART_REQ" 2>/dev/null)" "3000000000" "DNS_RESTART_REQ 记录请求时间"
+DNS_RESTART_PENDING=0
+dns_probe_failed 3000000001
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|0|3000000000" "3s 内第二次 T 失败 → 占位失败，不重复排重启"
+has "$(cat "$EV_LOG")" "skip duplicate" "日志记录 skip duplicate"
+DNS_RESTART_PENDING=0
+dns_probe_failed 3000000005
+t_eq "$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|3000000005" "超过 3s 后允许再次请求（真正失败可重试）"
+# claim 原子语义：noclobber 创建；窗口内失败；窗口外重新占位
+rm -f "$DNS_RESTART_REQ"
+dns_restart_claim 4000000000; _c1=$?
+dns_restart_claim 4000000001; _c2=$?
+dns_restart_claim 4000000003; _c3=$?
+t_eq "$_c1|$_c2|$_c3|$(cat "$DNS_RESTART_REQ" 2>/dev/null)" "0|1|0|4000000003" "dns_restart_claim：noclobber 占位 / 3s 内拒绝 / 过期后可再占"
+rm -f "$DNS_RESTART_REQ"
+printf '7777\n' > "$NETMON_DIR/dns.pid"; PROC="$WORK/noproc"
+
 # fail_open 0↔1：换上游重启，3s 去抖（独立于探针冷却）
 DNS_RESTART_PENDING=0
 dns_failopen_switch 1 2000; rc=$?
@@ -490,6 +521,12 @@ has "$STAB_SRC" 'DNS_WATCH_PID=$!' "记录看门狗 pid（trap 清理）"
 has "$STAB_SRC" 'dns.watch_restart' "看门狗写 dns.watch_restart 标记，主循环避免重复重启"
 has "$STAB_SRC" 'if [ $((now - _wr)) -lt 4 ]; then' "主循环看到看门狗标记（<4s）只设 grace 不重复排重启"
 has "$STAB_SRC" 'dns_watch_trigger()' "看门狗统一触发函数（T 与 S 挂死共用）"
+has "$STAB_SRC" 'dns_restart_claim()' "1.82：共享 3s 重启占位函数"
+has "$STAB_SRC" 'set -C; printf' "1.82：set -C noclobber 原子占位"
+has "$STAB_SRC" 'DNS_RESTART_REQ="$NETMON_DIR/dns.restart_req"' "1.82：dns.restart_req 共享占位文件"
+has "$STAB_SRC" 'restart already requested within ${DNS_RESTART_CLAIM_WINDOW}s; skip duplicate' "主循环：重复重启请求跳过日志"
+has "$STAB_SRC" 'dnsstop-watch: restart already requested within' "看门狗：重复触发跳过日志"
+has "$STAB_SRC" 'dns_restart_claim "$now" >/dev/null 2>&1 || :' "fail_open 切换也写占位（防看门狗重复）"
 has "$STAB_SRC" 'state=T' "看门狗 T 触发原因"
 has "$STAB_SRC" 'recvq=${q}B/${hi}checks (S-hang?)' "看门狗 S 挂死触发原因（Recv-Q）"
 has "$STAB_SRC" 'dns_udp_recvq()' "dns_udp_recvq：读 5353 UDP Recv-Q"
@@ -612,5 +649,38 @@ t_eq "$(wc -l < "$DNST/dns.tsv" | tr -d ' ')" "6" "tick_dns 入 6 行"
 tick_dns
 t_eq "$(wc -l < "$DNST/dns.tsv" | tr -d ' ')" "6" "tick_dns 幂等：offset 生效不重复入库"
 t_eq "$(cat "$DNSOFF" 2>/dev/null)" "9" "tick_dns 更新 DNSOFF=9 行"
+
+# ---- 10. 1.82 看门狗触发前占位：3s 内已有重启请求 → 不再调 netmon ----
+echo "== 10. 看门狗 dns_watch_trigger 共享占位去重 =="
+cat > "$WORK/fakebin/setsid" <<'EOF'
+#!/bin/sh
+shift
+exec "$@"
+EOF
+chmod +x "$WORK/fakebin/setsid"
+cat > "$WORK/fake-netmon.sh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$WORK/watch-netmon.log"
+EOF
+chmod +x "$WORK/fake-netmon.sh"
+_old_path2="$PATH"; PATH="$WORK/fakebin:$PATH"
+_old_netmon_sh="$NETMON_SH"; NETMON_SH="$WORK/fake-netmon.sh"
+DNS_WATCH_RESTART="$WORK/watch-marker"; DNS_RESTART_REQ="$WORK/watch-claim"
+rm -f "$DNS_WATCH_RESTART" "$DNS_RESTART_REQ" "$WORK/watch-netmon.log"
+: > "$WORK/watch-netmon.log"; : > "$EV_LOG"
+_now_w=$(date +%s)
+printf '%s\n' "$_now_w" > "$DNS_RESTART_REQ"
+dns_watch_trigger "state=T"
+t_eq "$(grep -c 'dns_stopped_watch' "$EV_LOG")" "0" "看门狗：3s 内已有请求 → 不写 dns_stopped_watch 事件"
+t_eq "$(grep -c 'dns restart' "$WORK/watch-netmon.log" 2>/dev/null)" "0" "看门狗：3s 内已有请求 → 不调用 netmon"
+has "$(cat "$EV_LOG")" "skip duplicate" "看门狗：日志记录 skip duplicate"
+printf '%s\n' "$((_now_w - 5))" > "$DNS_RESTART_REQ"
+: > "$EV_LOG"
+dns_watch_trigger "state=T"
+sleep 0.4
+t_eq "$(grep -c 'dns_stopped_watch' "$EV_LOG")" "1" "看门狗：占位过期后可触发（写事件）"
+t_eq "$(grep -c 'dns restart' "$WORK/watch-netmon.log" 2>/dev/null)" "1" "看门狗：调用 netmon dns restart 一次"
+t_file "$DNS_WATCH_RESTART" "看门狗：触发时写 dns.watch_restart 标记"
+PATH="$_old_path2"; NETMON_SH="$_old_netmon_sh"
 
 t_summary

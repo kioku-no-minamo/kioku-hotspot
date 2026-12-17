@@ -51,6 +51,7 @@ PIDFILE=${AH_SUP_PIDFILE:-/data/local/tmp/ah_supervisor.pid}
 STATE="$SUP_DIR/state"
 CMD="$SUP_DIR/cmd"
 LOG=${AH_SUP_LOG:-/data/local/tmp/auto_hotspot.log}
+TUNSHARE_PIDF=${TUNSHARE_PIDF:-/data/local/tmp/tunshare.pid}
 
 SLOTS="daemon tunshare stabilityd netwatch connlog proxy_keepalive cpuwatch"
 START_ORDER="tunshare stabilityd netwatch daemon connlog proxy_keepalive cpuwatch"
@@ -209,8 +210,39 @@ write_state() {
   return 0
 }
 
+# 1.82：tunshare 单实例守卫遇到已有进程时 exit 0（旧 supervisor 留下的孤儿、boot 竞态等）。
+# 以前 supervisor 把 rc=0 当失败 → 每 60s 拉起→exit 0→再拉起（实测 restarts=120 的日志噪音）。
+# 现在从 tunshare.pid 采用真实进程作为槽位进程（cmdline + /proc 存活/starttime 校验），不重启、
+# 不计失败；之后 stop/restart/status 都按该 pid 工作，它一旦退出 check_slots 照常重启。
+adopt_tunshare() {
+  local _p _st _cl
+  _p=$(cat "$TUNSHARE_PIDF" 2>/dev/null)
+  case "$_p" in ''|*[!0-9]*|0) return 1 ;; esac
+  [ "$_p" = "$$" ] && return 1
+  proc_fields "$_p" || return 1
+  case "$P_STATE" in Z|X|x) return 1 ;; esac
+  _st=$P_START
+  _cl=$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)
+  case "$_cl" in
+    *"$MODDIR/tunshare.sh"*|*"auto_hotspot/tunshare.sh"*) ;;
+    *) return 1 ;;
+  esac
+  S_tunshare_pid=$_p
+  S_tunshare_st=$_st
+  S_tunshare_since=$(uptime_sec)
+  S_tunshare_enabled=1
+  S_tunshare_fail=0
+  S_tunshare_next=0
+  return 0
+}
+
 start_slot() {
   local s="$1" _cmd="" _arg="" _pid _st
+  if [ "$s" = "tunshare" ] && adopt_tunshare; then
+    log "slot tunshare adopted existing pid=$S_tunshare_pid (single-instance guard; no duplicate launch)"
+    DIRTY=1
+    return 0
+  fi
   case "$s" in
     daemon)          _cmd="$MODDIR/daemon.sh" ;;
     tunshare)        _cmd="$MODDIR/tunshare.sh" ;;
@@ -269,6 +301,9 @@ stop_slot() {
   fi
   wait "$_pid" 2>/dev/null
   _rc=$?
+  # 1.82：采用的 tunshare 不是本 shell 的直接子进程，wait 会返回 127（not a child）；
+  # 这是预期停止，不是退出码 127，归零避免 status 显示误导。
+  [ "$_rc" = 127 ] && _rc=0
   cleanup_desc_file "$_df"
   rm -f "$_df"
   eval "S_${s}_pid=0; S_${s}_st=0; S_${s}_rc=$_rc"
@@ -304,6 +339,10 @@ handle_exit() {
   DIRTY=1
   [ "$_en" = 1 ] || return 0
   [ "$_hold" = 1 ] && return 0
+  if [ "$s" = "tunshare" ] && adopt_tunshare; then
+    log "slot tunshare adopted existing pid=$S_tunshare_pid (launch exited rc=$rc; no restart)"
+    return 0
+  fi
   eval "_r=\${S_${s}_restarts}"; _r=$((_r + 1)); eval "S_${s}_restarts=$_r"
   if [ "$_opt" = 1 ] && [ "$rc" = 0 ]; then
     eval "S_${s}_fail=0; S_${s}_next=$((NOW + 5))"
@@ -430,6 +469,7 @@ stop_all_slots() {
     case "${_pid:-}" in ''|*[!0-9]*|0) continue ;; esac
     wait "$_pid" 2>/dev/null
     _rc=$?
+    [ "$_rc" = 127 ] && _rc=0
     eval "S_${s}_pid=0; S_${s}_st=0; S_${s}_rc=$_rc"
   done
   cleanup_desc_file "$_df"
