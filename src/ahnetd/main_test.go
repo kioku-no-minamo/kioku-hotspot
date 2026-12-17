@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +85,102 @@ func TestEventKindNames(t *testing.T) {
 		if got := m.names(); got != want {
 			t.Errorf("names(%#x)=%q, want %q", m, got, want)
 		}
+	}
+}
+
+func TestParseUTCOffset(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+		ok   bool
+	}{
+		{"+0800\n", 8 * 3600, true},
+		{"+0800", 8 * 3600, true},
+		{"-0530", -(5*3600 + 30*60), true},
+		{"+0000", 0, true},
+		{"-0000", 0, true},
+		{"+0545", 5*3600 + 45*60, true},
+		{"-1100", -11 * 3600, true},
+		{"+1400", 14 * 3600, true},
+		{"  +0900  ", 9 * 3600, true},
+		{"", 0, false},
+		{"UTC", 0, false},
+		{"+08", 0, false},
+		{"+08:00", 0, false},
+		{"0800", 0, false},
+		{"+08000", 0, false},
+		{"+08a0", 0, false},
+		{"+2400", 0, false},
+		{"+0860", 0, false},
+		{"+08 0", 0, false},
+	}
+	for _, c := range cases {
+		got, ok := parseUTCOffset(c.in)
+		if ok != c.ok || got != c.want {
+			t.Errorf("parseUTCOffset(%q)=(%d,%v), want (%d,%v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestApplyLocalTimezoneAndLogPrefix(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+
+	// +0800 → time.Local 为固定 +08:00，不依赖宿主机 zoneinfo。
+	time.Local = time.UTC
+	if !applyLocalTimezoneFrom(func() ([]byte, error) { return []byte("+0800\n"), nil }) {
+		t.Fatal("applyLocalTimezoneFrom(+0800) = false, want true")
+	}
+	if _, off := time.Now().Zone(); off != 8*3600 {
+		t.Fatalf("time.Local offset=%d, want 28800", off)
+	}
+
+	// 日志时间戳必须是本地时区（与 date '+%m-%d %H:%M:%S' 一致），不是 UTC。
+	path := filepath.Join(t.TempDir(), "netd.log")
+	start := time.Now()
+	(&logger{path: path}).printf("tz probe")
+	end := time.Now()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	rest, ok := strings.CutPrefix(string(b), "[")
+	if !ok {
+		t.Fatalf("log line missing '[' prefix: %q", string(b))
+	}
+	stamp, _, ok := strings.Cut(rest, "] [netd] tz probe\n")
+	if !ok {
+		t.Fatalf("unexpected log line: %q", string(b))
+	}
+	matched := false
+	for ts := start.Add(-2 * time.Second); !ts.After(end.Add(2 * time.Second)); ts = ts.Add(time.Second) {
+		if stamp == ts.In(time.Local).Format("01-02 15:04:05") {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		t.Errorf("log timestamp=%q, want local time near %q (UTC would be %q)",
+			stamp, start.In(time.Local).Format("01-02 15:04:05"), start.UTC().Format("01-02 15:04:05"))
+	}
+
+	// 失败 / 空 / 垃圾输出：保持原 time.Local 不变。
+	keep := time.FixedZone("keep", 3600)
+	time.Local = keep
+	if applyLocalTimezoneFrom(func() ([]byte, error) { return nil, errors.New("date: not found") }) {
+		t.Error("applyLocalTimezoneFrom(error) = true, want false")
+	}
+	if time.Local != keep {
+		t.Errorf("time.Local changed on error: %v", time.Local)
+	}
+	if applyLocalTimezoneFrom(func() ([]byte, error) { return []byte("not-a-zone\n"), nil }) {
+		t.Error("applyLocalTimezoneFrom(garbage) = true, want false")
+	}
+	if applyLocalTimezoneFrom(func() ([]byte, error) { return []byte(""), nil }) {
+		t.Error("applyLocalTimezoneFrom(empty) = true, want false")
+	}
+	if time.Local != keep {
+		t.Errorf("time.Local changed on bad output: %v", time.Local)
 	}
 }
 

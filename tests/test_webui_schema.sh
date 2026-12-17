@@ -1,8 +1,10 @@
 #!/system/bin/sh
 # tests/test_webui_schema.sh —— WebUI 配置表单 schema 与 conf/config.schema.tsv 的键覆盖回归
+#                          + SCHEMA 文案（title/label/hint/选项标签）的 i18n（en/ja）覆盖回归
 #
-# 覆盖：schema.js/check 脚本存在；package.json 有 check:schema 入口；
-#       node 可用时：113 键一致、类型映射/enum/secret 校验通过，自检通过，删一行 TSV 会报缺失并非 0 退出。
+# 覆盖：schema.js / check-schema.mjs / check-i18n.mjs 存在；package.json 有 check:schema 与 check:i18n 入口；
+#       node 可用时：113 键一致、类型映射/enum/secret 校验通过，自检通过，删一行 TSV 会报缺失并非 0 退出；
+#       i18n：schema 文案 0 缺失、en/ja 非空且不与原文相同（产品名/同形汉字词白名单）、tf() 实测一致、单位覆盖，自检通过。
 #       node 不存在时跳过（schema.js 是静态 ESM，不需要 npm install / node_modules）。
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
@@ -11,11 +13,15 @@ ROOT=$(cd "$TESTDIR/.." && pwd)
 
 UI_SCHEMA="$ROOT/webui/src/lib/schema.js"
 CHECK="$ROOT/webui/tools/check-schema.mjs"
+I18N_CHECK="$ROOT/webui/tools/check-i18n.mjs"
+I18N_SRC="$ROOT/webui/src/lib/i18n.js"
 TSV="$ROOT/conf/config.schema.tsv"
 PKG="$ROOT/webui/package.json"
 
 t_file "$UI_SCHEMA" "webui/src/lib/schema.js 存在"
 t_file "$CHECK" "webui/tools/check-schema.mjs 存在"
+t_file "$I18N_CHECK" "webui/tools/check-i18n.mjs 存在"
+t_file "$I18N_SRC" "webui/src/lib/i18n.js 存在"
 t_file "$TSV" "conf/config.schema.tsv 存在"
 t_file "$PKG" "webui/package.json 存在"
 
@@ -24,6 +30,11 @@ if grep -q '"check:schema"[[:space:]]*:[[:space:]]*"node tools/check-schema.mjs"
   t_ok "webui/package.json 有 check:schema 脚本"
 else
   t_bad "webui/package.json 缺 check:schema 脚本"
+fi
+if grep -q '"check:i18n"[[:space:]]*:[[:space:]]*"node tools/check-i18n.mjs"' "$PKG" 2>/dev/null; then
+  t_ok "webui/package.json 有 check:i18n 脚本"
+else
+  t_bad "webui/package.json 缺 check:i18n 脚本"
 fi
 
 if ! command -v node >/dev/null 2>&1; then
@@ -63,5 +74,20 @@ echo "$OUT3" | sed 's/^/    /'
 t_nonzero "$RC3" "删掉 DNS_PROBE_EVERY 后检查退出非 0"
 t_contains "DNS_PROBE_EVERY" "$OUT3" "多余清单指出 DNS_PROBE_EVERY"
 t_contains "多余: 1" "$OUT3" "多余计数为 1"
+
+# i18n 覆盖：round-3 新增的组标题 / label / hint / 选项标签必须全有 en/ja 词条。
+# 页面级 smoke 只渲染「基本」页，高级页折叠着的字段抓不到；这里静态 + tf() 实跑兜底。
+OUT4=$(cd "$ROOT/webui" && node tools/check-i18n.mjs 2>&1); RC4=$?
+echo "$OUT4" | sed 's/^/    /'
+t_zero "$RC4" "node tools/check-i18n.mjs 退出 0（SCHEMA 文案 en/ja 覆盖完整）"
+t_contains "22 标题 / 113 标签 / 100 提示 / 5 选项" "$OUT4" "i18n 覆盖 22 标题 / 113 标签 / 100 提示 / 5 选项"
+t_contains "缺失: 0" "$OUT4" "i18n 无缺失词条"
+t_contains "tf() 实测与词条一致" "$OUT4" "tf() 实测与词条一致（无子串误伤）"
+t_not_contains "FAIL:" "$OUT4" "i18n 检查无 FAIL"
+
+# 自检：缺词条/空译文/同文/en 中文残留/缺单位/tf() 错译的判定本身有效
+OUT5=$(cd "$ROOT/webui" && node tools/check-i18n.mjs --self-test 2>&1); RC5=$?
+echo "$OUT5" | sed 's/^/    /'
+t_zero "$RC5" "node tools/check-i18n.mjs --self-test 通过"
 
 t_summary

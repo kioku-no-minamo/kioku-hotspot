@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:mod": "vite build && node tools/clean-assets.mjs",
-    "check:schema": "node tools/check-schema.mjs"
+    "check:schema": "node tools/check-schema.mjs",
+    "check:i18n": "node tools/check-i18n.mjs"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",

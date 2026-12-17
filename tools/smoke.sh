@@ -334,6 +334,19 @@ if [ "$LIVE" = "1" ]; then
       warn "DNS 应急 base 5354 未运行（5353 单上游不受影响；proxy 不在时没有 5354 应急 base）"
     fi
 
+    # 系统 dns_tether 必须已停（1.79 单解析器；dhcpdns ensure 先写 DHCP DNS 再 kill）
+    tether_n=0
+    for _d in /proc/[0-9]*; do
+      _c=$(cat "$_d/cmdline" 2>/dev/null | tr '\0' ' ')
+      case "$_c" in *dnsmasq*"--user dns_tether"*|*dnsmasq*"--listen-mark "*) tether_n=$((tether_n + 1)) ;; esac
+    done
+    l53=$(ss -lunp 2>/dev/null | grep ':53 ' | grep -c dnsmasq)
+    if [ "$tether_n" = 0 ] && [ "${l53:-0}" = 0 ]; then
+      ok "系统 dns_tether 已停（无 :53 dnsmasq；客户端 DNS 只走 5353）"
+    else
+      bad "系统 dns_tether 仍在（procs=$tether_n, :53 dnsmasq=${l53:-?}）"
+    fi
+
     # 目标与 listener 对齐
     case "$target" in
       *:5353) [ "$d53ok" = 1 ] && ok "DNS 目标 5353 确实在监听" || bad "DNS 目标指向 5353，但代理没在监听" ;;

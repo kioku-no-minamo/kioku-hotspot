@@ -60,6 +60,10 @@ t_contains "signal.NotifyContext" "$SRC" "TERM/INT 信号清理"
 t_contains "Setpgid" "$SRC" "netctl 子进程独立进程组（可整组终止）"
 t_contains "already running" "$SRC" "重复启动检查（pid + cmdline）"
 t_contains "oom_score_adj" "$SRC" "OOM score -900（可选）"
+t_contains "parseUTCOffset" "$SRC" "日志本地时区：解析 date +%z 的 ±HHMM 偏移"
+t_contains '"+%z"' "$SRC" "日志本地时区：启动时用 date +%z 探测（不依赖 zoneinfo）"
+t_contains "time.FixedZone" "$SRC" "日志本地时区：time.Local 用固定偏移"
+t_contains "applyLocalTimezone()" "$SRC" "常驻启动在写首行 [netd] 日志前应用本地时区"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \

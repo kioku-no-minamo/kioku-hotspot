@@ -604,6 +604,192 @@ Object.assign(DICT, {
      '毎ラウンド、その uid の既定経路が本当に VPN インターフェースに向いているか確認します。そうでなければ警告して共有を停止（fail-closed）。上流 VPN が未接続のときは何もしません。'],
 });
 
+/* ---- 配置表单（schema.js）补全文案（round-4）--------------------------------
+   round-3 把表单扩到 113 键 / 22 组，但新增的 4 个组标题、37 个 label、
+   38 条 hint、3 个枚举选项标签没有登记，en/ja 下会直接显示中文。
+   这里按 schema 分组顺序补全；改 schema 文案时同步改这里，
+   webui/tools/check-i18n.mjs 会校验覆盖、空译文、同文与 tf() 实测结果。
+
+   注意 DICT 是子串替换表（长键优先；tf() 只替换一遍，译文不再被二次匹配）：
+   - 整句 hint 已登记，其中包含的短 label 不会把它切碎；
+   - 不要加单字键：SB_REQUIRE_VPN 的 on/off（是/否）当前 UI 不渲染（布尔项是开关），
+     单字键会误伤其它句子，故意不收录。 */
+Object.assign(DICT, {
+  /* ap —— 热点参数 */
+  'SSID': ['SSID', 'SSID'],
+  '2.4G': ['2.4G', '2.4G'], '5G': ['5G', '5G'], '6G': ['6G', '6G'],
+
+  /* vpn —— 热点走 VPN */
+  '国内域名 DNS': ['DNS for China domains', '中国ドメイン用 DNS'],
+  '国内域名在 5353 代理里使用的 DNS（默认走蜂窝直连）。':
+    ['DNS used by the 5353 proxy for China domains (cellular direct by default).',
+     '5353 プロキシが中国ドメインに使う DNS（既定はセルラー直結）。'],
+  '备用 DNS': ['Secondary DNS', '予備 DNS'],
+  'DHCP 下发的备用 DNS，空格分隔可多个；模块 DNS 不可用时客户端仍可解析国内站点。':
+    ['Secondary DNS handed out via DHCP, space-separated, multiple allowed; clients can still resolve China sites when the module DNS is unavailable.',
+     'DHCP で配布する予備 DNS（空白区切りで複数可）。モジュール DNS が使えないときもクライアントは中国のサイトを解決できます。'],
+  'TCP MSS（历史键）': ['TCP MSS (legacy key)', 'TCP MSS（旧キー）'],
+  '历史键，仅保留配置兼容；netctl 的 sb0 MSS 固定 1300，此项不再生效。':
+    ['Legacy key kept only for config compatibility; netctl fixes the sb0 MSS at 1300, so this setting no longer takes effect.',
+     '旧キー。設定互換のためだけに残しており、netctl の sb0 MSS は 1300 固定なので、この設定はもう効力を持ちません。'],
+
+  /* vip —— VIP 固定入口 */
+  'VIP 挂载接口': ['VIP attach interface', 'VIP 割当インターフェース'],
+  '可选：手动指定 VIP 挂载接口；留空 = 自动（AP 优先，其次 USB）。':
+    ['Optional: manually choose the VIP attach interface; empty = auto (AP first, then USB).',
+     '任意：VIP 割当インターフェースを手動指定。空＝自動（AP 優先、次に USB）。'],
+  '连续丢失几次后撤 VIP': ['Withdraw VIP after N misses', 'VIP を外すまでの連続未検出回数'],
+  '连续查不到目标这么多次才撤 VIP（必须 ≥1）；单次缺失只保持现状，设 1 容易反复拆建。':
+    ['Withdraw the VIP only after this many consecutive misses (must be ≥1); a single miss keeps the current state — setting 1 causes frequent rebuilds.',
+     'この回数連続で対象が見つからないときだけ VIP を外します（1 以上必須）。1 回の欠落では現状を維持。1 にすると付け外しが頻発します。'],
+
+  /* tunshare —— 热点中转（sing-box） */
+  '连续失败几次判定假死；默认 2（慢速隧道/高延迟下避免单次超时误判）。调大更保守，但恢复更慢。':
+    ['Consecutive failures before marking the VPN stale; default 2 (avoids a single timeout on slow or high-latency tunnels). Larger is more conservative but slower to recover.',
+     '何回連続で失敗したら仮死と判定するか。既定 2（低速トンネルや高遅延での単発タイムアウト誤判定を避ける）。大きくすると保守的になりますが復旧は遅くなります。'],
+  '自定义域名库文件': ['Custom domain list file', 'カスタムドメインリストファイル'],
+  '可选：自定义域名库文件路径（一行一个后缀）；留空 = conf/cn-domains.txt。':
+    ['Optional: custom domain list file path (one suffix per line); empty = conf/cn-domains.txt.',
+     '任意：カスタムドメインリストファイルのパス（1 行 1 接尾辞）。空＝conf/cn-domains.txt。'],
+  '直连蜂窝网卡': ['Direct cellular interface', '直結用セルラーインターフェース'],
+  '可选：直连用蜂窝网卡；留空 = 自动探测（rmnet*/ccmni* 且有默认路由）。':
+    ['Optional: cellular interface for direct egress; empty = auto-detect (rmnet*/ccmni* with a default route).',
+     '任意：直結用のセルラーインターフェース。空＝自動検出（rmnet*/ccmni* かつ既定ルートあり）。'],
+
+  /* traffic —— 流量统计 */
+  '5353 代理监听端口': ['5353 proxy listen port', '5353 プロキシ待受ポート'],
+  '5353 代理 dnsmasq 监听端口（一般不改）。':
+    ['Listen port of the 5353 proxy dnsmasq (rarely changed).',
+     '5353 プロキシ dnsmasq の待受ポート（通常は変更不要）。'],
+  'Clash API 地址': ['Clash API address', 'Clash API アドレス'],
+  'sing-box Clash API 地址（host:port），SNI 嗅探用。':
+    ['sing-box Clash API address (host:port), used for SNI sniffing.',
+     'sing-box の Clash API アドレス（host:port）。SNI スニッフィング用。'],
+
+  /* stable —— DNS 探针 / 稳定性 */
+  'DNS 探针 / 稳定性': ['DNS probe / stability', 'DNS プローブ / 安定性'],
+  'VPN 断开后延迟放行': ['Fail-open delay after VPN loss', 'VPN 切断後の fail-open 遅延'],
+  'VPN 断开后延迟多久 fail-open（默认 10 秒）；期间保留 20450 等隧道重连，DNS 则先切 5354 兜底。':
+    ['How long to wait before fail-open after the VPN drops (default 10 s); 20450 is kept while the tunnel reconnects, while DNS switches to the 5354 fallback first.',
+     'VPN 切断後、fail-open まで待つ秒数（既定 10 秒）。その間 20450 を残してトンネルの再接続を待ち、DNS は先に 5354 フォールバックへ切り替えます。'],
+  'DNS 探针间隔': ['DNS probe interval', 'DNS プローブ間隔'],
+  'DNS 主动探针间隔；1.79 默认 1 秒，配合 1 秒主循环让冻结恢复 ≤5 秒。':
+    ['Active DNS probe interval; defaults to 1 s in 1.79, paired with the 1 s main loop so recovery from a freeze is ≤5 s.',
+     'DNS アクティブプローブ間隔。1.79 では既定 1 秒で、1 秒のメインループと組み合わせてフリーズからの復旧を 5 秒以内にします。'],
+  '探针查询域名': ['Probe query domain', 'プローブ問い合わせドメイン'],
+  'DNS 探针查询的域名。': ['Domain queried by the DNS probe.', 'DNS プローブが問い合わせるドメイン。'],
+  '探针期望 A 记录': ['Expected probe A records', 'プローブの期待 A レコード'],
+  '探针期望的 A 记录（空格分隔）；返回不在此列算失败。':
+    ['Expected A records of the probe (space-separated); a reply outside this list counts as a failure.',
+     'プローブが期待する A レコード（空白区切り）。この一覧にない応答は失敗とみなします。'],
+  '重启 5353 的失败次数': ['Failures before restarting 5353', '5353 再起動までの失敗回数'],
+  '连续失败几次请 netmon 重启 5353（1 = 首次彻底失败即重启）。':
+    ['Consecutive failures before asking netmon to restart 5353 (1 = restart right after the first hard failure).',
+     '何回連続で失敗したら netmon に 5353 の再起動を依頼するか（1＝最初の完全な失敗で即再起動）。'],
+  '置 DNS 降级诊断的失败次数': ['Failures before DNS degradation diagnostics', 'DNS 劣化診断を立てる失敗回数'],
+  '连续失败几次置 dns_hint / dns_failover 诊断位（不再切顶层 DNAT）。':
+    ['Consecutive failures before setting the dns_hint / dns_failover diagnostic bits (top-level DNAT is no longer switched).',
+     '何回連続で失敗したら dns_hint / dns_failover の診断ビットを立てるか（トップレベルの DNAT はもう切り替えません）。'],
+  '重启 5353 冷却': ['5353 restart cooldown', '5353 再起動クールダウン'],
+  '两次重启 5353 之间的最短间隔。':
+    ['Minimum interval between two 5353 restarts.', '5353 を 2 回再起動する間の最短間隔。'],
+  '客户端路径探针间隔': ['Client path probe interval', 'クライアント経路プローブ間隔'],
+  '检查客户端出口是否真的落在中转路径上的间隔。':
+    ['Interval for checking whether client egress really lands on the relay path.',
+     'クライアントの出口が本当に中継経路に乗っているか確認する間隔。'],
+  'VIP 探针间隔': ['VIP probe interval', 'VIP プローブ間隔'],
+  '检查 VIP 目标是否可达的间隔。':
+    ['Interval for checking whether the VIP target is reachable.', 'VIP の対象に到達できるか確認する間隔。'],
+  'netctl 对账间隔': ['netctl reconcile interval', 'netctl 照合間隔'],
+  'netctl 防漂移对账间隔；规则与期望不一致时重放。':
+    ['netctl anti-drift reconcile interval; rules are replayed when they differ from the desired state.',
+     'netctl のドリフト防止照合間隔。ルールが期待状態と一致しないときに再適用します。'],
+
+  /* cpu —— CPU 看门狗 */
+  'CPU 看门狗': ['CPU watchdog', 'CPU ウォッチドッグ'],
+  '启用 CPU 看门狗': ['Enable CPU watchdog', 'CPU ウォッチドッグを有効化'],
+  '单核持续高占用时，按进程类别重启模块进程 / dnsmasq；系统关键进程只记日志。':
+    ['When a single core stays busy, restart module processes / dnsmasq by process class; system-critical processes are only logged.',
+     '単一コアが高い使用率を継続したとき、プロセス種別に応じてモジュールのプロセス / dnsmasq を再起動します。システムの重要プロセスはログのみ。'],
+  '高水位': ['High-water mark', '高水位しきい値'],
+  '单核 CPU 占比连续超过此值才算高负载。':
+    ['Counts as high load only when single-core CPU usage stays above this value.',
+     '単一コアの CPU 使用率がこの値を連続で超えたときだけ高負荷とみなします。'],
+  '低水位（回差）': ['Low-water mark (hysteresis)', '低水位（ヒステリシス）'],
+  '回落到此值以下才判定恢复，避免阈值附近抖动。':
+    ['Recovery is declared only after usage falls below this value, avoiding flapping around the threshold.',
+     'この値を下回って初めて復旧と判定し、しきい値付近の揺れを防ぎます。'],
+  '采样间隔': ['Sample interval', 'サンプリング間隔'],
+  '每隔多久采样一次各进程 CPU；可填小数。':
+    ['How often each process’s CPU is sampled; decimals allowed.', '各プロセスの CPU をサンプリングする間隔。小数可。'],
+  '连续超阈值次数': ['Consecutive over-threshold samples', '連続しきい値超過回数'],
+  '连续多少次采样都超过高水位才触发处置（默认 5×2s=10s）。':
+    ['Consecutive samples above the high-water mark before acting (default 5 × 2 s = 10 s).',
+     '高水位しきい値を何回連続で超えたら対処するか（既定 5 × 2 秒＝10 秒）。'],
+  '启动宽限': ['Startup grace', '起動猶予'],
+  '进程启动后多少秒内不参与判定，避免启动期误判。':
+    ['Seconds after a process starts during which it is not evaluated, avoiding startup false positives.',
+     'プロセス起動後この秒数は判定の対象外とし、起動時の誤判定を防ぎます。'],
+  '动作冷却': ['Action cooldown', 'アクションクールダウン'],
+  '同一进程类别两次处置之间的最短间隔。':
+    ['Minimum interval between two actions on the same process class.',
+     '同じプロセス種別に対する 2 回の対処の最短間隔。'],
+
+  /* clients —— 客户端访问控制 */
+  '客户端白名单': ['Client allow-list', 'クライアント許可リスト'],
+  '开启后只放行 clients.allow 里的 MAC；设备页也有快捷开关。':
+    ['When on, only MACs in clients.allow are allowed; the Devices tab has a quick switch too.',
+     'オンにすると clients.allow にある MAC だけを許可します。デバイスページにもクイック切替があります。'],
+  '白名单模式下，未授权设备访问网页会重定向到受限提示页；关闭 = 未授权设备完全断网。':
+    ['In allow-list mode, unauthorised devices opening a web page are redirected to the notice page; off = unauthorised devices lose all network access.',
+     '許可リストモードでは、未許可の端末が Web ページを開くと制限ページへリダイレクトされます。オフ＝未許可の端末は完全に通信不可。'],
+  '客户端数上限': ['Client limit', 'クライアント数上限'],
+  '只放行前 N 台在线客户端；0 = 不限。':
+    ['Allow only the first N online clients; 0 = no limit.', 'オンラインのクライアントを先頭から N 台だけ許可。0＝制限なし。'],
+  '受限提示页监听端口': ['Notice page listen port', '制限ページ待受ポート'],
+  '受限提示页监听端口（1-65535），一般不改。':
+    ['Listen port of the notice page (1–65535), rarely changed.', '制限ページの待受ポート（1〜65535）。通常は変更不要。'],
+
+  /* portfwd —— 端口转发 */
+  '启用端口转发': ['Enable port forwarding', 'ポート転送を有効化'],
+  '启用端口转发；规则在高级页下方的「端口转发」卡片里维护。缺键按关闭处理，config.conf.example 默认开启。':
+    ['Enable port forwarding; rules are managed in the Port forwarding card lower on the Advanced tab. A missing key counts as off; config.conf.example enables it by default.',
+     'ポート転送を有効化。ルールは詳細タブ下部の「ポート転送」カードで管理します。キーが無い場合はオフ扱い、config.conf.example では既定で有効です。'],
+
+  /* conn —— 连接记录（CONN） */
+  '连接记录（CONN）': ['Connection log (CONN)', '接続記録（CONN）'],
+  '采集最近连接': ['Collect recent connections', '最近の接続を収集'],
+  '通过 Clash API 采集最近连接（只在中转运行时拉取）；关闭后连接页没有数据。':
+    ['Collect recent connections via the Clash API (only fetched while the relay runs); turning it off leaves the Connections page without data.',
+     'Clash API 経由で最近の接続を収集します（中継の稼働中のみ取得）。オフにすると接続ページにデータが表示されません。'],
+  '采集间隔': ['Collection interval', '収集間隔'],
+  '每隔多久拉一次连接记录。': ['How often connection records are fetched.', '接続記録を取得する間隔。'],
+  '保留连接条数': ['Connections to keep', '保持する接続数'],
+  '只保留最近 N 条连接，超出丢弃最旧的。':
+    ['Keep only the latest N connections; older ones are dropped.',
+     '最新の N 件の接続だけを保持し、超えた分は古いものから破棄します。'],
+
+  /* stats —— 使用统计 */
+  '启用使用统计': ['Enable usage stats', '使用統計を有効化'],
+  '启用使用统计。缺键按关闭处理，config.conf.example 默认开启。':
+    ['Enable usage stats. A missing key counts as off; config.conf.example enables it by default.',
+     '使用統計を有効化。キーが無い場合はオフ扱い、config.conf.example では既定で有効です。'],
+
+  /* log —— 日志轮转 */
+  '日志轮转': ['Log rotation', 'ログローテーション'],
+  '日志轮转大小': ['Log rotation size', 'ログローテーションサイズ'],
+  '主日志超过此大小就轮转（脚本下限 64）。':
+    ['Rotate the main log when it exceeds this size (script minimum 64).',
+     'メインログがこのサイズを超えたらローテーション（スクリプト下限 64）。'],
+  '轮转保留行数': ['Lines kept after rotation', 'ローテーション後に保持する行数'],
+  '轮转后保留末尾多少行（脚本下限 50）。':
+    ['How many trailing lines to keep after rotation (script minimum 50).',
+     'ローテーション後に末尾何行を保持するか（スクリプト下限 50）。'],
+});
+
+/* 词表本身也导出给 webui/tools/check-i18n.mjs 做覆盖检查（只读，运行时不受影响）。 */
+export { DICT };
+
 const RULES = [
   [/^每 (\d+) 秒一轮$/, 'every {1}s', '{1} 秒ごと'],
   [/^(\d+) 台$/, '{1} client(s)', '{1} 台'],
@@ -1062,7 +1248,12 @@ const LOG_RULES = [
 const UNITS = {
   '%': ['%', '%'], '℃': ['℃', '℃'], '秒': ['s', '秒'], '分钟': ['min', '分'], '个': ['', '個'],
   '米': ['m', 'm'], '轮': ['rounds', '回'], '天': ['days', '日'], 'MHz': ['MHz', 'MHz'], 'dBm': ['dBm', 'dBm'],
+  /* round-3 新增字段用到的单位：原先不在表里，en 下会把「次/字节/台/条/行」原样漏到 UI。
+     计数类 en/ja 直接省略（label 本身已表达数量，如 “Connections to keep”），zh 仍原样返回。 */
+  '台': ['', ''], '条': ['', ''], '次': ['', ''], '行': ['', ''],
+  '字节': ['bytes', 'バイト'], 'KB': ['KB', 'KB'],
 };
+export { UNITS };
 /** 单位翻译；en 下没有对应单位时返回空串（调用方据此省掉括号） */
 export function unit(u) {
   const lg = curLang();
@@ -1127,6 +1318,20 @@ function trLatin(s) {
   return s;
 }
 
+/* DICT 子串替换：key 长度降序、整段只扫一遍。
+   单遍很关键：替换出来的译文不能再被更短的 key 二次命中 —— 否则 ja 译文里的
+   「固定入口」会被 key「固定入口」的旧译「固定アドレス」再改一遍
+   （VIP 固定入口 → VIP 固定アドレス，round-4 修复）。
+   “短 label 是整句 hint 的一部分”（高水位 / 高水位しきい値 等）靠长键优先命中整句。 */
+let DICT_RE = null;
+function dictReplace(s, col) {
+  if (!DICT_RE) {
+    const keys = Object.keys(DICT).sort((a, b) => b.length - a.length);
+    DICT_RE = new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  }
+  return String(s).replace(DICT_RE, (m) => DICT[m][col]);
+}
+
 /** 拉丁语整句：整句命中才用拉丁语，否则整段走英文管道。
     不做子串替换 —— 否则 '电量' 会把 '充电 + 电量 + …' 这种长句切碎，
     长句反而匹配不上 DICT，留下中文残渣。 */
@@ -1138,10 +1343,7 @@ function tfLatin(s) {
   }
   const ll = latinLog(s);
   if (ll) return ll;
-  let out = String(s);
-  Object.keys(DICT).sort((a, b) => b.length - a.length).forEach((k) => {
-    if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][0]);
-  });
+  let out = dictReplace(s, 0);
   for (let i = 0; i < RULES.length; i++) {
     out = out.replace(RULES[i][0], RULES[i][1].replace(/\{(\d)\}/g, '$$$1'));
   }
@@ -1166,10 +1368,7 @@ export function tf(s) {
   const lg = curLang();
   if (lg === 'zh' || !s) return s;
   if (lg === 'la') return tfLatin(s);
-  let out = String(s);
-  Object.keys(DICT).sort((a, b) => b.length - a.length).forEach(k => {
-    if (out.indexOf(k) >= 0) out = out.split(k).join(DICT[k][lg === 'ja' ? 1 : 0]);
-  });
+  let out = dictReplace(s, lg === 'ja' ? 1 : 0);
   for (let i = 0; i < RULES.length; i++) {
     out = out.replace(RULES[i][0], RULES[i][lg === 'ja' ? 2 : 1].replace(/\{(\d)\}/g, '$$$1'));
   }

@@ -312,7 +312,7 @@ SB_FAILOPEN_DELAY=10
 # （one.one.one.one → 1.1.1.1 / 1.0.0.1）；x DNS_RESTART_AFTER 次彻底失败（UDP+TCP 都不对）
 # 就请 netmon 重启 5353（默认 1 → 首次失败即重启，恢复目标 ≤5s）；x DNS_HINT_AFTER 次置
 # dns_hint/dns_failover 诊断位（默认 1；只影响 UI/net.json，不再生成顶层 DNAT 规则）。
-DNS_PROBE_EVERY=2
+DNS_PROBE_EVERY=1
 DNS_PROBE_NAME=one.one.one.one
 DNS_PROBE_EXPECT="1.1.1.1 1.0.0.1"
 DNS_RESTART_AFTER=1

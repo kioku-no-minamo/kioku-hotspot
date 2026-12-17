@@ -12,6 +12,7 @@
 //   - 唤醒文件：AH_WAKE（默认 ${AH_STATE_DIR:-/data/local/tmp/ah_state}/wake）。
 //     触发前原子替换为 unix 秒 epoch；stabilityd 的 sleep_loop 醒来后消费。
 //   - 日志：NETWATCH_LOG > AH_LOG > /data/local/tmp/auto_hotspot.log；一次合并触发一行。
+//     时间戳与 shell 各模块一致，用设备本地时区（启动时 `date +%z` 探测，不依赖 zoneinfo）。
 //   - 对账：AH_NETCTL（默认 AH_MODDIR/tools/netctl.sh；AH_MODDIR 缺省由可执行文件
 //     的 ../ 推导，再退回 /data/adb/modules/auto_hotspot）。
 //   - 子命令：--version / --check / stop；无参数 = 前台常驻（supervisor 的 netwatch
@@ -323,6 +324,65 @@ func loadConfig() *config {
 		minInterval:      minInterval,
 		reconcileTimeout: timeout,
 	}
+}
+
+// ---------------- 本地时区（日志时间戳） ----------------
+//
+// 其他模块的日志前缀都是 `[$(date '+%m-%d %H:%M:%S')]`（设备本地时区）。
+// Go 在 Android 上没有 /usr/share/zoneinfo，time.Local 会退回 UTC，直接
+// time.Now().Format 会比其他模块慢/快一个时区。这里在写第一行日志前跑一次
+// `date +%z`（toybox 支持，不读 zoneinfo）拿到 ±HHMM，换成 time.FixedZone。
+
+// parseUTCOffset 解析 `date +%z` 的 ±HHMM 输出（如 "+0800"、"-0530"）为
+// 相对 UTC 的秒数。空串、缺符号、长度不对、非数字、时/分越界一律拒绝。
+func parseUTCOffset(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) != 5 || (s[0] != '+' && s[0] != '-') {
+		return 0, false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	hh := int(s[1]-'0')*10 + int(s[2]-'0')
+	mm := int(s[3]-'0')*10 + int(s[4]-'0')
+	if hh > 23 || mm > 59 {
+		return 0, false
+	}
+	sec := hh*3600 + mm*60
+	if s[0] == '-' {
+		sec = -sec
+	}
+	return sec, true
+}
+
+// applyLocalTimezoneFrom 用 get 返回的 `date +%z` 输出设置 time.Local；
+// 失败/空/乱码时保持 time.Local 不变（Android 上即 UTC），日志照常可用。
+func applyLocalTimezoneFrom(get func() ([]byte, error)) bool {
+	out, err := get()
+	if err != nil {
+		return false
+	}
+	off, ok := parseUTCOffset(string(out))
+	if !ok {
+		return false
+	}
+	time.Local = time.FixedZone("local", off)
+	return true
+}
+
+// dateOffset 执行 `date +%z`（PATH 已由 ensureRuntimePath 补齐 /system/bin）。
+func dateOffset() ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "date", "+%z").Output()
+}
+
+// applyLocalTimezone 必须在常驻模式写第一行 [netd] 日志前调用；
+// --version / --check / stop 是短命 CLI，不需要。
+func applyLocalTimezone() {
+	_ = applyLocalTimezoneFrom(dateOffset)
 }
 
 // logger 每次写一行追加到日志（打开-写-关：兼容 daemon 的日志轮转 mv，不长期持有 fd）。
@@ -735,6 +795,7 @@ func runCheck() int {
 func runDaemon() int {
 	cfg := loadConfig()
 	ensureRuntimePath()
+	applyLocalTimezone()
 	log := &logger{path: cfg.logPath}
 
 	if pid, ok := runningWatcher(cfg.pidFile); ok {

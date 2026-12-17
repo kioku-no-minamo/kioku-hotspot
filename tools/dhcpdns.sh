@@ -1,16 +1,28 @@
 #!/system/bin/sh
-# tools/dhcpdns.sh —— 给热点/USB 客户端下发模块 DNS（DHCP option 6）
+# tools/dhcpdns.sh —— 给热点/USB 客户端下发模块 DNS（DHCP option 6）+ 停掉系统 dns_tether
 #
 # Android 16 的 Java DhcpServer 使用 netd 的 tether DNS 作为 option 6。
 # ndc tether dns set 是系统支持的入口；模块只改这一项，不接管 67 端口。
 # 关闭时恢复下发前的 upstream DNS，系统 DHCP 立即回到原状态。
 #
+# 1.79（docs/32，docs/27 P1-8）：模块 5353 是唯一客户端解析器（netctl AHCTL_DNS 对客户端
+# 所有 :53 做 DNAT；即使 DHCP 下发的是别的 DNS，查询仍被劫持到 5353）。系统 netd 的
+# dns_tether（:53 上所有地址的 dnsmasq，--listen-mark/--user dns_tether）只会抢监听 +
+# 有已知空转缺陷，必须停掉：
+#   ensure: 若 dns_tether 还活着 → 先 ndc tether dns set 写入模块 DNS（netd 保留 forwarders，
+#           DHCP 继续下发 192.168.1.1/223.5.5.5；实测 lease renew 仍生效）→ 立刻 TERM/KILL
+#           dns_tether；之后它已停就不再调 ndc（否则返回 400）。
+#   tether 若被系统重建，daemon/cpuwatch 的 ensure 会再执行同一流程（set → kill）。
+#   NETMON_DNS!=1（模块 DNS 代理关闭）时不碰系统 dns_tether，保留原生解析路径。
+#
 # 用法：dhcpdns.sh ensure|start|stop|status
 MODDIR=$(cd "${0%/*}/.." && pwd)
 CONF="$MODDIR/config.conf"
-LOG=/data/local/tmp/auto_hotspot.log
-MARK=/data/local/tmp/ah_dhcpdns.on
-NDC=/system/bin/ndc
+LOG=${DHCPDNS_LOG:-/data/local/tmp/auto_hotspot.log}
+MARK=${DHCPDNS_MARK:-/data/local/tmp/ah_dhcpdns.on}
+NDC=${DHCPDNS_NDC:-/system/bin/ndc}
+PROC=${DHCPDNS_PROC:-/proc}              # 测试可指向假 /proc
+TETHER_KILL_WAIT=${DHCPDNS_KILL_WAIT:-20} # 0.1s 步数（默认最多 2s）
 
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
 : "${DHCP_DNS:=1}"
@@ -19,6 +31,44 @@ NDC=/system/bin/ndc
 : "${VPN_SHARE_USB:=1}"
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [dhcpdns] $*" >> "$LOG"; }
+
+# 只认系统 dns_tether：cmdline 是 dnsmasq 且带 --user dns_tether 或 --listen-mark。
+# 绝不按名字杀：5353/5354 是 --user=root，不匹配。
+tether_pids() {
+  local d p c
+  for d in "$PROC"/[0-9]*; do
+    p=${d##*/}
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    [ "$p" = "$$" ] && continue
+    # 用 cat|tr 而不是 `< file`：/proc 里进程可能瞬间消失，`< file` 的失败发生在
+    # 2>/dev/null 生效之前，会在 mksh 里刷 "can't open /proc/N/cmdline" 噪音。
+    c=$(cat "$d/cmdline" 2>/dev/null | tr '\0' ' ')
+    case "$c" in
+      */dnsmasq*"--user dns_tether"*|*/dnsmasq*"--listen-mark "*) echo "$p" ;;
+    esac
+  done
+}
+
+# 停掉系统 dns_tether（先 CONT 再 TERM，最多 ~2s，再 KILL）。幂等：不在时静默。
+# 停掉后客户端 DNS 全部由 AHCTL_DNS→5353 应答（DHCP option6 仍按 netd 保留的 forwarders）。
+tether_stop() {
+  local pids p i=0
+  pids=$(tether_pids)
+  [ -n "$pids" ] || return 0
+  for p in $pids; do kill -CONT "$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done
+  while [ "$i" -lt "$TETHER_KILL_WAIT" ]; do
+    [ -z "$(tether_pids)" ] && break
+    sleep 0.1 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  for p in $(tether_pids); do kill -KILL "$p" 2>/dev/null; done
+  log "system dns_tether stopped (pid $(printf '%s' "$pids" | tr '\n' ' ' | sed 's/ *$//')); clients DNS -> module 5353 (AHCTL_DNS DNAT)"
+  return 0
+}
+
+dns_hijack_active() {
+  [ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ]
+}
 
 ap_iface() {
   ip link 2>/dev/null \
@@ -88,17 +138,40 @@ status() {
   echo "extra=$DHCP_DNS_EXTRA"
   echo "iface=$(share_iface)"
   echo "saved=$(sed -n 's/^dns=//p' "$MARK" 2>/dev/null)"
+  echo "tether=$( [ -n "$(tether_pids)" ] && echo "running:$(printf '%s' "$(tether_pids)" | tr '\n' ',')" || echo stopped )"
+  echo "hijack=$(dns_hijack_active && echo on || echo off)"
 }
 
 ensure() {
   local saved
   if [ "$DHCP_DNS" != "1" ]; then
     restore
+    dns_hijack_active && tether_stop
     return 0
   fi
   echo "$DHCP_DNS_ADDR" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || {
     log "! invalid DHCP DNS address: $DHCP_DNS_ADDR"; return 1; }
-  # 已下发且地址没变：仍然重放一次，防止 Tethering 重建后把 forwarder 覆盖回 upstream。
+  if dns_hijack_active; then
+    # 系统 dns_tether 还活着时：先写 netd forwarders（=DHCP option6 的模块 DNS，netd 会保留），
+    # 再把它停掉。已停则不再调 ndc（dns_tether 不在时 ndc tether dns set 返回 400）。
+    if [ -n "$(tether_pids)" ]; then
+      if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
+        # 已下发且地址没变：Tethering 重建后重放一次，防止 forwarder 被覆盖回 upstream。
+        dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA || log "! ndc tether dns set failed (will still stop system dns_tether)"
+      else
+        saved=$(upstream_dns)
+        if dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA; then
+          printf 'addr=%s\ndns=%s\n' "$DHCP_DNS_ADDR" "$saved" > "$MARK.$$" && mv -f "$MARK.$$" "$MARK"
+          log "DHCP DNS advertised: option6=$DHCP_DNS_ADDR${DHCP_DNS_EXTRA:+ + $DHCP_DNS_EXTRA} (iface $(share_iface), upstream=$saved)"
+        else
+          log "! ndc tether dns set failed (will still stop system dns_tether; DNAT 5353 still serves clients)"
+        fi
+      fi
+    fi
+    tether_stop
+    return 0
+  fi
+  # NETMON_DNS 关闭：保留系统 dns_tether 作原生解析器，只做原来的 DHCP DNS 下发。
   if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
     dns_set "$DHCP_DNS_ADDR" $DHCP_DNS_EXTRA && return 0
   fi
@@ -114,7 +187,7 @@ ensure() {
 case "${1:-ensure}" in
   ensure) ensure ;;
   start) DHCP_DNS=1; ensure ;;
-  stop|off) DHCP_DNS=0; restore ;;
+  stop|off) DHCP_DNS=0; restore; if dns_hijack_active; then tether_stop; fi ;;
   status) status ;;
   *) echo "用法: dhcpdns.sh ensure|start|stop|status" >&2; exit 2 ;;
 esac

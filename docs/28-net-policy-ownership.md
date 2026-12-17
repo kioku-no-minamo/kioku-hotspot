@@ -7,6 +7,11 @@
 > 与 CPU 看门狗对象（**不再作第二上游**：dnsmasq 2.51 多 default 上游实测会卡死）；上游 failover 由 stabilityd
 > 探针驱动的 `dns.force_fb`（120s TTL）+ fail_open 切换完成；`dns_failover` 仅诊断（不再切 DNAT）；netwatch
 > 优先用 Go `bin/ah-netd`（netlink 事件→wake + reconcile）；主日志由 `tools/logrotate.sh` 归档 24h。
+>
+> **2026-12-17 第四轮（1.79）**：`dns-freeze` 冻结恢复压到 **0.8–2.3s**（独立 5353 T 看门狗；drill 阈值回 5s）；
+> 系统 **`dns_tether` 已停**（`tools/dhcpdns.sh ensure`：tether 活着时先 `ndc tether dns set` 写 DHCP DNS，再 TERM/KILL；
+> 之后不再调 ndc；`NETMON_DNS=0` 时保留）；WebUI schema 文案 i18n 补齐；`ah-netd` 日志本地时区。详见 [docs/32](32-round4-2026-12-17.md)。
+>
 > 下文 §1/§2/§4 的 DNS 顶层描述是 1.77 时的设计，
 > 最新以 [docs/31 §1](31-round3-2026-12-17.md) 为准（其余矩阵/状态契约仍有效）。
 >

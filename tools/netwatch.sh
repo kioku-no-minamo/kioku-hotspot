@@ -39,18 +39,20 @@ _alive() {
   return 0
 }
 
-# 直接子进程列表：优先 toybox pgrep（设备）；没有 pgrep 时扫 /proc 兜底（离线主机/MSYS）。
+# 直接子进程列表：优先 toybox pgrep（设备）；没有 pgrep 时单次 awk 扫 /proc 兜底。
+# 1.79：MSYS/Git Bash 的 sh 里没有 pgrep，旧兜底逐文件 fork awk（/proc 有几百个）在负载下
+# 可 >2s → stop 的 2s 等待超时后 KILL → 子 shell wait rc=137（tests/test_netd 偶发红）。
+# 改成一次 awk 处理全部 stat（同样在设备上作为 pgrep 空结果的兜底）。
 _children() {
+  local _pg
   if command -v pgrep >/dev/null 2>&1; then
-    pgrep -P "$1" 2>/dev/null
-    return 0
+    _pg=$(pgrep -P "$1" 2>/dev/null)
+    if [ -n "$_pg" ]; then printf '%s\n' "$_pg"; return 0; fi
   fi
-  for _f in /proc/[0-9]*/stat; do
-    [ -f "$_f" ] || continue
-    _cp=${_f#/proc/}; _cp=${_cp%/stat}
-    _pp=$(awk '{sub(/^.*\) /, ""); print $2}' "$_f" 2>/dev/null)
-    [ "$_pp" = "$1" ] && printf '%s\n' "$_cp"
-  done
+  awk -v pp="$1" '
+    { f=FILENAME; sub(/^.*\/proc\//, "", f); sub(/\/stat$/, "", f);
+      s=$0; sub(/^.*\) /, "", s); split(s, a, " ");
+      if (a[2] == pp) print f }' /proc/[0-9]*/stat 2>/dev/null
   return 0
 }
 

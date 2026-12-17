@@ -223,6 +223,8 @@ echo "== 3. stabilityd DNS 探针失败处理 =="
 eval "$(fn "$STAB" dns_probe_failed)"
 eval "$(fn "$STAB" dns_probe_succeeded)"
 eval "$(fn "$STAB" dns_failopen_switch)"
+eval "$(fn "$STAB" dns5353_stopped)"
+PROC="$WORK/noproc"
 
 EV_LOG="$WORK/events.log"
 : > "$EV_LOG"
@@ -234,6 +236,8 @@ DNS_PROBE_FAILS=0
 DNS_PROBE_OKS=0
 DNS_PROBE_HINT=0
 DNS_RESTART_PENDING=0
+DNS_GRACE_UNTIL=0
+DNS_RESTART_GRACE=5
 LAST_DNS_RESTART=0
 LAST_DNS_FO_RESTART=0
 LAST_DNS_OK_LOG=0
@@ -302,6 +306,39 @@ has "$(cat "$EV_LOG")" "pid=7777" "恢复日志记录新 5353 pid"
 dns_probe_succeeded 1034
 t_eq "$(grep -c 'dns_probe_ok|' "$EV_LOG")" "1" "已恢复后成功不再重复发 dns_probe_ok"
 
+# 重启后宽限（1.79）：冷缓存首查可能 >1s → 宽限期内首次失败不计数、不 fallback、不重启
+DNS_RESTART_GRACE=5
+DNS_GRACE_UNTIL=1005; DNS_PROBE_FAILS=0; DNS_PROBE_STATE=ok; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=1000
+dns_probe_failed 1002
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "ok|0|0|1000" "宽限期内首次失败：不计数/不重启/状态不变"
+has "$(cat "$EV_LOG")" "post-restart grace" "宽限期日志"
+t_eq "$(grep -c 'dns_probe_fail|' "$EV_LOG")" "1" "宽限期失败不发 dns_probe_fail 事件"
+dns_probe_failed 1006
+t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS" "fail|1" "宽限期过后（6s>5s）才计数失败"
+DNS_GRACE_UNTIL=0; DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0
+
+# 5353 被 SIGSTOP 冻结（/proc state T）：无视 30s 冷却立即重启（1.79 冻结恢复 ≤5s 的关键）
+PROC="$WORK/fakeproc"; mkdir -p "$PROC/424242"
+printf '424242 (dnsmasq) T 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
+printf '424242\n' > "$NETMON_DIR/dns.pid"
+DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
+dns_probe_failed 1000000000
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|1|1000000000" "state T（SIGSTOP）→ 无视 30s 冷却立即 pending=1"
+has "$(cat "$EV_LOG")" "process stopped/T" "日志说明 stopped/T 冷却绕过"
+# T 冻结即使 fails>=2 也不切 force_fb（重启同主上游即可；换 223.5.5.5 只会多一次重启）
+printf '424242 (dnsmasq) T 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
+FF_BEFORE=$(cat "$DNS_FORCE_FB" 2>/dev/null)
+DNS_PROBE_FAILS=1; DNS_PROBE_STATE=fail; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
+dns_probe_failed 1000000020
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "2|1" "T 冻结：fails=2 仍立即 pending（冷却绕过）"
+t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)" "$FF_BEFORE" "T 冻结不写 dns.force_fb（不误切 223.5.5.5）"
+# state S（进程活着但可能挂）：冷却仍生效（原行为不变）
+printf '424242 (dnsmasq) S 1 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 100 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n' > "$PROC/424242/stat"
+DNS_PROBE_STATE=ok; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0; DNS_RESTART_PENDING=0; LAST_DNS_RESTART=999999999
+dns_probe_failed 1000000001
+t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "1|0|999999999" "state S：冷却期内不重启（原行为不变）"
+printf '7777\n' > "$NETMON_DIR/dns.pid"; PROC="$WORK/noproc"
+
 # fail_open 0↔1：换上游重启，3s 去抖（独立于探针冷却）
 DNS_RESTART_PENDING=0
 dns_failopen_switch 1 2000; rc=$?
@@ -365,7 +402,9 @@ wait 2>/dev/null
 
 has "$STAB_SRC" 'rm -f "$AH_STATE_DIR/wake"' "主循环开头消费 wake（rm -f）"
 has "$STAB_SRC" 'WOKE=1' "wake 触发 WOKE=1"
-has "$STAB_SRC" 'PROBE_TS=0; DNS_PROBE_TS=0; PATH_TS=0; LAST_NC_TS=0' "wake 立即触发 VPN/DNS/路径探针与 netctl 对账"
+has "$STAB_SRC" 'PROBE_TS=$now; DNS_PROBE_TS=0; PATH_TS=0; LAST_NC_TS=0' "wake 立即触发 DNS/路径探针与对账；VPN 探针推迟≤2s（不挡 DNS 复探）"
+has "$STAB_SRC" '_max=$((_s * 4))' "sleep_loop 0.25s 片（1.79；wake 响应 ≤0.25s）"
+has "$STAB_SRC" 'sleep 0.25 2>/dev/null || sleep 1' "sleep_loop 用 0.25s sleep"
 has "$STAB_SRC" '[ -f "$AH_STATE_DIR/wake" ] && return 0' "sleep_loop 检查 wake 并提前返回"
 
 # ============================================================ 6. dns_kill / dns_restart 快恢复形状
@@ -377,16 +416,79 @@ DS=$(fn "$NETMON" dns_start)
 has "$DK" "kill -CONT" "dns_kill 先 CONT（SIGSTOP 进程）"
 has "$DK" "kill -TERM" "dns_kill 再 TERM"
 has "$DK" "kill -KILL" "dns_kill 兜底 KILL"
-has "$DK" '"$i" -lt 5' "dns_kill TERM 等待 ≤5×0.2s=1s"
-lacks "$DK" '"$i" -lt 10' "dns_kill 不再等 2s"
-has "$DK" 'sleep 0.1' "dns_kill KILL 后短等（≤0.5s）让端口释放"
+has "$DK" '"$i" -lt 10' "dns_kill TERM/KILL 等待 ≤10×0.05s=0.5s（1.79 收紧）"
+has "$DK" 'sleep 0.05' "dns_kill 用 0.05s 轮询（冻结恢复 ≤5s）"
+has "$DK" 'sleep 0.05 2>/dev/null || sleep 0.2' "dns_kill 保留无小数 sleep 的兜底（0.2s）"
 lacks "$DR" 'sleep 0.2' "dns_restart 去掉旧 0.2s 空等"
 lacks "$DR" 'sleep 1' "dns_restart 不再固定 sleep 1"
 has "$DR" 'rm -f "$DNSFIFO" "$DNSFB"' "dns_restart 清 FIFO/fallback 记录"
-has "$DW" 'sleep 0.15' "dns_wait_ready 轮询 0.15s"
+has "$DW" 'sleep 0.05' "dns_wait_ready 轮询 0.05s（1.79）"
+has "$DW" '"$i" -lt 36' "dns_wait_ready 上限仍 36×0.05s=1.8s"
 has "$DS" 'dns_wait_ready' "dns_start 用 dns_wait_ready 等端口就绪"
 lacks "$DS" 'dns_spawn "$addr" "$up"; sleep 1' "dns_start 不再 dns_spawn 后固定 sleep 1"
 has "$DS" 'upstream $up, single-upstream' "dns_start 日志标明单上游"
+
+# ---- 1.79：冻结恢复 ≤5s 的四个改动 ----
+has "$STAB_SRC" 'DNS_PROBE_EVERY=${DNS_PROBE_EVERY:-1}' "stabilityd 默认 DNS_PROBE_EVERY=1（1s 探针）"
+has "$(cat "$ROOT/config.conf.example")" "DNS_PROBE_EVERY=1" "example DNS_PROBE_EVERY=1"
+has "$(awk -F '\t' '$1 == "DNS_PROBE_EVERY" { print $1 "=" $4 }' "$ROOT/conf/config.schema.tsv")" "DNS_PROBE_EVERY=1" "schema DNS_PROBE_EVERY 默认 1"
+has "$STAB_SRC" 'DNS_PROBE_RAW="$out"' "dns_probe_once 记录原始输出（区分超时/答错）"
+has "$STAB_SRC" 'dns5353_stopped()' "有 dns5353_stopped（/proc stat state T/t）"
+has "$STAB_SRC" 'DNS_PROC_STOPPED=1' "主循环计算 DNS_PROC_STOPPED"
+has "$STAB_SRC" 'elif [ "$DNS_PROC_STOPPED" = 1 ]; then' "state T → 不等 dig 1s 超时，立即 dns_probe_failed"
+has "$STAB_SRC" "process stopped/T) → immediate restart (cooldown bypass" "stopped/T 冷却绕过日志"
+has "$STAB_SRC" 'DNS_RESTART_GRACE=${DNS_RESTART_GRACE:-5}' "重启后 5s 探针宽限（冷缓存首查 >1s 不误切 force_fb）"
+has "$STAB_SRC" 'post-restart grace' "宽限期忽略首次失败日志"
+has "$STAB_SRC" 'DNS_GRACE_UNTIL=$((now + DNS_RESTART_GRACE))' "重启时设 grace deadline"
+has "$STAB_SRC" 'DNS_PROBE_FAILS=0     # 重启后重新计数' "重启后失败计数清零"
+has "$STAB_SRC" 'sleep 0.3 2>/dev/null || sleep 1' "宽限期内失败等 0.3s 内联重试（比下一轮 1s 快）"
+has "$STAB_SRC" 'dns_stop_watch_loop()' "独立 5353 冻结看门狗函数（不阻塞于 VPN curl）"
+has "$STAB_SRC" 'dns_stop_watch_loop &' "启动后台冻结看门狗"
+has "$STAB_SRC" 'DNS_WATCH_PID=$!' "记录看门狗 pid（trap 清理）"
+has "$STAB_SRC" 'dns.watch_restart' "看门狗写 dns.watch_restart 标记，主循环避免重复重启"
+has "$STAB_SRC" 'if [ $((now - _wr)) -lt 4 ]; then' "主循环看到看门狗标记（<4s）只设 grace 不重复排重启"
+has "$STAB_SRC" 'state=T → netmon dns restart (independent of main-loop probes)' "看门狗触发日志"
+has "$STAB_SRC" '[ "$DNS_PROBE_FAILS" = 0 ] && [ "$now" -lt "${DNS_GRACE_UNTIL:-0}" ]' "仅宽限期 & fails=0 才内联重试"
+has "$STAB_SRC" 'if [ "$DNS_PROC_STOPPED" = 1 ]; then' "主循环在 VPN 探针前处理 T 冻结（避免 curl 拖延重启）"
+has "$STAB_SRC" '      PROBE_TS=$now' "T 冻结时把本轮 VPN 探针推迟（不挡立即重启）"
+has "$STAB_SRC" 'if [ "$DNS_PROBE_FAILS" -ge "$DNS_FALLBACK_AFTER" ] && [ "$_stopped" != 1 ]; then' "T 冻结不触发 force_fb"
+has "$STAB_SRC" 'elif [ -n "$DNS_PROBE_RAW" ] && dns_probe_once 5353 "+tcp"' "UDP 超时不再白等 TCP（仅答错才试 +tcp）"
+has "$STAB_SRC" '[ "$DNS_PROBE_EVERY" -le 1 ] && _loop_sleep=1' "DNS 探针 1s 时健康拍也 1s 循环"
+has "$STAB_SRC" 'sleep_loop "$_loop_sleep"' "主循环使用 _loop_sleep"
+has "$NETMON_SRC" 'dns_wake()' "netmon 有 dns_wake 帮助函数"
+has "$NETMON_SRC" 'dns_wake   # 重启完成立刻唤醒 stabilityd 复探' "dns_start 成功后调 dns_wake"
+has "$NETMON_SRC" '$wd/wake.$$' "dns_wake 原子写 AH_STATE_DIR/wake"
+has "$NETMON_SRC" 'dns_split_domains | awk' "dns_split_args 改 awk 一次输出（去掉 186 次 shell 循环，重启 ~2.5s→~1s）"
+has "$NETMON_SRC" '; done` 在 186 个国内域名上' "注释记录 dns_split_args 性能原因"
+has "$NETMON_SRC" 'DNS_FAST=1' "dns_restart 标记 DNS_FAST=1（跳过 dedupe/重复 procs 扫描）"
+has "$NETMON_SRC" '[ "${DNS_FAST:-0}" = 1 ] || dns_dedupe' "dns_start 快路径跳过 dedupe"
+
+# ---- 7. dns_probe_once：超时(rc!=0) 不设 RAW → 主循环跳过 +tcp；答错(rc=0)才试 TCP ----
+echo "== 7. dns_probe_once：超时 vs 答错 的 RAW 语义 =="
+eval "$(fn "$STAB" dns_answer_ok)"
+eval "$(fn "$STAB" dns_probe_once)"
+FAKE_DIG="$WORK/fake-dig"
+cat > "$FAKE_DIG" <<'EOF'
+#!/bin/sh
+echo ";; communications error to 192.168.1.1#5353: timed out"
+echo ";; no servers could be reached"
+exit 9
+EOF
+chmod +x "$FAKE_DIG"
+DNS_DIG="$FAKE_DIG"; ALIAS=192.168.1.1; DNS_PROBE_NAME=one.one.one.one; DNS_PROBE_EXPECT="1.1.1.1 1.0.0.1"
+DNS_PROBE_RAW="sentinel"
+dns_probe_once 5353; rc=$?
+t_ne "$rc" "0" "dig rc=9（超时）→ dns_probe_once 失败"
+t_eq "$DNS_PROBE_RAW" "" "超时（rc!=0）→ DNS_PROBE_RAW 为空（主循环跳过 +tcp，省 1s）"
+cat > "$FAKE_DIG" <<'EOF'
+#!/bin/sh
+echo "157.240.7.20"
+exit 0
+EOF
+DNS_PROBE_RAW=""
+dns_probe_once 5353; rc=$?
+t_ne "$rc" "0" "rc=0 但答错（投毒 IP）→ 失败"
+t_eq "$DNS_PROBE_RAW" "157.240.7.20" "答错（rc=0）→ DNS_PROBE_RAW 非空（主循环会再试 +tcp）"
 
 # 配置默认：首次失败即重启（schema/example 与脚本默认一致）
 has "$(cat "$ROOT/config.conf.example")" "DNS_RESTART_AFTER=1" "config.conf.example DNS_RESTART_AFTER=1"

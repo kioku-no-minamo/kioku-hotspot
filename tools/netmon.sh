@@ -335,23 +335,24 @@ dns_procs() {
   done
 }
 
-# 强行收掉一个 dnsmasq：SIGSTOP 的进程 TERM 不生效，先 CONT 再 TERM，最多等 1s，再 KILL。
+# 强行收掉一个 dnsmasq：SIGSTOP 的进程 TERM 不生效，先 CONT 再 TERM，最多等 0.5s，再 KILL。
 # 以前 dns_stop 只发 TERM 不等 → 遇到冻结的实例会卡 ~9s 且杀不掉（审计 §4.2）；
-# 现在 dns_restart 的快恢复路径要求这一步足够快（典型 0.2s；挂死最多 1s + KILL 0.5s）。
+# 1.79 再收紧轮询粒度（0.2s→0.05s）：正常 TERM 退出后约 0.05s 就能继续，冻结实例最多
+# 0.5s + KILL 0.5s；加上 dns_wait_ready 0.05s 轮询，给 ≤5s 冻结恢复留出余量。
 dns_kill() {
   local p="$1" i=0
   [ -n "$p" ] && [ -d "/proc/$p" ] || return 0
   kill -CONT "$p" 2>/dev/null
   kill -TERM "$p" 2>/dev/null
-  while [ "$i" -lt 5 ] && [ -d "/proc/$p" ]; do
-    sleep 0.2 2>/dev/null || sleep 1
+  while [ "$i" -lt 10 ] && [ -d "/proc/$p" ]; do
+    sleep 0.05 2>/dev/null || sleep 0.2
     i=$((i + 1))
   done
   if [ -d "/proc/$p" ]; then
     kill -KILL "$p" 2>/dev/null
     i=0
-    while [ "$i" -lt 5 ] && [ -d "/proc/$p" ]; do
-      sleep 0.1 2>/dev/null || sleep 1
+    while [ "$i" -lt 10 ] && [ -d "/proc/$p" ]; do
+      sleep 0.05 2>/dev/null || sleep 0.2
       i=$((i + 1))
     done
   fi
@@ -452,10 +453,11 @@ dns_split_domains() {
     | grep -E '^[a-z0-9][a-z0-9.-]*$' | sort -u
 }
 dns_split_args() {
-  local d
-  for d in $(dns_split_domains); do
-    printf -- '--server=/%s/%s#53 ' "$d" "${VPN_SHARE_DNS_CN:-223.5.5.5}"
-  done
+  # 1.79：原来 `for d in $(dns_split_domains); do printf ...; done` 在 186 个国内域名上
+  # 实测 ~1.5s（dns_spawn→dns_build_args 占整次重启 2.5s 的 60%）。改 awk 一次输出，
+  # 输出字节完全一致（--server=/d/cn#53 空格分隔），重启压到 ~1s → 冻结恢复 ≤5s。
+  dns_split_domains | awk -v cn="${VPN_SHARE_DNS_CN:-223.5.5.5}" \
+    '{ printf "--server=/%s/%s#53 ", $0, cn }'
 }
 dns_split_sig() {
   local f="${SPLIT_CN_LIST_FILE:-$MODDIR/conf/cn-domains.txt}"
@@ -482,14 +484,24 @@ dns_build_args() { # $1=listen addr  $2=primary upstream
 
 # 等新 dnsmasq 真正就绪（pid/cmdline/端口都 OK），最多 ~1.8s。
 # 旧实现固定 sleep 1 再查一次：快则白等 1s，慢则误判启动失败——dns_restart 快恢复的关键。
+# 1.79：轮询 0.15s→0.05s（36×0.05s 仍是 1.8s 上限），起好后立即返回到下一轮探针。
 dns_wait_ready() {
   local i=0
-  while [ "$i" -lt 12 ]; do
+  while [ "$i" -lt 36 ]; do
     dns_alive && return 0
-    sleep 0.15 2>/dev/null || sleep 1
+    sleep 0.05 2>/dev/null || sleep 0.2
     i=$((i + 1))
   done
   dns_alive
+}
+
+# 5353 重启完成 → 写 wake，stabilityd sleep_loop 立刻醒来、把 DNS_PROBE_TS 清零并马上复探，
+# 不用等下一个 1s/2s 探针节拍（1.79 冻结恢复 ≤5s 的最后一环）。netd 也写同一个 wake。
+dns_wake() {
+  local wd="${AH_STATE_DIR:-/data/local/tmp/ah_state}"
+  mkdir -p "$wd" 2>/dev/null
+  printf '%s\n' "$(date +%s)" > "$wd/wake.$$" 2>/dev/null && mv -f "$wd/wake.$$" "$wd/wake" 2>/dev/null
+  return 0
 }
 
 dns_spawn() { # $1=listen addr  $2=upstream
@@ -596,7 +608,11 @@ dns_restart() {
   # pidfile 丢了 / 进程换了 pid / 多实例：按端口+监听地址认出来全部收掉
   for p in $(dns_procs); do dns_kill "$p"; done
   rm -f "$DNSFIFO" "$DNSFB"
+  # 已按端口把旧实例全收掉：dns_start 里再 dedupe / 再扫一遍 dns_procs 是重复的（各 ~0.1s），
+  # 快恢复路径跳过（DNS_FAST=1）；tick 的常规 dns_start 仍保留双检。
+  DNS_FAST=1
   dns_start
+  DNS_FAST=0
 }
 
 dns_start() {
@@ -633,7 +649,8 @@ dns_start() {
   sc=$DNS_SPLIT_COUNT
 
   # 先清掉重复/冻结的旧实例（挑一个能用的保留），再看它是否已经满足当前配置
-  dns_dedupe
+  # dns_restart 已做完全量 kill（DNS_FAST=1）→ 跳过重复 dedupe/procs 扫描（1.79 快恢复）
+  [ "${DNS_FAST:-0}" = 1 ] || dns_dedupe
   if dns_alive; then
     if [ "$want" = "$up" ] && [ "$oldaddr" = "$addr" ] && [ "$oldsplit" = "$split_sig" ] && [ "$oldfb" = "$fb" ]; then
       dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
@@ -643,7 +660,9 @@ dns_start() {
     rm -f "$DNSPID"
   fi
   # 没有认领的 5353 进程（例如旧 stabilityd 直补实例）也要收掉，否则两个 dnsmasq 抢 5353。
-  for p in $(dns_procs); do dns_kill "$p"; done
+  if [ "${DNS_FAST:-0}" != 1 ]; then
+    for p in $(dns_procs); do dns_kill "$p"; done
+  fi
   rm -f "$DNSPID"
   [ -x /system/bin/dnsmasq ] || { dns_stop; return 0; }
   dns_spawn "$addr" "$up"
@@ -672,6 +691,7 @@ dns_start() {
   _aw "$DNSADDR" "$addr"
   _aw "$DNSSPLIT" "$split_sig"
   dns_write_state 1 "$addr" "$NETMON_DNS_PORT" "$up" "$ifc" on "$sc"
+  dns_wake   # 重启完成立刻唤醒 stabilityd 复探（≤5s 恢复）
   log "dns proxy started (port $NETMON_DNS_PORT, upstream $up, single-upstream, ap $ifc/$addr)"
 }
 

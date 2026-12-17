@@ -44,7 +44,7 @@ T_BASELINE=${DRILL_T_BASELINE:-30}                 # 每个场景后等健康基
 T_CLEANUP=${DRILL_T_CLEANUP:-15}                   # 退出 trap 清理后等基线的上限
 T_HTTP=${DRILL_T_HTTP:-10}                         # client_http 断言的等待上限
 T_WITHDRAW=${DRILL_T_WITHDRAW:-3}                  # 进程死亡后 20450 应撤销（audit：≤3s）
-T_DNS_FREEZE=${DRILL_T_DNS_FREEZE:-${DRILL_DNS_FO_SECS:-12}}  # 5353 冻结 → watchdog 重启新 pid 且 client_dns 经 5353 恢复（≤12s）
+T_DNS_FREEZE=${DRILL_T_DNS_FREEZE:-${DRILL_DNS_FO_SECS:-5}}  # 5353 冻结 → 看门狗重启新 pid 且 client_dns 经 5353 恢复（1.79 目标 ≤5s；实测 0.9–2.3s）
 T_DNS_FAILOPEN=${DRILL_T_DNS_FAILOPEN:-8}          # sing-box/tunshare 死亡后 fail_open → 5353 换上游重启，client_dns 恢复上限
 T_DNS_RECOVER=${DRILL_T_DNS_RECOVER:-20}           # 5353 解冻/恢复后的恢复上限
 T_SB_RECOVER=${DRILL_T_SB_RECOVER:-20}             # sing-box 被 KILL 后 sing-box + 20450 恢复上限
@@ -63,7 +63,7 @@ SCENARIO_IDS="dns-freeze singbox-kill tunshare-kill stabilityd-kill stabilityd-f
 
 scenario_meta() { # id -> "flag|description"（flag: 0=只读 1=破坏性 2=破坏性且动真实 VPN）
   case "$1" in
-    dns-freeze)        echo "1|冻结模块 5353 dnsmasq（SIGSTOP）→ stabilityd watchdog 重启出新的 5353 pid，客户端 DNS 经 AHCTL_DNS→5353 恢复（无顶层兜底）→ CONT（旧 pid 已死则跳过）" ;;
+    dns-freeze)        echo "1|冻结模块 5353 dnsmasq（SIGSTOP）→ stabilityd 独立冻结看门狗重启出新的 5353 pid，客户端 DNS 经 AHCTL_DNS→5353 恢复（无顶层兜底）→ CONT（旧 pid 已死则跳过）" ;;
     singbox-kill)      echo "1|KILL 已校验的模块 sing-box → 20450 撤销、客户端直连且 DNS 可用（5353 fail_open 换上游）→ 自动拉起 sing-box/20450" ;;
     tunshare-kill)     echo "1|KILL 已校验的模块 tunshare（需 supervisor）→ 故障窗口无黑洞（撤→直连，或 sb0+sing-box 仍有效）、DNS 可用（5353 换上游）→ 自动拉起 tunshare/20450" ;;
     stabilityd-kill)   echo "1|KILL 已校验的 stabilityd（需 supervisor）→ 新 pid 出现 → 健康/审计恢复" ;;
@@ -115,7 +115,7 @@ usage() {
   --scale N       把全部等待阈值/预算乘 N（1..50，默认 1；也可 DRILL_SCALE=N）
   -h, --help      本帮助
   scenario...     场景 id（可多个）；不写 = 全部 9 个（含 vpn-absent）；写 all 也可
-环境变量: DRILL_SCALE / DRILL_POLL / DRILL_T_*（如 DRILL_T_WITHDRAW=5、DRILL_T_DNS_FREEZE=12、DRILL_T_DNS_FAILOPEN=8、DRILL_DNS_FO_SECS=12）
+环境变量: DRILL_SCALE / DRILL_POLL / DRILL_T_*（如 DRILL_T_WITHDRAW=5、DRILL_T_DNS_FREEZE=5、DRILL_T_DNS_FAILOPEN=8、DRILL_DNS_FO_SECS=5）
           DRILL_DIG / DRILL_DNS_NAME / DRILL_DNS_EXPECT / DRILL_HTTP_URL / DRILL_STRICT=1（SKIP 也算失败）
 EOF
 }

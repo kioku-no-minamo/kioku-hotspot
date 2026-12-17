@@ -23,7 +23,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 | **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
-| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) |
+| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) |
 
 ## 全部文档
 
@@ -55,6 +55,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 29 | **[架构整改记录（2026-12-17）](29-rectification-2026-12-17.md)** | 按 docs/27 逐项落地：改了什么、验证结果、未做的与下一步 |
 | 30 | **[遗留项收敛（第二轮，2026-12-17）](30-leftovers-2026-12-17.md)** | 1.77：VIP/portfwd 收编 netctl、5354 cpu-restart、config schema、外部 witness + service.d 守卫、getbeacon/setsoftap 打包；仍遗留项的取舍 |
 | 31 | **[第三轮：单解析器 / netlink·Go / 日志归档 / WebUI schema（2026-12-17）](31-round3-2026-12-17.md)** | 1.78：单客户端 dnsmasq + 上游 failover（含 12:22 事故根因 NETMON 变量碰撞）、`ah-netd` Go netlink 守护、logrotate 24h 归档、WebUI 113 键同步 |
+| 32 | **[第四轮：冻结恢复 ≤5s / 停系统 dns_tether / WebUI i18n / netd 时区（2026-12-17）](32-round4-2026-12-17.md)** | 1.79：独立 5353 冻结看门狗（实测 0.8–2.3s，drill 阈值回 5s）、dhcpdns 先写 DHCP DNS 再停系统 dns_tether、WebUI 239/239 文案 i18n、`ah-netd` 本地时间戳 |
 | 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
 | 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |

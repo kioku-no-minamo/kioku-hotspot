@@ -33,7 +33,7 @@ done
 t_contains "破坏性" "$LIST" "--list 标注破坏性"
 t_contains "是(VPN)" "$LIST" "--list 标注 vpn-absent 动真实 VPN"
 t_contains "目标" "$LIST" "--list 显示断言目标阈值"
-t_contains "重启恢复≤12s" "$LIST" "--list dns-freeze 目标默认 ≤12s（watchdog 重启 5353）"
+t_contains "重启恢复≤5s" "$LIST" "--list dns-freeze 目标默认 ≤5s（1.79 冻结看门狗；实测 0.9–2.3s）"
 t_contains "fail-open≤25s" "$LIST" "--list stabilityd-freeze 目标 ≤25s"
 t_contains "自愈≤12s" "$LIST" "--list rule-drift 目标 ≤12s"
 
@@ -59,11 +59,11 @@ AH_STATE_DIR="$NO_STATE" DRILL_SCALE=2 "$SELF_SH" "$DRILL" --list > "$WORK/list2
 t_zero $? "DRILL_SCALE=2 --list 退出 0"
 LIST2=$(cat "$WORK/list2.out")
 t_contains "DRILL_SCALE=2" "$LIST2" "列表显示倍率"
-t_contains "重启恢复≤24s" "$LIST2" "DRILL_SCALE=2 放大 dns-freeze 目标"
+t_contains "重启恢复≤10s" "$LIST2" "DRILL_SCALE=2 放大 dns-freeze 目标"
 
 AH_STATE_DIR="$NO_STATE" DRILL_SCALE=1 "$SELF_SH" "$DRILL" --list --scale 2 > "$WORK/list3.out" 2>&1
 t_zero $? "--scale 2 --list 退出 0"
-t_contains "重启恢复≤24s" "$(cat "$WORK/list3.out")" "--scale 2 放大目标"
+t_contains "重启恢复≤10s" "$(cat "$WORK/list3.out")" "--scale 2 放大目标"
 t_contains "DRILL_SCALE=2" "$(cat "$WORK/list3.out")" "--scale 2 列表显示倍率"
 
 AH_STATE_DIR="$NO_STATE" DRILL_SCALE=1 "$SELF_SH" "$DRILL" --list --scale 0 > "$WORK/badscale.out" 2>&1

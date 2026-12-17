@@ -193,8 +193,8 @@ export const SCHEMA = [
   { id: 'stable', title: 'DNS 探针 / 稳定性', items: [
     { k: 'SB_FAILOPEN_DELAY', label: 'VPN 断开后延迟放行', unit: '秒', type: 'int', def: '10',
       hint: 'VPN 断开后延迟多久 fail-open（默认 10 秒）；期间保留 20450 等隧道重连，DNS 则先切 5354 兜底。' },
-    { k: 'DNS_PROBE_EVERY', label: 'DNS 探针间隔', unit: '秒', type: 'int', def: '2',
-      hint: 'DNS 主动探针间隔；1.78 单一客户端解析器 5353。' },
+    { k: 'DNS_PROBE_EVERY', label: 'DNS 探针间隔', unit: '秒', type: 'int', def: '1',
+      hint: 'DNS 主动探针间隔；1.79 默认 1 秒，配合 1 秒主循环让冻结恢复 ≤5 秒。' },
     { k: 'DNS_PROBE_NAME', label: '探针查询域名', type: 'text', def: 'one.one.one.one',
       hint: 'DNS 探针查询的域名。' },
     { k: 'DNS_PROBE_EXPECT', label: '探针期望 A 记录', type: 'text', def: '1.1.1.1 1.0.0.1',

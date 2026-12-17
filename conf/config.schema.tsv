@@ -114,7 +114,7 @@ CPU_SAMPLES	int	1..10000	5	1	0	连续超阈值采样次数
 CPU_GRACE	int	0..86400	20	1	0	进程启动后免判的宽限秒数
 CPU_COOLDOWN	int	0..86400	300	1	0	同类/pid 动作冷却秒数
 SB_FAILOPEN_DELAY	int	0..86400	10	1	0	VPN down 后延迟多久 fail-open（秒）
-DNS_PROBE_EVERY	int	1..86400	2	1	0	DNS 主动探针间隔（秒；1.78 单一客户端解析器 5353）
+DNS_PROBE_EVERY	int	1..86400	1	1	0	DNS 主动探针间隔（秒；1.79 默认 1s，配合 1s 主循环让冻结恢复 ≤5s）
 DNS_PROBE_NAME	host	-	one.one.one.one	1	0	DNS 探针查询的域名
 DNS_PROBE_EXPECT	ipv4list	-	1.1.1.1 1.0.0.1	1	0	探针期望的 A 记录（空格分隔）
 DNS_RESTART_AFTER	int	1..1000	1	1	0	连续失败几次请 netmon 重启 5353（1=首次彻底失败即重启）
