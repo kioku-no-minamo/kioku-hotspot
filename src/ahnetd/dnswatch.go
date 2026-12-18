@@ -39,13 +39,17 @@ import (
 )
 
 const (
-	dnsWatchPort             = 5353
-	dnsWatchDefaultBytes     = 512
-	dnsWatchDefaultChecks    = 4
-	dnsWatchDefaultGuard     = 8
-	dnsWatchClaimWindow      = 3
-	dnsWatchHeartbeatFresh   = 3
-	dnsWatchDefaultTickMS    = 250
+	dnsWatchPort           = 5353
+	dnsWatchDefaultBytes   = 512
+	dnsWatchDefaultChecks  = 4
+	dnsWatchDefaultGuard   = 8
+	dnsWatchClaimWindow    = 3
+	dnsWatchHeartbeatFresh = 3
+	dnsWatchDefaultTickMS  = 250
+	// 1.87：S-hang 突发升级（3 次/5 分钟内 → 写 dns.force_fb 120s，切 223.5.5.5 直连上游）。
+	dnsWatchSHangBurstWindow = 300
+	dnsWatchSHangBurstCount  = 3
+	dnsWatchFallbackTTL      = 120
 	dnsWatchTetherLogMessage = "⚠ dnsstop-watch: system dns_tether reappeared → dhcpdns ensure (write DHCP DNS then stop)"
 )
 
@@ -62,6 +66,9 @@ type dnsWatchConfig struct {
 	heartbeat    string
 	restartReq   string
 	watchRestart string
+	forceFb      string
+	fallbackTTL  int
+	fallbackDNS  string
 	procRoot     string
 	netmonOn     bool
 	netmonDNS    bool
@@ -153,9 +160,13 @@ func loadDNSWatchConfig(base *config) dnsWatchConfig {
 		heartbeat:    filepath.Join(netDir, "dns.watch_go"),
 		restartReq:   filepath.Join(netDir, "dns.restart_req"),
 		watchRestart: filepath.Join(netDir, "dns.watch_restart"),
-		procRoot:     envOr("AH_DNS_WATCH_PROC", "/proc"),
-		netmonOn:     cfgBoolOn(kv, "NETMON", true),
-		netmonDNS:    cfgBoolOn(kv, "NETMON_DNS", true),
+		forceFb:      filepath.Join(netDir, "dns.force_fb"),
+		fallbackTTL: envInt("AH_DNS_WATCH_FALLBACK_TTL",
+			cfgInt(kv, "DNS_FALLBACK_TTL", dnsWatchFallbackTTL, 1, 86400), 1, 86400),
+		fallbackDNS: kvString(kv, "VPN_SHARE_DNS_FALLBACK", "223.5.5.5"),
+		procRoot:    envOr("AH_DNS_WATCH_PROC", "/proc"),
+		netmonOn:    cfgBoolOn(kv, "NETMON", true),
+		netmonDNS:   cfgBoolOn(kv, "NETMON_DNS", true),
 		qBytes: envInt("AH_DNS_WATCH_Q_BYTES",
 			cfgInt(kv, "DNS_WATCH_Q_BYTES", dnsWatchDefaultBytes, 1, 1<<30), 1, 1<<30),
 		qChecks: envInt("AH_DNS_WATCH_Q_CHECKS",
@@ -324,9 +335,17 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// appendDNSWatchEvent 向 events-YYYY-MM-DD.jsonl 追加一条 dns_stopped_watch。
+// kvString 取 config 字符串值，空/缺省回落 def。
+func kvString(m map[string]string, key, def string) string {
+	if v := strings.TrimSpace(m[key]); v != "" {
+		return v
+	}
+	return def
+}
+
+// appendDNSWatchEvent 向 events-YYYY-MM-DD.jsonl 追加一条事件（1.87 起可指定 event 名）。
 // 结构与 tools/state.sh 的 state_event 一致：v/ts/event/detail（JSON 合法、单行）。
-func appendDNSWatchEvent(stateDir string, now int64, detail string) {
+func appendDNSWatchEvent(stateDir, event string, now int64, detail string) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return
 	}
@@ -337,7 +356,7 @@ func appendDNSWatchEvent(stateDir string, now int64, detail string) {
 		TS     int64  `json:"ts"`
 		Event  string `json:"event"`
 		Detail string `json:"detail"`
-	}{1, now, "dns_stopped_watch", detail}
+	}{1, now, event, detail}
 	b, err := json.Marshal(ev)
 	if err != nil {
 		return
@@ -385,6 +404,7 @@ type dnsWatchRuntime struct {
 	lastTrigger int64
 	hi          int
 	tetherLast  int64
+	sHang       []int64 // 1.87：最近 S-hang 触发时刻（突发升级用）
 }
 
 type dnsWatch struct {
@@ -395,7 +415,7 @@ type dnsWatch struct {
 	tetherRunning  func() bool
 	claim          func(now int64) bool
 	writeWatchRest func(now int64)
-	appendEvent    func(now int64, detail string)
+	appendEvent    func(event string, now int64, detail string)
 	logWatch       func(msg string)
 	logInfo        func(format string, args ...any)
 	spawnRestart   func()
@@ -419,7 +439,9 @@ func newDNSWatch(cfg dnsWatchConfig, log *logger) *dnsWatch {
 	w.writeWatchRest = func(now int64) {
 		_ = writeFileAtomic(cfg.watchRestart, []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
 	}
-	w.appendEvent = func(now int64, detail string) { appendDNSWatchEvent(cfg.stateDir, now, detail) }
+	w.appendEvent = func(event string, now int64, detail string) {
+		appendDNSWatchEvent(cfg.stateDir, event, now, detail)
+	}
 	w.logWatch = func(msg string) { writeWatchLog(cfg.logPath, msg) }
 	if log != nil {
 		w.logInfo = log.printf
@@ -446,16 +468,48 @@ func (w *dnsWatch) writeHeartbeat(now int64) {
 	_ = writeFileAtomic(w.cfg.heartbeat, []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
 }
 
-// trigger 与 shell dns_watch_trigger 等价：claim → 写 watch_restart → 日志 → 事件 → detached restart。
-func (w *dnsWatch) trigger(now int64, reason string) {
+// noteSHangBurst 在 S-hang 触发成功时记录窗口；≥3 次/300s 且无有效 force_fb 时写 dns.force_fb（120s）。
+// 目的（docs/40）：23:10–23:33 的 S-hang 突发里反复重启同一慢主上游；升级到直连 223.5.5.5 让 dnsmasq
+// 脱离“strict-order 等慢主上游 → Recv-Q 堆积 → 重启 → 再等”循环。只由 Go 看门狗执行（shell 兜底只重启）。
+func (w *dnsWatch) noteSHangBurst(rt *dnsWatchRuntime, now int64) {
+	// prune + append
+	cut := now - dnsWatchSHangBurstWindow
+	keep := rt.sHang[:0]
+	for _, t := range rt.sHang {
+		if t >= cut {
+			keep = append(keep, t)
+		}
+	}
+	rt.sHang = append(keep, now)
+	if len(rt.sHang) < dnsWatchSHangBurstCount || w.cfg.forceFb == "" {
+		return
+	}
+	if cur := readHeartbeatEpoch(w.cfg.forceFb); cur > now {
+		return // 已有未过期 force_fb（别人/上次已切），不重复写
+	}
+	exp := now + int64(w.cfg.fallbackTTL)
+	if err := writeFileAtomic(w.cfg.forceFb, []byte(strconv.FormatInt(exp, 10)+"\n"), 0o644); err != nil {
+		w.logWatch("! dnsstop-watch: cannot write dns.force_fb for S-hang burst: " + sanitize(err.Error()))
+		return
+	}
+	w.logWatch(fmt.Sprintf("⚠ dnsstop-watch: S-hang burst (%d in %ds) → upstream failover to %s for %ds (owner: dnswatch)",
+		len(rt.sHang), dnsWatchSHangBurstWindow, w.cfg.fallbackDNS, w.cfg.fallbackTTL))
+	w.appendEvent("dns_upstream_fallback", now, fmt.Sprintf("ttl=%d reason=shang_burst", w.cfg.fallbackTTL))
+}
+
+// trigger 与 shell dns_watch_trigger 等价：claim → (S-hang burst 升级) → 写 watch_restart → 日志 → 事件 → detached restart。
+func (w *dnsWatch) trigger(rt *dnsWatchRuntime, now int64, reason string) {
 	if !w.claim(now) {
 		w.logWatch(fmt.Sprintf("dnsstop-watch: restart already requested within %ds → skip duplicate (%s)", dnsWatchClaimWindow, reason))
 		return
 	}
+	if strings.HasPrefix(reason, "recvq=") {
+		w.noteSHangBurst(rt, now)
+	}
 	pid := readDNSWatchPID(w.cfg.netDir)
 	w.writeWatchRest(now)
 	w.logWatch(fmt.Sprintf("⚠ dnsstop-watch: 5353 pid=%d %s → netmon dns restart (independent of main-loop probes)", pid, reason))
-	w.appendEvent(now, fmt.Sprintf("%s pid=%d", reason, pid))
+	w.appendEvent("dns_stopped_watch", now, fmt.Sprintf("%s pid=%d", reason, pid))
 	w.spawnRestart()
 }
 
@@ -469,7 +523,7 @@ func (w *dnsWatch) step(rt *dnsWatchRuntime, now int64) {
 	if ok && (st == "T" || st == "t") {
 		rt.hi = 0
 		if now-rt.lastTrigger >= 2 {
-			w.trigger(now, "state=T")
+			w.trigger(rt, now, "state=T")
 			rt.lastTrigger = now
 		}
 	} else if rt.tick%2 == 0 {
@@ -480,7 +534,7 @@ func (w *dnsWatch) step(rt *dnsWatchRuntime, now int64) {
 			rt.hi = 0
 		}
 		if rt.hi >= w.cfg.qChecks && now-rt.lastTrigger >= 2 {
-			w.trigger(now, fmt.Sprintf("recvq=%dB/%dchecks (S-hang?)", q, rt.hi))
+			w.trigger(rt, now, fmt.Sprintf("recvq=%dB/%dchecks (S-hang?)", q, rt.hi))
 			rt.lastTrigger = now
 			rt.hi = 0
 		}

@@ -39,6 +39,9 @@ func watchTestCfg(t *testing.T) (dnsWatchConfig, string, string, string) {
 		heartbeat:    filepath.Join(netDir, "dns.watch_go"),
 		restartReq:   filepath.Join(netDir, "dns.restart_req"),
 		watchRestart: filepath.Join(netDir, "dns.watch_restart"),
+		forceFb:      filepath.Join(netDir, "dns.force_fb"),
+		fallbackTTL:  120,
+		fallbackDNS:  "223.5.5.5",
 		procRoot:     procRoot,
 		netmonOn:     false, netmonDNS: false,
 		qBytes: 512, qChecks: 4, guardEvery: 8, tick: 20 * time.Millisecond,
@@ -344,6 +347,96 @@ func TestTetherGuard(t *testing.T) {
 		t.Fatalf("no tether must not fire guard: %d", ens3)
 	}
 	_ = netDir
+}
+
+// 1.87：S-hang 突发（3 次/5 分钟）→ 写 dns.force_fb 切直连 223.5.5.5；已生效不重复写；TTL 过期后可再写。
+func TestSHangBurstEscalation(t *testing.T) {
+	cfg, netDir, stateDir, procRoot := watchTestCfg(t)
+	cfg.qBytes = 512
+	cfg.qChecks = 4
+	wfile(t, filepath.Join(netDir, "dns.pid"), "4242\n")
+	wfile(t, filepath.Join(procRoot, "4242", "stat"), "4242 (dnsmasq) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n")
+	udp := "  sl  local_address rem_address   st tx_queue rx_queue ...\n" +
+		" 1: 0101A8C0:14E9 00000000:0000 07 00000000:00000200 00 0 0 0 0 0 0 0\n"
+	wfile(t, filepath.Join(procRoot, "net", "udp"), udp)
+	w := newDNSWatch(cfg, nil)
+	spawns := 0
+	w.spawnRestart = func() { spawns++ }
+	var logs []string
+	w.logWatch = func(msg string) { logs = append(logs, msg) }
+	rt := &dnsWatchRuntime{}
+	run := func(base int64) {
+		for i := int64(1); i <= 8; i++ {
+			w.step(rt, base+i)
+		}
+	}
+	burstLogs := func() int {
+		n := 0
+		for _, m := range logs {
+			if strings.Contains(m, "S-hang burst") {
+				n++
+			}
+		}
+		return n
+	}
+
+	run(1000) // trigger @1008: #1
+	if spawns != 1 {
+		t.Fatalf("spawns after #1 = %d", spawns)
+	}
+	if fileExists(cfg.forceFb) {
+		t.Fatal("force_fb must not be written on first S-hang")
+	}
+	run(1100) // #2
+	if spawns != 2 || fileExists(cfg.forceFb) {
+		t.Fatalf("after #2 spawns=%d forceFb=%v", spawns, fileExists(cfg.forceFb))
+	}
+	run(1200) // #3 @1208 → expiry 1328
+	if spawns != 3 {
+		t.Fatalf("after #3 spawns=%d", spawns)
+	}
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1328 {
+		t.Fatalf("force_fb expiry = %d want 1328", got)
+	}
+	if burstLogs() != 1 {
+		t.Fatalf("burst logs = %d want 1: %v", burstLogs(), logs)
+	}
+	foundBurst := false
+	foundBurstLog := false
+	for _, m := range logs {
+		if strings.Contains(m, "S-hang burst (3 in 300s) → upstream failover to 223.5.5.5 for 120s") {
+			foundBurstLog = true
+		}
+	}
+	if !foundBurstLog {
+		t.Fatalf("missing burst log: %v", logs)
+	}
+	evs, _ := filepath.Glob(filepath.Join(stateDir, "events-*.jsonl"))
+	for _, f := range evs {
+		b, _ := os.ReadFile(f)
+		if strings.Contains(string(b), `"event":"dns_upstream_fallback"`) && strings.Contains(string(b), `"detail":"ttl=120 reason=shang_burst"`) {
+			foundBurst = true
+		}
+	}
+	if !foundBurst {
+		t.Fatal("missing dns_upstream_fallback shang_burst event")
+	}
+	run(1250) // #4 @1258: force_fb 1328 still valid → no rewrite
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1328 || burstLogs() != 1 {
+		t.Fatalf("valid force_fb should not be rewritten: expiry=%d burstLogs=%d", got, burstLogs())
+	}
+	run(1400) // #5 @1408: TTL expired → rewrite 1528
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1528 {
+		t.Fatalf("force_fb after TTL = %d want 1528", got)
+	}
+	if burstLogs() != 2 {
+		t.Fatalf("burst logs after re-escalation = %d want 2", burstLogs())
+	}
+	for _, ts := range rt.sHang {
+		if ts < 1408-dnsWatchSHangBurstWindow {
+			t.Fatalf("sHang window not pruned: %v", rt.sHang)
+		}
+	}
 }
 
 func TestRunDNSWatchHeartbeatAndExit(t *testing.T) {
