@@ -63,4 +63,11 @@ echo "== 4. 边界 =="
 sh "$S" report "$WORK/no-such.tsv" >/dev/null 2>&1; t_nonzero $? "report 缺文件 → 非 0"
 sh "$S" bogus >/dev/null 2>&1; t_nonzero $? "未知子命令 → 非 0"
 
+echo "== 5. 跨午夜：今日重启计数 reset（1.86 修） =="
+awk -F'\t' 'BEGIN{OFS="\t"} NR==1{print;next} {$18=(NR==2?5:1); print}' "$WORK/soak-test.tsv" > "$WORK/soak-roll.tsv"
+R=$(sh "$S" report "$WORK/soak-roll.tsv" 2>&1)
+t_contains "dns_restarts_delta=0" "$R" "跨午夜（5→1）不输出负 delta"
+t_contains "dns_restarts_today_first=5 last=1 reset=1" "$R" "report 标出今日计数跨日重置（reset=1）"
+t_not_contains "dns_restarts_delta=-4" "$R" "不再输出 -4 误导"
+
 t_summary

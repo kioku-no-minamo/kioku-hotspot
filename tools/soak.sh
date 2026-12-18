@@ -138,6 +138,8 @@ report() {
     END {
       if (!n) { print "soak report: no samples"; exit 1 }
       span=ts1-ts0
+      rt_delta=rt1-rt0; rt_reset=0
+      if (rt_delta < 0) { rt_delta=0; rt_reset=1 }
       dspan=d_up1-d_up0
       dcpu=(d_cpu1-d_cpu0); scpu=(s_cpu1-s_cpu0)
       dpct=(dspan>0) ? dcpu/(hz*dspan)*100 : 0
@@ -146,7 +148,7 @@ report() {
       printf "dns_cpu_avg_pct=%.2f (over %ds, %d up samples) stabilityd_cpu_avg_pct=%.2f\n", dpct, dspan, dn, spct
       printf "dns_rss_kb_first=%d dns_rss_kb_max=%d stabilityd_rss_kb_max=%d\n", rss0, max_rss, max_srss
       printf "dns_fds_first=%d dns_fds_max=%d min_memavail_kb=%d max_load1=%.2f max_recvq=%d\n", fd0, max_fd, min_mem, max_load, max_q
-      printf "dns_restarts_delta=%d tunshare_restarts_delta=%d dns_log_bytes_first=%d last=%d max=%d dns_tsv_delta=%d\n", rt1-rt0, tun1-tun0, log0, log1, max_log, tsv1-tsv0
+      printf "dns_restarts_delta=%d tunshare_restarts_delta=%d dns_log_bytes_first=%d last=%d max=%d dns_tsv_delta=%d dns_restarts_today_first=%d last=%d reset=%d\n", rt_delta, tun1-tun0, log0, log1, max_log, tsv1-tsv0, rt0, rt1, rt_reset
       printf "dns_down_samples=%d tether_ever_running=%s max_dns_uptime_s=%d\n", dns_down+0, (tet_seen?"yes":"no"), max_dns_age
     }' "$f"
 }

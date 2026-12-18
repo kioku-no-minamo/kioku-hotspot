@@ -60,6 +60,7 @@ cp "$ROOT/module.prop" "$M/module.prop"
 printf '<html>ok</html>\n' > "$M/webroot/index.html"
 printf '# doc\n' > "$M/docs/readme.md"
 printf 'TOKEN="private"\n' > "$M/config.conf"
+printf 'old config\n' > "$M/config.conf.bak.1218130203"
 printf 'aa:bb\n' > "$M/clients.allow"
 printf 'tcp:1>2.2.2.2:2\n' > "$M/portfwd.conf"
 printf 'x\n' > "$M/rules.tsv"
@@ -83,7 +84,7 @@ t_contains "  webroot/index.html" "$MS" "manifest 覆盖 webroot"
 t_contains "  docs/readme.md" "$MS" "manifest 覆盖 docs（随包发布）"
 t_contains "  conf/schema/integrity.schema" "$MS" "manifest 覆盖 schema"
 t_contains "  conf/service.d/99-auto-hotspot-integrity.sh" "$MS" "manifest 覆盖 service.d 守卫模板（随 conf/ 打包）"
-for _x in config.conf clients.allow portfwd.conf rules.tsv demo.conf manifest.sha256 manifest.id backups/old.tar.gz; do
+for _x in config.conf config.conf.bak.1218130203 clients.allow portfwd.conf rules.tsv demo.conf manifest.sha256 manifest.id backups/old.tar.gz; do
   t_not_contains "  $_x" "$MS" "manifest 不含 $_x"
 done
 MP=$(sed 's/^[0-9a-f]*  //' "$M/manifest.sha256")

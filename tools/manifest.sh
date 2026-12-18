@@ -82,6 +82,9 @@ _manifest_list() {
     find . -type f 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r _f; do
       case "$_f" in
         config.conf|clients.allow|portfwd.conf|rules.tsv|demo.conf|manifest.sha256|manifest.id) continue ;;
+        # 1.86：WebUI do_save / config-migrate 在模块目录留下的配置备份（用户保存即产生）不纳入发布指纹，
+        # 否则“保存一次 → manifest 多几项；之后清理备份 → verify missing”或重新生成把备份打进包。
+        config.conf.bak.*|config.conf.bak) continue ;;
         backups|backups/*) continue ;;
         .git|.git/*) continue ;;
         .manifest.sha256.*|manifest.sha256.*|.manifest.id.*|.module.prop.*) continue ;;
@@ -110,6 +113,7 @@ _manifest_extra() {
         p = $0; sub(/\r$/, "", p)
         if (p == "" || p in man) next
         if (p == "config.conf" || p == "clients.allow" || p == "portfwd.conf" || p == "rules.tsv" || p == "demo.conf" || p == "manifest.sha256" || p == "manifest.id") next
+        if (p ~ /^config\.conf\.bak\./) next
         if (p ~ /^backups\// || p ~ /^\.git\//) next
         n++
       }

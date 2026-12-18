@@ -23,7 +23,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 | **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
-| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) · [33 第五轮（DNS 稳定性/CI）](33-round5-2026-12-17.md) · [34 第六轮（内置 dnsmasq 2.93）](34-round6-2026-12-17.md) · [35 第七轮（tunshare 采用 / T 双触发去重）](35-round7-2026-12-17.md) · [36 第八轮（可观测性/配置迁移/native/soak）](36-round8-2026-12-17.md) · [37 第九轮（Go 看门狗阶段1/WebUI 归档/迁移落地/VPN 保活）](37-round9-2026-12-18.md) · [38 第十轮（保存后端校验/决策表入 Go/native 深测/soak 自启）](38-round10-2026-12-18.md) |
+| **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) · [33 第五轮（DNS 稳定性/CI）](33-round5-2026-12-17.md) · [34 第六轮（内置 dnsmasq 2.93）](34-round6-2026-12-17.md) · [35 第七轮（tunshare 采用 / T 双触发去重）](35-round7-2026-12-17.md) · [36 第八轮（可观测性/配置迁移/native/soak）](36-round8-2026-12-17.md) · [37 第九轮（Go 看门狗阶段1/WebUI 归档/迁移落地/VPN 保活）](37-round9-2026-12-18.md) · [38 第十轮（保存后端校验/决策表入 Go/native 深测/soak 自启）](38-round10-2026-12-18.md) · [39 第十一轮（DNS 探测入 Go/备份排除/soak 跨午夜/24h 观测）](39-round11-2026-12-18.md) |
 
 ## 全部文档
 
@@ -62,6 +62,7 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 36 | **[第八轮：可观测性 / 配置迁移 / native DNS / 24h 采样（2026-12-17）](36-round8-2026-12-17.md)** | 1.83：`dns-report.sh` + `dns_proxy_start`/`dns_restart_storm` 事件 + WebUI DNS 卡/告警 + `status.sh`；`config-validate --missing` + `config-migrate`；`dhcpdns native` + detached tether 重建演练；`soak.sh` 已启动；旧备份清 122MB；仍未做 Go 迁移等（§7） |
 | 37 | **[第九轮：Go DNS 看门狗阶段 1 / WebUI 归档·范围·缓存 / 配置迁移落地 / VPN 保活通知（2026-12-18）](37-round9-2026-12-18.md)** | 1.84：5353 看门狗迁入 `ah-netd` + 心跳/shell 兜底（Go 18/0；真机 0.5s，兜底 1.8s）；日志归档浏览器、48 键范围校验、S.cfg 修复；设备 config 66→113；VPN 保活/通知“未连接”；未做 Go 阶段 2/3、do_save 后端校验等（§8） |
 | 38 | **[第十轮：保存后端校验 / 决策表入 Go（阶段 2a）/ native DHCP 深测 / soak 自启（2026-12-18）](38-round10-2026-12-18.md)** | 1.85：`do_save` 后端 config-validate（设备越界被拒）；`ah-netd decide` 与 `decide.sh` 一致（20 Go 测试）；native 二次 tether 重建后 DHCP option6 仍模块 DNS（需热点 toggle）；service.sh 开机续跑 soak；未做 Go 探针/主循环等（§6） |
+| 39 | **[第十一轮：DNS 探测执行入 Go（阶段 2b）/ 配置备份排除 manifest / soak 跨午夜修 / 24h 观测（2026-12-18）](39-round11-2026-12-18.md)** | 1.86：`ah-netd dnsprobe`（UDP/TCP、A 解析；Go 25/0；设备与 dig 一致）；`manifest` 排除 `config.conf.bak.*`；soak report reset 标记；24h 到点报告；未做状态机/主循环等（§6） |
 | 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
 | 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |

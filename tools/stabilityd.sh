@@ -493,14 +493,32 @@ $ip"*) return 0 ;; esac
 }
 
 dns_probe_once() { # $1=port, $2=extra dig args（可空）
-  local port="$1" extra="${2:-}" out rc
+  local port="$1" extra="${2:-}" out rc tcpflag=""
+  DNS_PROBE_RAW=""
+  # 1.86（阶段 2b）：单次探测执行优先 Go `ah-netd dnsprobe`（UDP/TCP + A 记录解析，不依赖 dig）。
+  # 输出语义同 dig +short：每行 A 记录；rc=0 有响应（可能无 A）；rc!=0 无响应/RCODE 错。
+  # 不可执行（非 Linux/旧 bin，如本机离线测试）→ 回落 dig；DNS_PROBE_GO=0 可强制 dig。
+  # 0.3s 复检 / 2-strike / force_fb / T 立即 / UDP 答错才试 TCP 等状态机仍在 shell 主循环。
+  [ "$extra" = "+tcp" ] && tcpflag="--tcp"
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${DNS_PROBE_GO:-1}" = "1" ]; then
+    # shellcheck disable=SC2086
+    out=$(timeout 2 "$MODDIR/bin/ah-netd" dnsprobe --server "$ALIAS" --port "$port" --name "$DNS_PROBE_NAME" --timeout 1s $tcpflag 2>/dev/null); rc=$?
+    case "$rc" in
+      126|127) : ;;  # 执行格式/找不到 → 回落 dig
+      *)
+        [ "$rc" = 0 ] || return 1
+        DNS_PROBE_RAW="$out"
+        dns_answer_ok "$out" || return 1
+        DNS_ANSWER=$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')
+        return 0 ;;
+    esac
+  fi
   # shellcheck disable=SC2086
   out=$(timeout 2 "$DNS_DIG" @"$ALIAS" -p "$port" "$DNS_PROBE_NAME" A +time=1 +tries=1 +short $extra 2>/dev/null); rc=$?
   # 给调用方区分「超时/无响应」与「有响应但答错」：dig 9.x 超时也把
   # ";; communications error ..." 打到 stdout，所以按 **rc** 判断：rc!=0（超时/无服务器）
   # 时 DNS_PROBE_RAW 保持空 → 不再白等 +tcp 的 1s；rc=0 但答错（投毒/截断/非期望 IP）
   # 才设 RAW 让调用方重试 TCP。冻结 5353 时省掉这 1s（1.79 ≤5s 恢复的关键）。
-  DNS_PROBE_RAW=""
   [ "$rc" = 0 ] || return 1
   DNS_PROBE_RAW="$out"
   dns_answer_ok "$out" || return 1

@@ -167,6 +167,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.86 | **DNS 探测执行入 Go（阶段 2b）+ manifest/soak 卫生 + 24h 观测**：`ah-netd dnsprobe`（手写 DNS A 查询、UDP/TCP、A 记录解析/压缩指针/CNAME 跳过；stabilityd `dns_probe_once` 优先 Go、失败/非 Linux 回落 dig；`DNS_PROBE_GO=0` 强制 dig；0.3s 复检/2-strike/force_fb/T 仍 shell）；`manifest` 排除 `config.conf.bak.*`（WebUI 保存备份不再污染 extra/不被打包）；soak report 跨午夜不再负 delta（reset 标记）；24h 采样到点报告；docs/39 |
 | 1.85 | **保存后端校验 + 决策表入 Go（阶段 2a）+ native DHCP 深测 + soak 自启**：`do_save` 在备份/写入前调 `config-validate --file NEW --quiet`（error 拒绝、warning 放行；设备越界 `POLL_INTERVAL` 被拒且原 config 不变）；`ah-netd decide` 纯决策表（与 `decide.sh` 逐条一致；stabilityd `decide_run` 优先 Go、失败回落 shell；`DECIDE_GO=0` 可强制 shell）；`native` 深测：二次 tether 重建后 DHCP option6 仍模块 DNS（系统缓存，需热点 toggle），日志已注明；`service.sh` 开机自动续跑 soak；docs/38 |
 | 1.84 | **Go 看门狗阶段 1 + WebUI 收尾 + 迁移落地 + VPN 保活**：5353 DNS 看门狗（T/t、Recv-Q S-hang、tether guard）迁入 `ah-netd`（`src/ahnetd/dnswatch.go`，直接读 `/proc/net/udp`/stat，无 fork），写 `ah_net/dns.watch_go` 心跳；stabilityd shell 看门狗保留兜底（心跳 ≤3s 退避，过期接管）；日志归档浏览器（`api.sh logarchives/logarchive` + WebUI chips）；48 个 int/num 键范围校验（RANGES↔TSV 由 check-schema 校验）；S.cfg 陈旧修复；设备 config 66→113（47 键）；VPN 保活/重拉启用 + 通知“VPN 未连接”；docs/37 |
 | 1.83 | **可观测性 / 配置迁移 / native DNS / 24h 采样**：`dns_proxy_start`/`dns_restart_storm` 事件 + `tools/dns-report.sh`（21 KV：引擎/重启今日与1h/最近原因/force_fb/tether/告警）+ `api.sh dnshealth` + `status.sh` DNS/监督段 + WebUI 稳定性卡 DNS 块与告警；`config-validate --missing` + `tools/config-migrate.sh`；`dhcpdns.sh native`（抑制文件 + detached tether stop→start 重建，`NETMON_DNS=0` 自动拉回 tether）；`tools/soak.sh` 24h 采样（设备已启动）；清旧备份 122MB；docs/02、README 版本表、新 docs/36 |
@@ -271,4 +272,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-18 (v1.85)*
+*Last updated: 2026-12-18 (v1.86)*

@@ -28,6 +28,7 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/main_test.go src/ahnetd/dnswatch.go src/ahnetd/dnswatch_linux.go \
          src/ahnetd/dnswatch_other.go src/ahnetd/dnswatch_test.go \
          src/ahnetd/decide.go src/ahnetd/decide_test.go \
+         src/ahnetd/dnsprobe.go src/ahnetd/dnsprobe_test.go \
          tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
@@ -35,7 +36,7 @@ done
 SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
           "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
-          "$ROOT/src/ahnetd/decide.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -95,6 +96,14 @@ t_contains '"fail_open=%d' "$SRC" "Go 决策表输出 fail_open（与 decide.sh 
 t_contains "dns_failover=" "$SRC" "Go 决策表输出 dns_failover"
 t_contains "fail_open:vpn_down>=" "$SRC" "Go 决策表 note 文案与 shell 一致"
 t_contains "fail_open:latch(vpn=" "$SRC" "Go latch note 文案与 shell 一致"
+t_contains 'case "dnsprobe":' "$SRC" "1.86：ah-netd dnsprobe 子命令（探测执行入 Go，阶段 2b）"
+t_contains "runDNSProbeCLI" "$SRC" "DNS 探测 CLI 入口"
+t_contains "buildDNSQuery" "$SRC" "Go 构造 A/IN DNS 查询"
+t_contains "parseDNSResponse" "$SRC" "Go 解析响应 A 记录（含压缩指针/CNAME 跳过）"
+t_contains "probeDNS" "$SRC" "Go UDP/TCP 探测"
+t_contains '"udp"' "$SRC" "支持 UDP 探测"
+t_contains "--tcp" "$SRC" "支持 TCP 重试"
+t_contains "--timeout" "$SRC" "可配单次超时（默认 1s）"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \

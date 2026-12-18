@@ -768,9 +768,10 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|stop]")
+	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|stop]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
 	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
+	fmt.Fprintln(w, "  dnsprobe   one A query to 5353 (UDP/TCP) for stabilityd probe; prints A records")
 	fmt.Fprintln(w, "  --check    verify netlink socket + netctl path, then exit 0/1")
 	fmt.Fprintln(w, "  --version  print version")
 	fmt.Fprintln(w, "  stop       stop the instance recorded in NETWATCH_PID")
@@ -932,6 +933,9 @@ func realMain(args []string) int {
 		case "decide":
 			// 1.85：纯决策表（与 tools/decide.sh 等价）；stabilityd 每拍调用，失败回落 shell。
 			return runDecideCLI(args[1:])
+		case "dnsprobe":
+			// 1.86：DNS 探测执行（UDP/TCP + A 记录）；stabilityd dns_probe_once 优先用它，失败回落 dig。
+			return runDNSProbeCLI(args[1:])
 		case "stop":
 			return runStop()
 		case "--help", "-h", "help":
