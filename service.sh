@@ -100,6 +100,10 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1
 [ -x "$MODDIR/tools/vipmap.sh" ] && sh "$MODDIR/tools/vipmap.sh" ensure >/dev/null 2>&1
 
+# 1.85：24h 长稳采样自动续跑（独立于 supervisor；重启后继续写 ah_soak/soak-YYYY-MM-DD.tsv）。
+# 手动 `soak.sh start` 已运行时 start 会检测到并跳过，不会重复采集。
+[ -f "$MODDIR/tools/soak.sh" ] && sh "$MODDIR/tools/soak.sh" start 60 >/dev/null 2>&1 &
+
 # 唯一监督层：service.sh 直接把 PID 交给 supervisor（exec 不换 PID）。
 # supervisor 负责 daemon/tunshare/stabilityd/netwatch/connlog/proxy_keepalive/cpuwatch
 # 的启动、wait 回收、退避重启、TERM→KILL；这里不再有 daemon 轮询或额外 guard 层。

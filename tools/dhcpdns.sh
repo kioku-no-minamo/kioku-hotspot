@@ -333,7 +333,7 @@ case "${1:-ensure}" in
     printf '%s\n' "$(date +%s)" > "$NATIVE_MARK" 2>/dev/null
     if [ -n "$(tether_pids)" ]; then
       if native_restore; then
-        log "native mode enabled: system dns_tether kept running; ensure will NOT stop it until 'dhcpdns.sh start' or 'stop'. NETMON_DNS=1 时模块 5353/DNAT 仍会接管客户端 DNS；要完全走原生请同时把 NETMON_DNS=0。"
+        log "native mode enabled: system dns_tether kept running; ensure will NOT stop it until 'dhcpdns.sh start' or 'stop'. NETMON_DNS=1 时模块 5353/DNAT 仍会接管客户端 DNS；要完全走原生请同时把 NETMON_DNS=0；DHCP option6 由系统 DHCP 服务缓存（1.85 实测重建 tether 两次仍是模块 DNS，彻底切需关开热点）。"
         echo "native=on tether=running"
         exit 0
       fi

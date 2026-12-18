@@ -371,6 +371,17 @@ do_save() {
     echo "ERR 缺少关键配置项:$miss"
     rm -f "$NEW"; return 1
   fi
+  # 1.85：后端兜底校验（WebUI 前端范围校验可被直接 API 绕过；与前端同一份 schema/规则）。
+  # 非 strict：历史 warning 允许保存；只有 error（类型/范围/枚举/allow_empty 等）才拒绝。
+  if [ -f "$MOD/tools/config-validate.sh" ]; then
+    local vout vrc vline
+    vout=$(sh "$MOD/tools/config-validate.sh" --file "$NEW" --quiet 2>&1); vrc=$?
+    if [ "$vrc" -ne 0 ]; then
+      vline=$(printf '%s\n' "$vout" | head -n 1)
+      echo "ERR 配置校验未通过: ${vline:-config-validate rc=$vrc}"
+      rm -f "$NEW"; return 1
+    fi
+  fi
   local bk tmp
   bk=""
   if [ -f "$CFG" ]; then

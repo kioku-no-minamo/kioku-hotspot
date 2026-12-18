@@ -15,6 +15,9 @@
 > **2026-12-17 第五轮（1.80）**：DNS 非 T 探针 2-strike + 0.3s 复检（T 仍立即）；看门狗加 Recv-Q ≥512B×4 的 S 挂死检测；
 > cpuwatch 的 dns_tether 旧 stop/start 退役（改 dhcpdns ensure；看门狗 2s tether guard）；CI 三 job。详见 [docs/33](33-round5-2026-12-17.md)。
 >
+> **2026-12-18 第十轮（1.85）**：`do_save` 后端 config-validate 兜底；纯决策表迁入 Go `ah-netd decide`（stabilityd `decide_run` 优先 Go、回落
+> `decide.sh`；阶段 2a）；native DHCP 深测（二次 tether 重建后 option6 仍模块 DNS，需热点 toggle）；soak 开机自启。详见 [docs/38](38-round10-2026-12-18.md)。
+>
 > **2026-12-18 第九轮（1.84）**：5353 DNS 看门狗（T/t、Recv-Q S-hang、tether guard）迁入 Go `ah-netd`（`src/ahnetd/dnswatch.go`），
 > 心跳 `ah_net/dns.watch_go` + stabilityd shell 兜底；WebUI 日志归档浏览器/48 键数值范围校验/S.cfg 修复；设备 config 66→113；
 > VPN 保活/自动重拉启用 + 通知“VPN 未连接”。详见 [docs/37](37-round9-2026-12-18.md)。

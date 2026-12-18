@@ -514,6 +514,17 @@ dns_ctl_async() { # $1=on|restart
   ( setsid sh "$NETMON_SH" dns "$1" >/dev/null 2>&1 </dev/null & ) 2>/dev/null
 }
 
+# 1.85（阶段 2a）：决策表优先用 Go `ah-netd decide`（与 tools/decide.sh 等价；Go 版有单测）。
+# 非 Linux/旧 bin/出错（如本地 Windows 测试跑不了 arm64 ELF）→ 回落 sh "$DECIDE"；DECIDE_GO=0 强制 shell。
+decide_run() {
+  local out rc
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${DECIDE_GO:-1}" = "1" ]; then
+    out=$("$MODDIR/bin/ah-netd" decide "$@" 2>/dev/null); rc=$?
+    if [ "$rc" -eq 0 ] && [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+  fi
+  sh "$DECIDE" "$@"
+}
+
 # 5353 进程是否被冻结（/proc/<pid>/stat 状态 T/t）。SIGSTOP 类冻结不必等 dig 的 1s 超时，
 # 主循环看到就立即判失败并请求重启；同时**绕过 DNS_RESTART_COOLDOWN**（进程明确被停住，
 # 不是上游抖动引发的重启循环；也让 30s 内第二次冻结仍能 ≤5s 恢复）。
@@ -1013,7 +1024,7 @@ while true; do
   # ---- 决策表（纯函数）：fail_open / dns_failover / latch ----
   dns_hint=$DNS_PROBE_HINT
   [ "$ALIAS_UP" = 1 ] || dns_hint=0
-  out=$(sh "$DECIDE" vpn="$HEALTH_STATE" down_for="$down_for" delay="$SB_FAILOPEN_DELAY" \
+  out=$(decide_run vpn="$HEALTH_STATE" down_for="$down_for" delay="$SB_FAILOPEN_DELAY" \
         ts_ok="$ts_ok" sb_ok="$sb_ok" dns_up="$d53" dns_hint="$dns_hint" \
         path_fails="$PATH_FAILS" latch="$FAILOPEN_LATCH" 2>/dev/null)
   FO=0; DNSFO=0; LATCH_NEXT=$FAILOPEN_LATCH; DNOTE=""

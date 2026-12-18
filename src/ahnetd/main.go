@@ -768,8 +768,9 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|stop]")
+	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|stop]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
+	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
 	fmt.Fprintln(w, "  --check    verify netlink socket + netctl path, then exit 0/1")
 	fmt.Fprintln(w, "  --version  print version")
 	fmt.Fprintln(w, "  stop       stop the instance recorded in NETWATCH_PID")
@@ -928,6 +929,9 @@ func realMain(args []string) int {
 			return 0
 		case "--check", "check":
 			return runCheck()
+		case "decide":
+			// 1.85：纯决策表（与 tools/decide.sh 等价）；stabilityd 每拍调用，失败回落 shell。
+			return runDecideCLI(args[1:])
 		case "stop":
 			return runStop()
 		case "--help", "-h", "help":

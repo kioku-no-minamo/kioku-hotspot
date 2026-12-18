@@ -22,6 +22,9 @@ for k in dns_cpu_ticks dns_rss_kb dns_fds stabilityd_cpu_ticks dns_restarts_toda
 done
 t_contains "setsid" "$SRC" "start 用 setsid 后台"
 t_contains "SOAK_PIDFILE" "$SRC" "可覆盖 pidfile（测试/部署）"
+t_contains 'soak.sh" start 60' "$(cat "$ROOT/service.sh")" "1.85：service.sh 开机自动续跑 soak（重启不自启已修）"
+sh -n "$ROOT/service.sh" 2>/dev/null
+t_eq "$?" "0" "service.sh 语法正确"
 t_contains "soak.sh sample" "$HELP" "--help 说明 sample"
 
 echo "== 2. sample：25 列 TSV =="

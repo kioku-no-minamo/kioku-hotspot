@@ -27,13 +27,15 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/netlink_other.go src/ahnetd/proc_other.go src/ahnetd/go.mod \
          src/ahnetd/main_test.go src/ahnetd/dnswatch.go src/ahnetd/dnswatch_linux.go \
          src/ahnetd/dnswatch_other.go src/ahnetd/dnswatch_test.go \
+         src/ahnetd/decide.go src/ahnetd/decide_test.go \
          tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
 
 SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
-          "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
+          "$ROOT/src/ahnetd/decide.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -87,6 +89,12 @@ t_contains "dnswatch started" "$SRC" "启动日志 dnswatch started（设备可�
 t_contains "dnswatch stopped" "$SRC" "退出清理心跳并打 dnswatch stopped"
 t_contains "dnsWatchClaimWindow" "$SRC" "claim 窗口常量与 shell 一致（3s）"
 t_contains "dnsWatchHeartbeatFresh" "$SRC" "心跳新鲜阈值常量"
+t_contains 'case "decide":' "$SRC" "1.85：ah-netd decide 子命令（决策表入 Go，阶段 2a）"
+t_contains "runDecideCLI" "$SRC" "决策表 CLI 入口"
+t_contains '"fail_open=%d' "$SRC" "Go 决策表输出 fail_open（与 decide.sh 同格式）"
+t_contains "dns_failover=" "$SRC" "Go 决策表输出 dns_failover"
+t_contains "fail_open:vpn_down>=" "$SRC" "Go 决策表 note 文案与 shell 一致"
+t_contains "fail_open:latch(vpn=" "$SRC" "Go latch note 文案与 shell 一致"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
