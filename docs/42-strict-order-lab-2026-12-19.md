@@ -20,7 +20,7 @@
 | **默认（无 strict-order/all-servers）** | 2ms / 0ms、答 `10.0.0.2`；先问慢+快，第二问只问快 |
 | **Recv-Q（24 并发 + strict-order 慢主）** | 0.3/0.8/1.3/1.8/2.3/2.8s 采样均 **0B** → strict-order 本身**不**产生内核队列堆积；真实突发 Recv-Q 1–17KB 另有原因（dnsmasq 事件循环阻塞 / I/O / 日志写） |
 | **1.89 阈值 3→2** | `dnsWatchSHangBurstCount=2`：真实 23:10:25 + 23:13:40 两次 S-hang 即触发 force_fb（原 3 次要到 23:17:09）；Go 26/0，`test_netd` 142/0 |
-| 自然观察 | 1.88 后仍无自然 S-hang（14:46 时 78→85 RTT 样本；restarts_today=21、1h=1、alert=0）；真机升级效果仍待自然突发 |
+| 自然观察 | 1.88 后至 15:08 无自然 S-hang；**15:08:24 出现一次自然 S-hang（RTT 正常，非慢主）** → 见 [docs/43](43-natural-shang-vip-churn-2026-12-19.md)；该单次事件未触发阈值 2；真机突发升级效果仍待自然突发 |
 
 ---
 
@@ -73,8 +73,8 @@
 - `buildId=89-20261219T071500Z-nogit`、**files=138**（1.88 的 137 + docs/42；`tests/lab/dnslab` 不打包）；`manifest verify ok=1`
   （digest 以设备 `integrity.json` 为准）；witness 重建、guard rc=0、no alert；`manifest-check` 2/0；`smoke --live` 应为 166/0（见下）；
   `netctl audit in sync`。
-- 设备：`module.prop=1.89`、`ah-netd 1.89`（sha `a52f2024…`）；netwatch 18708（阈值 2）；1.88 之后仍无自然 S-hang
-  （`dns_restarts_today=21`、`1h=1`、`dns_alert=0`）；`vpn=on`、`dns_probe=ok`、`dns_upstream=198.19.255.254`、`force_fb` 不存在、
+- 设备：`module.prop=1.89`、`ah-netd 1.89`（sha `a52f2024…`）；netwatch 18708（阈值 2）；1.88 之后至 15:08 无自然 S-hang，
+  15:08:24 出现一次自然 S-hang（RTT 正常；详见 docs/43；`dns_restarts_today 21→22`、`1h=1`、`dns_alert=0`）；`vpn=on`、`dns_probe=ok`、`dns_upstream=198.19.255.254`、`force_fb` 不存在、
   `config 113/0/0`、`proxy_keepalive` off；RTT 采样 + soak 继续；lab 进程 `dnslab=0`、`dns15353=0`，生产未受影响。
 - 1.87 的 force_fb 突发升级在真实突发的效果仍待观察；本轮 lab 只证明机制与选型（force_fb 对慢主有效；fast-dns-retry 无效；all-servers 有投毒面）。
 

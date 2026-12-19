@@ -202,8 +202,18 @@ teardown_logged() { # key message
 
 # 本地地址（不是 iptables）：幂等替换 VIP/32。
 add_addr() { # iface vip
-  ip addr replace "$2/32" dev "$1" noprefixroute 2>/dev/null \
-    || ip addr add "$2/32" dev "$1" noprefixroute 2>/dev/null
+  local ifc="$1" vip="$2" addrs
+  # 1.90（docs/43）：地址已在就直接返回，不再无条件 `ip addr replace`。
+  # replace 即使值不变也会发 RTM_NEWADDR；ah-netd 会把 daemon 每轮（~30s）的 VIP ensure
+  # 当作 addr 事件 → 触发 netctl reconcile（约 600–900ms + 锁竞争）。跳过无变化的 replace
+  # 可消除周期性 addr 事件/无谓 reconcile；地址缺失/被系统清掉时仍会补挂。
+  # 注意：不用 `ip -o addr show` 后接 grep -q 的管道（grep -q 提前退出会让写端可能 SIGPIPE/互等，smoke 门禁拦）。
+  addrs=$(ip -o addr show dev "$ifc" 2>/dev/null)
+  case "$addrs" in
+    *"inet $vip/32 "*) return 0 ;;
+  esac
+  ip addr replace "$vip/32" dev "$ifc" noprefixroute 2>/dev/null \
+    || ip addr add "$vip/32" dev "$ifc" noprefixroute 2>/dev/null
 }
 
 status() {

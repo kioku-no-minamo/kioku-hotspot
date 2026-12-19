@@ -167,6 +167,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.90 | **15:08 自然 S-hang 取证 + VIP 周期 `ip addr replace` 修复 + 重启自启验证**：RTT 采样显示该次 S-hang 时主 15–21ms/备 49–66ms（正常）→ 否定 slow-primary；`ip monitor` 发现 `vipmap.add_addr` 每轮对已存在的 `192.168.1.2/32` 无条件 `ip addr replace` → `ah-netd` 每 ~30s reconcile（600–900ms + 锁竞争）；1.90：地址已在即跳过 replace（缺失仍补挂；用变量+case，不用 grep -q 管道）；真机 75s 内 netd addr trigger 5 次/60s → **0**，VIP 地址/规则/状态/audit 正常；**15:57 真实 reboot 验证** soak/dns-rtt 自启、VIP 跟随新 PC IP、VPN/DNS/audit 恢复；`test_vipmap_idem` 19/0；docs/43 |
 | 1.89 | **strict-order 慢主上游实验室 + S-hang 突发阈值下调**：lab（`tests/lab/dnslab`，不打包）证实 `--strict-order` + 慢主 2s → 5s 查询 2002ms 答慢主、**1s 探针 rc=1**；`--fast-dns-retry=500/1000` 仍只重试慢主（无效）；`--all-servers`/默认 1–2ms 答快备（投毒面，不采用）；24 并发 Recv-Q 仍 0B → strict-order 不解释真实 Recv-Q 1–17KB（另有事件循环阻塞）；Go 看门狗突发升级阈值 **3→2 次/5min**（真实首对 23:10:25/23:13:40 即 force_fb，早 ~3.5 分钟）；Go 26/0，test_netd 142/0；docs/42 |
 | 1.88 | **上游 RTT 采样 + soak CPU 逐区间修正 + 1.87 后自然观察**：新 `tools/dns-rtt.sh`（30s 用 `ah-netd dnsprobe --rtt` 测主 `dns.up`/备 `VPN_SHARE_DNS_FALLBACK` RTT，写 `ah_net/dns-rtt.tsv`；start/stop/report；service.sh 自启；已启动 pid 9040；约 20ms/50ms）；`soak report` CPU 改为**同一进程相邻区间累加**（修正首尾法跨重启低估/负值：24h 重算 dns **0.03%**、stabilityd **1.08%**；38h 0.03%/1.36%）；1.87 后约 14h **无自然 S-hang**（12-19 的 8 次全是低阈值压测），升级路径自然效果仍待观察；`dnsmasq 2.93` 无 `--log-time`；docs/41 |
 | 1.87 | **S-hang 突发调查 + 突发升级缓解 + 时间线更正**：用事件/soak/dns.log/延迟基线取证 23:10–23:33 的 12 次 S-hang（约 22 分钟；非 CPU/内存/fd/查询洪水；假设=主 VPN DNS 慢 + strict-order 阻塞 → Recv-Q 堆积）；**更正 docs/39 的 23:45–23:52 错写**；Go 看门狗新增：5 分钟内 3 次 S-hang → 写 `dns.force_fb`（120s，切 223.5.5.5 直连）再重启（复用既有 failover；Go 26/0；真机待触发验证）；docs/40 |
@@ -275,4 +276,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-19 (v1.89)*
+*Last updated: 2026-12-19 (v1.90)*
