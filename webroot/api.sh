@@ -607,7 +607,10 @@ do_avail() {
 #   - dnshealth：原样输出全部 KV（CLI/测试）。
 #   - do_stability：只追加约定字段（旧键保持不变；dns_probe/dns_failover 已有旧键，
 #     不再重复；dns_pid 不进 stability，由 dnshealth/status.sh 提供）。
-DNS_REPORT_KEYS='dns_engine|dns_engine_path|dns_upstream|dns_fallback|dns_uptime|dns_restarts_today|dns_restarts_1h|dns_last_restart_ts|dns_last_restart_reason|dns_force_fb_left|dns_tether|dns_log_bytes|dns_alert|dns_alert_reason|dns_strict_order|dns_user_mode|dns_watchdog_last'
+# 1.94：dns-report 1.92 新增的 8 个 dns_cache_* 键（queries/queries_a/cached/forwarded/
+#   hit_pct/size/ttl/min_ttl）加入白名单 → stability 透传给 WebUI；旧 17 键与顺序不变。
+#   旧 dns-report 没有这些键时 grep 不命中，stability 输出与新增前完全一致（向后兼容）。
+DNS_REPORT_KEYS='dns_engine|dns_engine_path|dns_upstream|dns_fallback|dns_uptime|dns_restarts_today|dns_restarts_1h|dns_last_restart_ts|dns_last_restart_reason|dns_force_fb_left|dns_tether|dns_log_bytes|dns_alert|dns_alert_reason|dns_strict_order|dns_user_mode|dns_watchdog_last|dns_cache_queries|dns_cache_queries_a|dns_cache_cached|dns_cache_forwarded|dns_cache_hit_pct|dns_cache_size|dns_cache_ttl|dns_cache_min_ttl'
 do_dns_report() { sh "$MOD/tools/dns-report.sh" 2>/dev/null; }
 do_dnshealth() { do_dns_report; }
 

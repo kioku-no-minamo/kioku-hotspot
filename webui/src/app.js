@@ -288,6 +288,10 @@ async function refreshStatus() {
       'dns_last_restart_reason=dns_stopped_watch:state=T pid=22886',
       'dns_force_fb_left=0', 'dns_tether=stopped', 'dns_alert=0', 'dns_alert_reason=',
       'dns_strict_order=1', 'dns_user_mode=empty',
+      'dns_cache_queries=128', 'dns_cache_queries_a=96',
+      'dns_cache_cached=37', 'dns_cache_forwarded=71',
+      'dns_cache_hit_pct=34', 'dns_cache_size=1000',
+      'dns_cache_ttl=0', 'dns_cache_min_ttl=0',
     ].join('\n'));
     S.events = [
       `${dn - 180}|dns_stopped_watch|state=T pid=22886`,
@@ -953,6 +957,43 @@ function dnsTetherText(tether) {
   return t('未知');
 }
 
+// 1.94 dnsmasq 缓存/TTL 指标（dns-report 1.92 新增的 8 个 dns_cache_* 键，经 api.sh stability 透传）。
+// 旧后端没有这些键 → 缓存块整块不渲染（保持旧界面）；单键缺失/非法或 size=0 → 显示 "-"；
+// ttl=0 → t('未限制')（这是配置上下限，不是实测 TTL）。
+const DNS_CACHE_KEYS = [
+  'dns_cache_queries', 'dns_cache_queries_a', 'dns_cache_cached', 'dns_cache_forwarded',
+  'dns_cache_hit_pct', 'dns_cache_size', 'dns_cache_ttl', 'dns_cache_min_ttl',
+];
+function dnsCacheNum(s, k) {
+  const v = s ? s[k] : undefined;
+  return /^\d+$/.test(String(v === undefined || v === null ? '' : v)) ? Number(v) : null;
+}
+function dnsCacheTtl(v) {
+  if (v === null) return '-';
+  return v === 0 ? t('未限制') : `${v}s`;
+}
+function dnsCacheBlock(s) {
+  if (!DNS_CACHE_KEYS.some((k) => k in s)) return nothing;
+  const q = dnsCacheNum(s, 'dns_cache_queries');
+  const qa = dnsCacheNum(s, 'dns_cache_queries_a');
+  const cached = dnsCacheNum(s, 'dns_cache_cached');
+  const forwarded = dnsCacheNum(s, 'dns_cache_forwarded');
+  const hit = dnsCacheNum(s, 'dns_cache_hit_pct');
+  const size = dnsCacheNum(s, 'dns_cache_size');
+  const ttl = dnsCacheNum(s, 'dns_cache_ttl');
+  const minTtl = dnsCacheNum(s, 'dns_cache_min_ttl');
+  const dv = (v) => (v === null ? '-' : String(v));
+  const hitText = hit === null ? '-' : `${hit}%`;
+  const sizeText = (size === null || size === 0) ? '-' : String(size);
+  return html`
+    ${sect(t('DNS 缓存'))}
+    ${kvRow(t('缓存命中率'), html`<span class="mono">${hitText}</span><div class="small muted">cached ${dv(cached)} · forwarded ${dv(forwarded)} · ${t('日志行级近似')}</div>`)}
+    ${kvRow(t('查询数'), html`<span class="mono">${dv(q)}</span><span class="small muted"> · A ${dv(qa)}</span>`)}
+    ${kvRow(t('缓存大小'), html`<span class="mono">${sizeText}</span>`)}
+    ${kvRow(t('缓存 TTL'), html`<span class="mono">${dnsCacheTtl(ttl)} / ${dnsCacheTtl(minTtl)}</span><div class="small muted">${t('TTL 上限 / 下限（0 = 未限制）')}</div>`)}
+  `;
+}
+
 function stabilityCard() {
   const s = S.stab;
   if (!s || !s.health) return nothing;
@@ -996,6 +1037,7 @@ function stabilityCard() {
         ${kvRow(t('最近重启'), lastTs > 0 ? html`<span class="mono">${fmtClock(lastTs)}</span>${lastReason ? html`<div class="small muted mono" style="word-break:break-word">${lastReason}</div>` : nothing}` : html`<span class="small muted">${t('暂无重启记录')}</span>`)}
         ${kvRow(t('force_fb 剩余'), fbLeft > 0 ? html`<span class="mono">${fbLeft}s</span>` : html`<span class="small muted">${t('未生效')}</span>`)}
         ${kvRow(t('系统 dns_tether'), html`${badge(tether === 'stopped' ? 'ok' : (String(tether).indexOf('running:') === 0 ? 'bad' : 'info'), dnsTetherText(tether))}`)}
+        ${dnsCacheBlock(s)}
       ` : nothing}
       ${kvRow(t('最近事件'), evs.length ? html`<div class="small mono">${evs.map((ln) => {
         const p = ln.split('|');

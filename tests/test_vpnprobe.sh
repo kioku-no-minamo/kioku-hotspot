@@ -180,13 +180,16 @@ reset_case() {
   : > "$FAKE_LOG"; : > "$FAKE_CURL_LOG"; : > "$IP_LOG"
 }
 go_calls() { wc -l < "$FAKE_LOG" | tr -d ' '; }
+# 1.94（阶段 2e）：probe_vpn 一次成功探测会调 vpnprobe + vpnstate 两个 Go 子进程；
+# 这里按子命令统计（状态机行为由 tests/test_vpnstate.sh 覆盖，本文件只看 HTTP 执行）。
+vpnprobe_calls() { awk '$1 == "vpnprobe" { n++ } END { print n + 0 }' "$FAKE_LOG"; }
 curl_calls() { wc -l < "$FAKE_CURL_LOG" | tr -d ' '; }
 
 echo "== 3. Go ok=1：结果交给 shell 状态机 =="
 reset_case
 probe_vpn
 t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "up|204| generate_204=204|0|0" "Go ok=1 → up/code=204/why（前导空格与旧 why 一致）/FAILS=0/OKS=0"
-t_eq "$(go_calls)" "1" "Go 被调用一次"
+t_eq "$(vpnprobe_calls)" "1" "vpnprobe 被调用一次（另有 1 次 vpnstate 状态机调用，见 test_vpnstate.sh）"
 t_contains 'vpnprobe --timeout 3s' "$(cat "$FAKE_LOG")" "调用参数 vpnprobe --timeout 3s"
 t_eq "$(curl_calls)" "0" "Go 成功时不调用 curl"
 t_ne "$PROBE_TS" "0" "PROBE_TS 更新"
@@ -265,7 +268,7 @@ t_contains 'route get 1.1.1.1 uid 1017' "$(cat "$IP_LOG")" "路由正确路径�
 reset_case; IP_ROUTE_OUT="1.1.1.1 dev rmnet_data1 src 10.0.0.1"; SB_PATH_CHECK=0
 probe_vpn
 t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY" "up|204| generate_204=204" "SB_PATH_CHECK=0：跳过 uid 路由检查（VIF link 仍在）→ Go 探测"
-t_eq "$(go_calls)" "1" "SB_PATH_CHECK=0 仍走 Go 探测"
+t_eq "$(vpnprobe_calls)" "1" "SB_PATH_CHECK=0 仍走 Go 探测（vpnprobe 调用 1 次）"
 
 reset_case; SB_PATH_PROBE=0; FAILS=2; OKS=1
 probe_vpn

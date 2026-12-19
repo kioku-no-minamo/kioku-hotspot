@@ -94,7 +94,15 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 [ -f "$MODDIR/tools/l10n.sh" ] && AH_LANG="${AH_LANG:-}" sh "$MODDIR/tools/l10n.sh" desc >/dev/null 2>&1
 
 # 启动时校验模块文件完整性（tools/manifest.sh 由发布链路提供；缺失时直接跳过）
+# 1.94：verify 不再在双 witness 缺失时静默 TOFU 重建基线；失败会写 integrity.json + alert
+# （reason=witness_missing / witness_mismatch / files_* 等；首次部署/恢复用 manifest.sh bootstrap）。
 [ -x "$MODDIR/tools/manifest.sh" ] && sh "$MODDIR/tools/manifest.sh" verify >/dev/null 2>&1
+
+# 1.94：运行期周期复核（docs/53-witness-hardening.md）。默认每 1800s 跑一次 verify（成功静默；
+# 失败更新 integrity.json 并追加 alert）；AH_INTEGRITY_RECHECK_S=0 关闭。循环在模块目录消失或
+# uninstall 留下的 /data/local/tmp/auto_hotspot.service.stop 出现后自行退出；只读复核、不杀进程。
+# 在 service.sh 末尾 exec supervisor 之前拉起（后台子进程随本轮开机存活）。
+[ -x "$MODDIR/tools/manifest.sh" ] && sh "$MODDIR/tools/manifest.sh" watch >/dev/null 2>&1 &
 
 # 尽早把 DHCP option6 指到模块 DNS；此时 Tethering 还没起也能先设置 netd forwarder
 [ -x "$MODDIR/tools/dhcpdns.sh" ] && sh "$MODDIR/tools/dhcpdns.sh" ensure >/dev/null 2>&1

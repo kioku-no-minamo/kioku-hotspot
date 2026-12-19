@@ -14,6 +14,23 @@ MODPATH=${MODPATH:-${0%/*}}
 # ---- 运行时文件权限（必须在后续任何 exit 之前执行）----------------------
 # 某些打包/解包路径会丢执行位：sing-box 与各路脚本必须可执行，否则共享不生效。
 _perm() { [ -e "$1" ] && chmod "$2" "$1" 2>/dev/null; }
+# 原子写一行小文件（1.94 基线标记用）：同目录临时文件 + chmod + mv；失败返回 1（不打印）。
+_ah_write_line() {
+  _awl_path=$1; _awl_line=$2
+  case "$_awl_path" in
+    */*) _awl_dir=${_awl_path%/*}; [ -n "$_awl_dir" ] || _awl_dir=/ ;;
+    *) _awl_dir=. ;;
+  esac
+  mkdir -p "$_awl_dir" 2>/dev/null
+  if printf '%s\n' "$_awl_line" > "$_awl_path.$$" 2>/dev/null \
+     && chmod 644 "$_awl_path.$$" 2>/dev/null \
+     && mv -f "$_awl_path.$$" "$_awl_path" 2>/dev/null; then
+    chmod 644 "$_awl_path" 2>/dev/null
+    return 0
+  fi
+  rm -f "$_awl_path.$$" 2>/dev/null
+  return 1
+}
 [ -d "$MODPATH/bin" ] && chmod 755 "$MODPATH/bin" 2>/dev/null
 _perm "$MODPATH/bin/sing-box" 755
 _perm "$MODPATH/tunshare.sh" 755
@@ -100,15 +117,18 @@ if [ ! -f "$MODPATH/config.conf" ]; then
   fi
 fi
 
-# ---- 发布完整性：记录本次安装的 manifest 期望摘要（外部 witness + legacy 镜像）----
+# ---- 发布完整性：记录本次安装的 manifest 期望摘要（外部 witness + legacy 镜像 + 基线标记）----
 # buildId / manifest.id / manifest.sha256 由 package.sh 只在暂存区生成；PRESERVE 里
 # 没有它们，所以安装完成后仍在 $MODPATH，保持原样（不要在这里重写 manifest）。
-# witness 位于模块目录之外，两份都写（只有安装能更新基线）：
+# 安装是唯一正常的“更新基线”入口（另有人工显式 `tools/manifest.sh bootstrap`）：
 #   - 外部 witness：/data/adb/auto_hotspot.manifest.expected（AH_MANIFEST_WITNESS 可覆盖）
 #     /data/adb 不随 /data/local/tmp 清理丢失；整目录被 KernelSU 换回旧版时，旧 manifest
 #     的摘要仍对不上这份基线；manifest.sh verify 会报 ok=0（witness_mismatch）。
 #   - legacy 镜像：$AH_STATE_DIR/manifest.expected（/data/local/tmp/ah_state，兼容旧版脚本）
-# 外部写失败只告警、不中止安装；legacy 仍然写。
+#   - 1.94 基线标记（docs/53）：外部 /data/adb/auto_hotspot.manifest.baseline（AH_MANIFEST_BASELINE
+#     可覆盖）+ state 镜像 $AH_STATE_DIR/manifest.baseline。至少一份 witness 写成功才写标记；
+#     之后若双 witness 被删，verify 不再静默 TOFU，而是 fail-closed（witness_missing + alert）。
+# 外部写失败只告警、不中止安装；legacy 仍然写。双 witness 都写失败 -> 不写 marker（不假装已建基线）。
 if [ -f "$MODPATH/manifest.sha256" ]; then
   _mf_first=$(awk 'NF && $0 !~ /^[[:space:]]*#/ {print $1; exit}' "$MODPATH/manifest.sha256" 2>/dev/null | tr -d '\r')
   _mf_cmd=""
@@ -146,14 +166,33 @@ if [ -f "$MODPATH/manifest.sha256" ]; then
       else
         rm -f "$_mf_legacy.$$" 2>/dev/null
       fi
+      _mf_build=$(sed -n 's/^buildId=//p' "$MODPATH/module.prop" 2>/dev/null | head -n 1 | tr -d '\r')
+      [ -n "$_mf_build" ] || _mf_build=unknown
+      # 3) 基线标记：至少一份 witness 写成功才写（双失败不写 marker；verify 会 fail-closed 并告警）
+      _mf_base=${AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline}
+      _mf_base_legacy="$_mf_state/manifest.baseline"
+      _mf_base_ok=0
+      _mf_base_legacy_ok=0
+      if [ "$_mf_ext_ok" -eq 1 ] || [ "$_mf_legacy_ok" -eq 1 ]; then
+        _mf_base_line="baseline=1 buildId=$_mf_build ts=$(date +%s 2>/dev/null)"
+        _ah_write_line "$_mf_base" "$_mf_base_line" && _mf_base_ok=1
+        _ah_write_line "$_mf_base_legacy" "$_mf_base_line" && _mf_base_legacy_ok=1
+      fi
       if [ "$_mf_ext_ok" -eq 1 ] && [ "$_mf_legacy_ok" -eq 1 ]; then
-        ui_print "- 已记录发布指纹 buildId=$(sed -n 's/^buildId=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)"
+        ui_print "- 已记录发布指纹 buildId=$_mf_build"
       elif [ "$_mf_legacy_ok" -eq 1 ]; then
         ui_print "! 外部 witness 写入失败（$_mf_ext）；已写 legacy witness"
       elif [ "$_mf_ext_ok" -eq 1 ]; then
         ui_print "! legacy witness 写入失败（$_mf_legacy）；已写外部 witness"
       else
-        ui_print "! 记录 manifest witness 失败；启动校验首次通过后会自行建立基线"
+        ui_print "! 记录 manifest witness 失败；未建立基线（启动校验将 fail-closed: witness_missing）"
+      fi
+      if [ "$_mf_ext_ok" -eq 1 ] || [ "$_mf_legacy_ok" -eq 1 ]; then
+        if [ "$_mf_base_ok" -ne 1 ] || [ "$_mf_base_legacy_ok" -ne 1 ]; then
+          ui_print "! 基线标记写入失败（external=$_mf_base state=$_mf_base_legacy）；witness 在，下次 verify 成功会补写"
+        fi
+      else
+        ui_print "  修复写入权限后重新安装，或运行: sh $MODPATH/tools/manifest.sh bootstrap --root $MODPATH"
       fi
       if [ -f "$MODPATH/tools/manifest.sh" ] && [ -f "$MODPATH/tools/state.sh" ]; then
         if sh "$MODPATH/tools/manifest.sh" verify --root "$MODPATH" >/dev/null 2>&1; then

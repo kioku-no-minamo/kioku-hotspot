@@ -46,8 +46,10 @@ trap 'rm -rf "$WORK"; [ -n "$TOOLBIN" ] && rm -rf "$TOOLBIN"' EXIT INT TERM
 
 export AH_STATE_DIR="$WORK/state"
 # 外部 witness 默认在 /data/adb；测试用 AH_MANIFEST_WITNESS 指到临时目录（$WORK/adb 先不建，
-# 顺带验证 verify 会自己 mkdir -p 父目录）。
+# 顺带验证 bootstrap 会自己 mkdir -p 父目录）。1.94：基线标记与 alert 也都指到临时目录。
 export AH_MANIFEST_WITNESS="$WORK/adb/auto_hotspot.manifest.expected"
+export AH_MANIFEST_BASELINE="$WORK/adb/auto_hotspot.manifest.baseline"
+export AH_GUARD_ALERT="$WORK/alert/auto_hotspot.integrity.alert"
 M="$WORK/mod"
 mkdir -p "$M/tools" "$M/conf/schema" "$M/conf/service.d" "$M/webroot" "$M/docs" "$M/backups"
 export STATE_SCHEMA_DIR="$M/conf/schema"
@@ -96,8 +98,37 @@ t_eq "$(awk '{ if (length($1) != 64 || substr($0, 65, 2) != "  ") n++ } END { pr
 
 EXT="$AH_MANIFEST_WITNESS"
 LEG="$AH_STATE_DIR/manifest.expected"
+BASE="$AH_MANIFEST_BASELINE"
+SBASE="$AH_STATE_DIR/manifest.baseline"
+ALERT="$AH_GUARD_ALERT"
+HERE=$(sha256sum "$M/manifest.sha256" | awk '{print $1}')
+DIG="$HERE"
 
-# ---- 首次 verify：ok，同时创建 external + legacy 两份 witness ----
+# ---- 1.94：未建立基线/无 witness 的 verify 不再 TOFU：fail-closed（witness_missing + alert）----
+"$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > "$WORK/v.out" 2>&1
+t_nonzero $? "无 witness/无 marker 的 verify 失败（不再静默 TOFU）"
+t_contains "reason=witness_missing" "$(cat "$WORK/v.out")" "无基线 verify 输出 reason=witness_missing"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" ok)" "0" "fail-closed 写 integrity.json ok=0"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" expected)" "" "fail-closed 时 expected 为空"
+if [ ! -e "$EXT" ] && [ ! -e "$LEG" ]; then t_ok "fail-closed 不自动创建 witness"; else t_bad "fail-closed 不应创建 witness"; fi
+t_file "$ALERT" "witness_missing 追加 alert"
+t_contains "reason=witness_missing" "$(cat "$ALERT")" "alert 标明 witness_missing"
+t_contains "baseline=0" "$(cat "$ALERT")" "未建基线时 alert baseline=0"
+
+# ---- 显式 bootstrap：自检通过才写双 witness + 双 marker（首次部署/恢复入口）----
+"$SELF_SH" "$M/tools/manifest.sh" bootstrap --root "$M" > "$WORK/b.out" 2>&1
+t_zero $? "bootstrap 建立初始基线成功"
+t_contains "manifest bootstrap: ok=1" "$(cat "$WORK/b.out")" "bootstrap 输出 ok=1"
+t_file "$EXT" "bootstrap 创建外部 witness（自动建父目录）"
+t_eq "$(cat "$EXT")" "$DIG" "外部 witness 内容 = manifest 摘要"
+t_file "$LEG" "bootstrap 创建 legacy witness"
+t_eq "$(cat "$LEG")" "$DIG" "legacy witness 内容 = manifest 摘要"
+t_file "$BASE" "bootstrap 写 external 基线标记"
+t_file "$SBASE" "bootstrap 写 state 镜像基线标记"
+t_contains "baseline=1" "$(cat "$BASE")" "基线标记内容 baseline=1"
+t_contains "buildId=76-test-0001" "$(cat "$BASE")" "基线标记内容带 buildId"
+
+# ---- 首次 verify：ok ----
 "$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > "$WORK/v.out" 2>&1
 t_zero $? "初始 verify 通过"
 t_file "$AH_STATE_DIR/integrity.json" "verify 写 integrity.json"
@@ -106,16 +137,13 @@ t_eq "$(state_get "$AH_STATE_DIR/integrity.json" missing)" "0" "初始 missing=0
 t_eq "$(state_get "$AH_STATE_DIR/integrity.json" changed)" "0" "初始 changed=0"
 t_eq "$(state_get "$AH_STATE_DIR/integrity.json" extra)" "0" "初始 extra=0"
 DIG=$(state_get "$AH_STATE_DIR/integrity.json" actual)
-HERE=$(sha256sum "$M/manifest.sha256" | awk '{print $1}')
 t_eq "$DIG" "$HERE" "actual 是 manifest.sha256 自身的 sha256"
 t_eq "$(state_get "$AH_STATE_DIR/integrity.json" expected)" "$DIG" "首次校验后 expected=actual"
-t_file "$EXT" "首次校验创建外部 witness（自动建父目录）"
-t_eq "$(cat "$EXT")" "$DIG" "外部 witness 内容 = manifest 摘要"
-t_file "$LEG" "首次校验创建 legacy witness"
-t_eq "$(cat "$LEG")" "$DIG" "legacy witness 内容 = manifest 摘要"
 t_eq "$(state_valid integrity >/dev/null 2>&1; echo $?)" "0" "integrity.json 仍符合 integrity.schema（schema 未加字段）"
 t_contains "AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected" \
   "$(cat "$ROOT/tools/manifest.sh")" "manifest.sh 外部 witness 默认路径在 /data/adb"
+t_contains "AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline" \
+  "$(cat "$ROOT/tools/manifest.sh")" "manifest.sh 基线标记默认路径在 /data/adb"
 
 ST=$("$SELF_SH" "$M/tools/manifest.sh" status 2>&1)
 t_zero $? "status 退出 0"
@@ -270,30 +298,64 @@ t_zero $? "external 为新版、legacy 为旧版时以 external 为准通过"
 t_eq "$(cat "$LEG")" "$DIG" "external 为新版时不覆盖 legacy 旧值"
 printf '%s\n' "$NEWDIG" > "$LEG"
 
-# ---- 无任何 witness 的首次运行：只有本次通过才创建，且写 external + legacy 两份 ----
-rm -f "$EXT" "$LEG"
-"$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > /dev/null 2>&1
-t_zero $? "无 witness 时 verify 通过"
-t_file "$EXT" "无 witness 的首次成功校验创建 external witness"
-t_eq "$(cat "$EXT")" "$NEWDIG" "首次成功校验 external = 当前摘要"
-t_eq "$(cat "$LEG")" "$NEWDIG" "首次成功校验 legacy = 当前摘要"
-t_eq "$(state_get "$AH_STATE_DIR/integrity.json" expected)" "$NEWDIG" "创建后 integrity expected=actual"
+# ---- 双 witness 被删（已建基线）：不再静默 TOFU；verify fail-closed（witness_missing + alert）----
+rm -f "$EXT" "$LEG" "$ALERT"
+"$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > "$WORK/v.out" 2>&1
+t_nonzero $? "双 witness 缺失时 verify 失败（不再静默重建基线）"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" ok)" "0" "witness 缺失后 integrity ok=0"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" expected)" "" "witness 缺失时 expected 为空"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" actual)" "$NEWDIG" "witness 缺失时 actual=当前 manifest 摘要"
+t_contains "reason=witness_missing" "$(cat "$WORK/v.out")" "输出标明 reason=witness_missing"
+if [ ! -e "$EXT" ] && [ ! -e "$LEG" ]; then t_ok "verify 不自动重建 witness"; else t_bad "verify 不应自动重建 witness"; fi
+t_file "$BASE" "witness 缺失时 external 基线标记保留"
+t_file "$SBASE" "witness 缺失时 state 基线标记保留"
+t_file "$ALERT" "witness 缺失追加 alert"
+t_eq "$(wc -l < "$ALERT" | tr -d ' ')" "1" "witness 缺失写 1 行 alert"
+ALINE=$(cat "$ALERT")
+t_contains "reason=witness_missing" "$ALINE" "alert 标明 witness_missing"
+t_contains "witness=none" "$ALINE" "alert 标明 witness=none"
+t_contains "baseline=1" "$ALINE" "alert 带 baseline=1"
 
-# ---- 两份 witness 都写不进去：ok=0 / witness_write_failed，不破坏已有 witness ----
+# ---- 标记也全部丢失 + 双 witness 缺失：仍 fail-closed（不会把当前树当首装）----
+rm -f "$BASE" "$SBASE"
+"$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > "$WORK/v.out" 2>&1
+t_nonzero $? "marker + witness 全缺时 verify 仍失败（不 TOFU）"
+t_contains "reason=witness_missing" "$(cat "$WORK/v.out")" "全缺时仍 reason=witness_missing"
+if [ ! -e "$EXT" ] && [ ! -e "$LEG" ]; then t_ok "全缺时不自动创建 witness"; else t_bad "全缺时不应自动创建 witness"; fi
+t_eq "$(wc -l < "$ALERT" | tr -d ' ')" "2" "第二次 fail-closed 追加第 2 行 alert"
+t_contains "baseline=0" "$(tail -n 1 "$ALERT")" "第二次 alert 带 baseline=0"
+
+# ---- 显式 bootstrap 恢复基线：写回双 witness + 双 marker，随后 verify 通过 ----
+"$SELF_SH" "$M/tools/manifest.sh" bootstrap --root "$M" > "$WORK/b.out" 2>&1
+t_zero $? "bootstrap 恢复基线成功"
+t_contains "manifest bootstrap: ok=1" "$(cat "$WORK/b.out")" "bootstrap 恢复输出 ok=1"
+t_eq "$(cat "$EXT")" "$NEWDIG" "bootstrap 恢复 external witness=当前摘要"
+t_eq "$(cat "$LEG")" "$NEWDIG" "bootstrap 恢复 legacy witness=当前摘要"
+t_file "$BASE" "bootstrap 恢复 external marker"
+t_file "$SBASE" "bootstrap 恢复 state marker"
+t_eq "$(state_get "$AH_STATE_DIR/integrity.json" ok)" "1" "bootstrap 后 integrity ok=1"
+"$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > /dev/null 2>&1
+t_zero $? "bootstrap 后 verify 通过"
+t_eq "$(wc -l < "$ALERT" | tr -d ' ')" "2" "bootstrap/成功后不新增 alert（历史 2 行保留）"
+
+# ---- 两份 witness 都写不进去：bootstrap fail closed（witness_write_failed），不破坏已有 witness ----
 # 用一个 sh -c 包装：先按 $$ 把两份 witness 的原子写临时路径（*.$$）预建成目录（写不进去），
-# 再 exec 同一个 PID 跑 manifest.sh，这样真正的“无 witness + 两份都写失败”路径才会命中。
+# 再 exec 同一个 PID 跑 manifest.sh bootstrap，这样真正的“两份都写失败”路径才会命中。
 BLK="$WORK/blkin"
 mkdir -p "$BLK"
 BLK_OUT=$( "$SELF_SH" -c '
 p=$$
 mkdir -p "$1/state" "$1/ext"
 mkdir -p "$1/state/manifest.expected.$p" "$1/ext/manifest.expected.$p"
-AH_STATE_DIR="$1/state" AH_MANIFEST_WITNESS="$1/ext/manifest.expected" exec "$2" "$3" verify --root "$4"
+AH_STATE_DIR="$1/state" AH_MANIFEST_WITNESS="$1/ext/manifest.expected" \
+AH_MANIFEST_BASELINE="$1/baseline" AH_GUARD_ALERT="$1/alert" \
+exec "$2" "$3" bootstrap --root "$4"
 ' ahblk "$BLK" "$SELF_SH" "$M/tools/manifest.sh" "$M" 2>&1 )
-t_nonzero $? "两份 witness 都写失败时 verify 失败（fail closed）"
+t_nonzero $? "bootstrap 两份 witness 都写失败时失败（fail closed）"
 t_contains "witness_write_failed" "$BLK_OUT" "输出标明 witness_write_failed"
 t_eq "$(cat "$EXT")" "$NEWDIG" "witness 写失败不破坏已有 external witness"
 t_eq "$(cat "$LEG")" "$NEWDIG" "witness 写失败不破坏已有 legacy witness"
+t_file "$BASE" "witness 写失败不破坏已有 external marker"
 "$SELF_SH" "$M/tools/manifest.sh" verify --root "$M" > /dev/null 2>&1
 t_zero $? "恢复环境后 verify 仍通过"
 
@@ -316,6 +378,9 @@ printf '<html>install-1</html>\n' > "$INS/mod/webroot/index.html"
 
 INS_EXT="$INS/adb/auto_hotspot.manifest.expected"
 INS_LEG="$INS/state/manifest.expected"
+INS_BASE="$INS/adb/auto_hotspot.manifest.baseline"
+INS_SBASE="$INS/state/manifest.baseline"
+INS_ALERT="$INS/alert/auto_hotspot.integrity.alert"
 INS_GUARD="$INS/adb/service.d/99-auto-hotspot-integrity.sh"
 
 _ins_generate() {
@@ -324,6 +389,7 @@ _ins_generate() {
 _ins_run() {
   ( cd "$INS/mod" && MODID="ah_witness_test_$$" \
       AH_STATE_DIR="$INS/state" AH_MANIFEST_WITNESS="$INS_EXT" \
+      AH_MANIFEST_BASELINE="$INS_BASE" AH_GUARD_ALERT="$INS_ALERT" \
       AH_SERVICE_D="$INS/adb/service.d" AH_TBAK="$INS/backup" \
       STATE_SCHEMA_DIR="$INS/mod/conf/schema" \
       "$SELF_SH" "$INS/mod/customize.sh" 2>&1 )
@@ -337,6 +403,9 @@ OUT=$(_ins_run); rc=$?
 t_zero "$rc" "customize.sh（无 APK early-exit 路径）退出 0"
 t_eq "$(cat "$INS_EXT" 2>/dev/null)" "$INS_DIG1" "安装写入 external witness"
 t_eq "$(cat "$INS_LEG" 2>/dev/null)" "$INS_DIG1" "安装同时写 legacy witness"
+t_file "$INS_BASE" "首次安装写 external 基线标记"
+t_file "$INS_SBASE" "首次安装写 state 镜像基线标记"
+t_contains "baseline=1 buildId=76-install-0001" "$(cat "$INS_BASE" 2>/dev/null)" "基线标记带 install-1 buildId"
 t_contains "已记录发布指纹" "$OUT" "安装输出记录发布指纹"
 t_contains "manifest 校验通过" "$OUT" "安装期 verify 通过"
 t_file "$INS_GUARD" "安装把守卫装到 service.d"
@@ -355,8 +424,11 @@ OUT=$(_ins_run); rc=$?
 t_zero "$rc" "第二次 customize.sh 退出 0"
 t_eq "$(cat "$INS_EXT" 2>/dev/null)" "$INS_DIG2" "重装更新 external witness"
 t_eq "$(cat "$INS_LEG" 2>/dev/null)" "$INS_DIG2" "重装更新 legacy witness"
+t_contains "baseline=1 buildId=76-install-0002" "$(cat "$INS_BASE" 2>/dev/null)" "重装更新基线标记到新 buildId"
+t_contains "baseline=1 buildId=76-install-0002" "$(cat "$INS_SBASE" 2>/dev/null)" "重装更新 state 镜像基线标记"
 t_file "$INS_GUARD" "重装后 service.d 守卫仍在"
 ( cd "$INS/mod" && AH_STATE_DIR="$INS/state" AH_MANIFEST_WITNESS="$INS_EXT" \
+    AH_MANIFEST_BASELINE="$INS_BASE" AH_GUARD_ALERT="$INS_ALERT" \
     STATE_SCHEMA_DIR="$INS/mod/conf/schema" "$SELF_SH" tools/manifest.sh verify --root "$INS/mod" >/dev/null 2>&1 )
 t_zero $? "重装后按新基线 verify 通过"
 
@@ -367,12 +439,14 @@ INS_DIG3=$(sha256sum "$INS/mod/manifest.sha256" | awk '{print $1}')
 : > "$INS/blocker"
 OUT=$( cd "$INS/mod" && MODID="ah_witness_test_$$" \
     AH_STATE_DIR="$INS/state" AH_MANIFEST_WITNESS="$INS/blocker/ext.expected" \
+    AH_MANIFEST_BASELINE="$INS_BASE" AH_GUARD_ALERT="$INS_ALERT" \
     AH_SERVICE_D="$INS/blocker/service.d" AH_TBAK="$INS/backup" \
     STATE_SCHEMA_DIR="$INS/mod/conf/schema" "$SELF_SH" "$INS/mod/customize.sh" 2>&1 ); rc=$?
 t_zero "$rc" "external witness / 守卫写失败时 customize.sh 仍退出 0（不中止安装）"
 t_contains "外部 witness 写入失败" "$OUT" "external witness 写失败有告警"
 t_contains "安装 service.d 完整性守卫失败" "$OUT" "守卫安装失败有告警"
 t_eq "$(cat "$INS_LEG" 2>/dev/null)" "$INS_DIG3" "external 写失败时 legacy 仍更新到新摘要"
+t_contains "baseline=1 buildId=76-install-0003" "$(cat "$INS_BASE" 2>/dev/null)" "external 写失败但 legacy 成功仍更新基线标记"
 t_contains "manifest 校验通过" "$OUT" "external 写失败时安装期 verify 仍通过（legacy 基线）"
 t_eq "$(state_get "$INS/state/integrity.json" ok)" "1" "external 写失败时 integrity.json ok=1"
 t_file "$INS_GUARD" "失败的重装不清掉之前装好的 service.d 守卫"

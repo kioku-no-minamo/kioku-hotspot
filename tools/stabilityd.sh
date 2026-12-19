@@ -385,8 +385,11 @@ cell_cpu_request() {
 # 写 HEALTH_STATE/HEALTH_CODE/HEALTH_WHY/HEALTH_TS/FAILS/OKS；不做事件/落盘（主循环统一做）。
 # 1.92（阶段 2c）：HTTP 2-URL 探测执行优先 Go `ah-netd vpnprobe`（GET + 2xx/3xx/401/403/404 判定），
 # 不可执行（126/127）/出错/输出不合法时回落旧 curl 循环（VPN_PROBE_GO=0 强制 curl）。
-# **状态机仍在 shell**：FAILS/OKS/EDGE_OKS/HEALTH_STATE 变化、iface link 与 uid 路由检查都在 probe_vpn。
-# Go stdout 三行 KV：ok=1|0 / code=NNN（无 HTTP 响应=000）/ why=" <label>=<NNN> ..."；
+# 1.94（阶段 2e）：HTTP 探测之后的**健康状态转移**（HEALTH_STATE/FAILS/OKS/EDGE_OKS）优先 Go
+# `ah-netd vpnstate`（纯状态机）；`VPN_STATE_GO=0`/不可执行（126/127）/非 0/输出不合法时回落
+# 下面旧 shell 状态机。**仍在 shell**：iface link 与 uid 路由检查（SB_PATH_CHECK）、SB_PATH_PROBE=0
+# 的 route-only、no curl 的 route-only、absent 早退、HEALTH_CODE/WHY/TS 落值、事件/日志/restart。
+# Go vpnprobe stdout 三行 KV：ok=1|0 / code=NNN（无 HTTP 响应=000）/ why=" <label>=<NNN> ..."；
 # Go exit 0 且 KV 合法即采用（ok=0 是有效探测失败，不再重复 curl，避免 2× 超时）。
 vpn_probe_http_go() {
   # 调 ah-netd vpnprobe 并解析 stdout；rc=0 且 KV 合法 → 写 VPN_HTTP_OK/CODE/WHY 并返回 0；
@@ -411,6 +414,49 @@ EOF
   case "$ok" in 0|1) ;; *) return 1 ;; esac
   case "$code" in 000|[1-5][0-9][0-9]) ;; *) return 1 ;; esac
   VPN_HTTP_OK=$ok; VPN_HTTP_CODE=$code; VPN_HTTP_WHY=$why
+  return 0
+}
+
+# 1.94（阶段 2e）：HTTP 探测之后的健康状态转移优先 Go `ah-netd vpnstate`（纯状态机）。
+# 输入：当前 HEALTH_STATE/FAILS/OKS、本次 HTTP ok（$1=0|1）、EDGE_OKS、SB_PATH_PROBE_FAILS；
+# 输出 health_state/fails/oks（与下面旧 shell 状态机逐字节同结果）。
+# rc=0 且 KV 合法/自洽 → 写 VPN_STATE_GO_STATE/FAILS/OKS 并返回 0；其余（126/127 不可执行、
+# 非 0、超时、输出不合法）返回 1 → probe_vpn 回落旧 shell 状态机（VPN_STATE_GO=0 强制旧状态机）。
+vpn_state_go() {
+  # 调 ah-netd vpnstate 并解析 stdout；辅助变量只在 VPN_STATE_GO_* 里，不碰 HEALTH_*/FAILS/OKS。
+  local out rc k v st fails oks
+  st=""; fails=""; oks=""
+  out=$(timeout 10 "$MODDIR/bin/ah-netd" vpnstate --state "${HEALTH_STATE:-unknown}" \
+    --fails "${FAILS:-0}" --oks "${OKS:-0}" --ok "$1" \
+    --edge-oks "${EDGE_OKS:-2}" --fail-threshold "${SB_PATH_PROBE_FAILS:-2}" 2>/dev/null); rc=$?
+  case "$rc" in
+    0) ;;
+    126|127) return 1 ;;  # 不可执行/找不到（旧 bin、非 Linux 等）→ 回落旧 shell 状态机
+    *) return 1 ;;        # Go 自身失败/超时 → 回落旧 shell 状态机
+  esac
+  while IFS='=' read -r k v; do
+    case "$k" in
+      health_state) st=$v ;;
+      fails) fails=$v ;;
+      oks) oks=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  # KV 校验：状态枚举 + 规范非负十进制（拒绝空/负数/非数字/前导零——避免 dash 把 08 当八进制）。
+  case "$st" in up|down|unknown|absent) ;; *) return 1 ;; esac
+  case "$fails" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$oks" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  # 与旧 shell 状态机不变量自洽：ok=1 必 FAILS=0 且状态为 up/down（成功不会停在 unknown/absent）；
+  # ok=0 必 OKS=0 且 FAILS>=1。
+  if [ "$1" = 1 ]; then
+    [ "$fails" = 0 ] || return 1
+    case "$st" in up|down) ;; *) return 1 ;; esac
+  else
+    [ "$oks" = 0 ] || return 1
+    [ "$fails" -ge 1 ] 2>/dev/null || return 1
+  fi
+  VPN_STATE_GO_STATE=$st; VPN_STATE_GO_FAILS=$fails; VPN_STATE_GO_OKS=$oks
   return 0
 }
 
@@ -460,6 +506,15 @@ probe_vpn() {
   fi
   HEALTH_CODE=$code
   HEALTH_WHY=$why
+  # 1.94（阶段 2e）：状态转移（HEALTH_STATE/FAILS/OKS）优先 Go `ah-netd vpnstate`。
+  # 仅当本次 HTTP 探测由 Go 完成（got=1）才继续用 Go 状态机（Go 路径/旧路径不混用）；
+  # VPN_STATE_GO=0 / 不可执行 / 坏输出 → 回落下面旧 shell 状态机（原样保留）。
+  if [ "$got" = 1 ] && [ -x "$MODDIR/bin/ah-netd" ] && [ "${VPN_STATE_GO:-1}" = "1" ] && command -v vpn_state_go >/dev/null 2>&1; then
+    if vpn_state_go "$ok"; then
+      HEALTH_STATE=$VPN_STATE_GO_STATE; FAILS=$VPN_STATE_GO_FAILS; OKS=$VPN_STATE_GO_OKS
+      return 0
+    fi
+  fi
   if [ "$ok" = "1" ]; then
     FAILS=0
     if [ "$HEALTH_STATE" = "down" ]; then

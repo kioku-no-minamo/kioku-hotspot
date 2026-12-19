@@ -3,6 +3,8 @@
 #
 # 1.83：新增 == DNS / 看门狗 == 与 == 监督 == 两段（只读，复用 tools/dns-report.sh
 # 与 /data/local/tmp/ah_supervisor/state）。原有段落/用法不变。
+# 1.94：DNS 段末尾追加一行 dnsmasq 缓存/TTL（命中率/查询/cache size/ttl），只读；
+# 旧 dns-report 没有 dns_cache_* 键时整行不输出 → 旧输出不变。
 # 离线测试 env 覆盖（设备上不要设置）：
 #   AH_STATE_DIR DNS_NET_DIR DNS_REPORT_NOW DNS_REPORT_TETHER DNS_REPORT_PROC
 #   STATUS_PROC（/proc） STATUS_PIDF STATUS_LOG AH_SUP_DIR AH_SUP_PIDFILE
@@ -60,6 +62,9 @@ else
   d_ff=$(dr dns_force_fb_left); d_tether=$(dr dns_tether)
   d_log=$(dr dns_log_bytes); d_alert=$(dr dns_alert); d_alert_reason=$(dr dns_alert_reason)
   d_wd=$(dr dns_watchdog_last)
+  d_chit=$(dr dns_cache_hit_pct); d_cq=$(dr dns_cache_queries); d_cqa=$(dr dns_cache_queries_a)
+  d_cc=$(dr dns_cache_cached); d_cf=$(dr dns_cache_forwarded); d_csize=$(dr dns_cache_size)
+  d_cttl=$(dr dns_cache_ttl); d_cminttl=$(dr dns_cache_min_ttl)
   echo "  引擎: ${d_engine:-unknown}  ${d_path:-}"
   echo "  PID: ${d_pid:-0}  运行: ${d_uptime:-0}s  主上游: ${d_up:--}  备上游: ${d_fb:--}"
   echo "  strict_order=${d_strict:-0}  user_mode=${d_user:-unknown}  探针: ${d_probe:-unknown}  fail_open=${d_fo:-0}  failover=${d_failover:-0}"
@@ -74,6 +79,15 @@ else
     echo "  告警: ${d_alert_reason:-unknown} (alert=1)"
   else
     echo "  告警: 无 (alert=0)"
+  fi
+  # 1.94：dnsmasq 缓存/TTL（dns-report 1.92 的 8 个 dns_cache_* 键，只读追加）。
+  # 旧 dns-report 没有 dns_cache_hit_pct → 整行不打印（旧输出不变）。
+  # size=0 → 未知（显示 -）；ttl/min_ttl=0 → 未限制（配置上下限，不是实测 TTL）。
+  if [ -n "$d_chit" ]; then
+    case "$d_csize" in ''|0) c_size='-' ;; *) c_size="$d_csize" ;; esac
+    case "$d_cttl" in 0) c_ttl='未限制' ;; '') c_ttl='-' ;; *) c_ttl="${d_cttl}s" ;; esac
+    case "$d_cminttl" in 0) c_minttl='未限制' ;; '') c_minttl='-' ;; *) c_minttl="${d_cminttl}s" ;; esac
+    echo "  缓存: 命中率 ${d_chit}% (cached=${d_cc:-0} / forwarded=${d_cf:-0})  查询 ${d_cq:-0} (A ${d_cqa:-0})  size=${c_size}  TTL 上限=${c_ttl} 下限=${c_minttl}"
   fi
 fi
 echo "== 监督 =="

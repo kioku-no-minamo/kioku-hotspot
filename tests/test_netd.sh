@@ -31,6 +31,7 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/dnsprobe.go src/ahnetd/dnsprobe_test.go \
          src/ahnetd/pathprobe.go src/ahnetd/pathprobe_test.go \
          src/ahnetd/vipprobe.go src/ahnetd/vipprobe_test.go \
+         src/ahnetd/vpnstate.go src/ahnetd/vpnstate_test.go \
          tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
@@ -39,7 +40,8 @@ SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
           "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
           "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" \
-          "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" \
+          "$ROOT/src/ahnetd/vpnstate.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -123,11 +125,16 @@ t_contains "path_ok=%d" "$SRC" "Go 路径探针输出 path_ok（4 行 KV）"
 t_contains 'case "vipprobe":' "$SRC" "1.93：ah-netd vipprobe 子命令（VIP 探针入 Go，阶段 2d）"
 t_contains "runVIPProbeCLI" "$SRC" "VIP 探针 CLI 入口"
 t_contains "vip_ok=%d" "$SRC" "Go VIP 探针输出 vip_ok（3 行 KV）"
+t_contains 'case "vpnstate":' "$SRC" "1.94：ah-netd vpnstate 子命令（VPN 健康状态机入 Go，阶段 2e）"
+t_contains "runVPNStateCLI" "$SRC" "VPN 状态机 CLI 入口"
+t_contains "health_state=%s" "$SRC" "Go VPN 状态机输出 health_state（3 行 KV）"
+t_contains "vpnStateTransition" "$SRC" "VPN 健康状态纯转移函数"
+t_contains "vpnstate   VPN health state machine" "$SRC" "usage 说明 vpnstate"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
               "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
-              "$ROOT/src/ahnetd/dnswatch_linux.go" 2>/dev/null | sed 's#//.*$##')
+              "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/vpnstate.go" 2>/dev/null | sed 's#//.*$##')
 for pat in iptables ip6tables "ip rule add" "ip route replace" "ip route add" "ip route del"; do
   t_not_contains "$pat" "$GOCODE" "ah-netd 不直接写内核策略（无 '$pat'）"
 done

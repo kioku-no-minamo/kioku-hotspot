@@ -3,19 +3,21 @@
 MODDIR=${0%/*}
 LOG=/data/local/tmp/auto_hotspot.log
 
-# ---- 发布完整性外部文件清理（external witness / service.d 守卫 / alert / legacy witness）----
+# ---- 发布完整性外部文件清理（external witness / 基线标记 / service.d 守卫 / alert / legacy witness）----
 # 只删这几个已知路径；守卫文件还要求内容像我们的模板（含 ah-integrity）才删，
 # 不碰 service.d / /data/adb 里其它文件。正常卸载在末尾调用；也可单独执行：
 #   sh uninstall.sh --cleanup-release-files
 # （测试/手工清理用；不会停服务、不动其它状态。AH_* 环境变量可覆盖路径。）
 _ah_cleanup_release_files() {
-  local _ext _legacy _alert _svc _guard
+  local _ext _base _legacy _base_legacy _alert _svc _guard
   _ext=${AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected}
+  _base=${AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline}
   _legacy=${AH_STATE_DIR:-/data/local/tmp/ah_state}/manifest.expected
+  _base_legacy=${AH_STATE_DIR:-/data/local/tmp/ah_state}/manifest.baseline
   _alert=${AH_GUARD_ALERT:-/data/adb/auto_hotspot.integrity.alert}
   _svc=${AH_SERVICE_D:-/data/adb/service.d}
   _guard="$_svc/99-auto-hotspot-integrity.sh"
-  rm -f "$_ext" "$_legacy" "$_alert" 2>/dev/null
+  rm -f "$_ext" "$_base" "$_legacy" "$_base_legacy" "$_alert" 2>/dev/null
   if [ -f "$_guard" ] && grep -q 'ah-integrity' "$_guard" 2>/dev/null; then
     rm -f "$_guard" 2>/dev/null
   fi
@@ -80,7 +82,8 @@ else
 fi
 
 rm -f /data/local/tmp/tunshare.failopen /data/local/tmp/vpn.health /data/local/tmp/stability.events 2>/dev/null
-# 发布完整性外部文件：external witness（/data/adb）、service.d 守卫、alert，以及 legacy witness
+# 发布完整性外部文件：external witness、基线标记（/data/adb）、service.d 守卫、alert，
+# 以及 legacy witness / 基线标记 state 镜像
 _ah_cleanup_release_files
 rm -rf /data/local/tmp/ah_state /data/local/tmp/ah_supervisor 2>/dev/null
 rm -f /data/local/tmp/ah_supervisor.pid /data/local/tmp/ah_supervisor.lock /data/local/tmp/stabilityd.pid /data/local/tmp/netwatch.pid /data/local/tmp/auto_hotspot.vpn.off 2>/dev/null

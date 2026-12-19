@@ -4,6 +4,8 @@
 #   2) probe_path：客户端视角路径分类（relay / direct / weak）
 #   3) 5354 CPU 重启请求：cell_cpu_request(_take) 校验/消费/重启/事件 + cell_cpu_guard 协作
 #   4) VIP 规则注释：新 ahctl-vip 与旧 ah-vip 都识别
+#   5) probe_vpn 旧 shell 状态机（vpn_state_go 未 eval → Go 助手 command -v 守卫走 fallback）
+#   6) 可选：AH_VPNSTATE_REAL_BIN=<host ah-netd> 时用真实 Go 二进制跑同一套 VPN 状态机用例
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -28,6 +30,7 @@ eval "$(sed -n '/^cell_cpu_request()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
 eval "$(sed -n '/^cell_cpu_guard()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
 eval "$(sed -n '/^vip_rule_present()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
 eval "$(sed -n '/^probe_vip()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+eval "$(sed -n '/^probe_vpn()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
 . "$ROOT/tools/netlib.sh"
 
 # ---------- 1. dns_answer_ok ----------
@@ -286,5 +289,154 @@ VIP_LAST_OK=0
 probe_vip
 t_eq "$VIP_OK|$VIP_LAST_OK" "1|1" "VIP 探针：规则恢复后 ok"
 t_contains "vip_ok|10.0.0.2" "$(cat "$EVENTS")" "VIP 探针：恢复发 vip_ok 事件"
+
+# ---------- 5. probe_vpn 旧 shell 状态机（vpn_state_go 未 eval → fallback 路径）----------
+# 真实 stabilityd 里 probe_vpn 在 HTTP 探测之后优先 Go `ah-netd vpnstate`；本文件只 eval probe_vpn，
+# 不 eval vpn_state_go → probe_vpn 的 `command -v vpn_state_go` 守卫命中不到 → 走旧 shell 状态机
+# （1.94 之前逐字节一致）。HTTP 探测用桩 vpn_probe_http_go 提供 ok/code/why（不依赖 curl）。
+# Go 路径（同一套用例）见第 6 节可选真实 host binary，以及 tests/test_vpnstate.sh。
+mkdir -p "$WORK/vpnmod/bin"
+cat > "$WORK/vpnmod/bin/ah-netd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VPN_MOD_CALLS"
+exit 0
+EOF
+chmod +x "$WORK/vpnmod/bin/ah-netd" 2>/dev/null || :
+VPN_MOD_CALLS="$WORK/vpnmod.calls"; : > "$VPN_MOD_CALLS"; export VPN_MOD_CALLS
+VPN_MOD_ALL="$WORK/vpnmod.all"; : > "$VPN_MOD_ALL"; export VPN_MOD_ALL
+VPN_IP_LOG="$WORK/vpnip.log"; : > "$VPN_IP_LOG"
+MODDIR="$WORK/vpnmod"
+VIF=tun0; SB_PATH_CHECK=1; SB_PATH_PROBE=1; SB_UID=0
+SB_PATH_PROBE_FAILS=2; EDGE_OKS=2
+FAKE_IFACE_UP=1; IP_ROUTE_OUT="1.1.1.1 dev tun0 src 10.0.0.2"
+FAKE_HTTP_OK=1; FAKE_HTTP_CODE=204; FAKE_HTTP_WHY=" generate_204=204"
+VPN_HTTP_CALLS=0
+nl_iface_up() { [ "${FAKE_IFACE_UP:-1}" = "1" ]; }
+ip() { printf '%s\n' "$*" >> "$VPN_IP_LOG"; printf '%s\n' "$IP_ROUTE_OUT"; }
+vpn_probe_http_go() { # 桩：返回 FAKE_HTTP_*；不调 curl/ah-netd
+  VPN_HTTP_CALLS=$((VPN_HTTP_CALLS + 1))
+  VPN_HTTP_OK=$FAKE_HTTP_OK; VPN_HTTP_CODE=$FAKE_HTTP_CODE; VPN_HTTP_WHY=$FAKE_HTTP_WHY
+  return 0
+}
+vpn_seed() { # $1=HEALTH_STATE $2=FAILS $3=OKS
+  HEALTH_STATE="$1"; FAILS="$2"; OKS="$3"
+  HEALTH_CODE=""; HEALTH_WHY=""; HEALTH_TS=0; PROBE_TS=0
+  VIF=tun0; SB_PATH_CHECK=1; SB_PATH_PROBE=1; SB_UID=0
+  SB_PATH_PROBE_FAILS=2; EDGE_OKS=2
+  FAKE_IFACE_UP=1; FAKE_HTTP_OK=1; FAKE_HTTP_CODE=204; FAKE_HTTP_WHY=" generate_204=204"
+  IP_ROUTE_OUT="1.1.1.1 dev tun0 src 10.0.0.2"
+  VPN_PROBE_GO=1; VPN_STATE_GO=1
+  VPN_HTTP_CALLS=0; : > "$VPN_MOD_CALLS"; : > "$VPN_IP_LOG"
+}
+vpn_http_ok() { FAKE_HTTP_OK=1; FAKE_HTTP_CODE=204; FAKE_HTTP_WHY=" generate_204=204"; }
+vpn_http_fail() { FAKE_HTTP_OK=0; FAKE_HTTP_CODE=000; FAKE_HTTP_WHY=" generate_204=000 ipinfo.io=000"; }
+
+vpn_state_cases() { # $1=标签前缀；旧 shell fallback 与真实 Go 状态机共用同一套断言
+  _p=$1
+  vpn_seed unknown 0 0; vpn_http_ok; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "up|204| generate_204=204|0|0" "$_p：unknown + ok → up（code/why/FAILS/OKS 同旧行为）"
+  t_ne "$HEALTH_TS" "0" "$_p：HEALTH_TS 由 shell 更新"
+  t_ne "$PROBE_TS" "0" "$_p：PROBE_TS 由 shell 更新"
+
+  vpn_seed unknown 0 0; vpn_http_fail; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "unknown|000| generate_204=000 ipinfo.io=000|1|0" "$_p：unknown + 第 1 次失败 → 保持 unknown（未达阈值）"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|2|0" "$_p：unknown + 第 2 次失败 → down"
+
+  vpn_seed up 0 0; vpn_http_fail; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|1|0" "$_p：up + 第 1 次失败 → 仍 up（FAILS=1）"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|2|0" "$_p：up + 第 2 次失败 → down"
+
+  vpn_seed up 3 1; vpn_http_ok; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|0|0" "$_p：up + ok 清 FAILS=3/OKS=1"
+
+  vpn_seed down 0 0; vpn_http_ok; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|0|1" "$_p：down 后第 1 次成功 → OKS=1、仍 down"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|0|2" "$_p：down 后第 2 次成功（EDGE_OKS=2）→ up、OKS=2"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|0|0" "$_p：up 后成功 → OKS=0"
+
+  vpn_seed down 0 0; vpn_http_ok; EDGE_OKS=3; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|0|1" "$_p：EDGE_OKS=3 第 1 次成功仍 down"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|0|2" "$_p：EDGE_OKS=3 第 2 次成功仍 down"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|0|3" "$_p：EDGE_OKS=3 第 3 次成功 → up"
+
+  vpn_seed up 0 0; vpn_http_fail; SB_PATH_PROBE_FAILS=1; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|1|0" "$_p：SB_PATH_PROBE_FAILS=1 首次失败即 down"
+
+  vpn_seed absent 0 0; vpn_http_fail; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "absent|1|0" "$_p：absent + 第 1 次失败 → 保持 absent（未达阈值）"
+  probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "down|2|0" "$_p：absent + 第 2 次失败 → down"
+  vpn_seed absent 1 1; vpn_http_ok; probe_vpn
+  t_eq "$HEALTH_STATE|$FAILS|$OKS" "up|0|0" "$_p：absent + ok → up/FAILS=0/OKS=0"
+
+  # absent / route-only 早退（不进入状态机；不调用 HTTP 桩）
+  vpn_seed up 3 1; FAKE_IFACE_UP=0; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "absent||no tun0|3|1" "$_p：VIF link down → absent（保留 FAILS/OKS）"
+  t_eq "$VPN_HTTP_CALLS" "0" "$_p：VIF link down 不调用 HTTP 探测"
+  vpn_seed up 3 1; VIF=""; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "absent||no vpn|3|1" "$_p：VIF 为空 → absent/no vpn（保留 FAILS/OKS）"
+  vpn_seed up 3 1; SB_UID=1017; IP_ROUTE_OUT="1.1.1.1 dev rmnet_data1 src 10.0.0.1"; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "absent||uid 1017 not via tun0|0|0" "$_p：路由不经 VIF → absent + FAILS/OKS=0"
+  t_contains 'route get 1.1.1.1 uid 1017' "$(cat "$VPN_IP_LOG")" "$_p：路由检查用 SB_UID=1017"
+  t_eq "$VPN_HTTP_CALLS" "0" "$_p：路由不对不调用 HTTP 探测"
+  vpn_seed up 0 0; SB_UID=1017; IP_ROUTE_OUT="1.1.1.1 dev tun0 src 10.0.0.2"; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE" "up|204" "$_p：uid 1017 路由 dev tun0 → 继续探测 → up"
+  vpn_seed up 0 0; IP_ROUTE_OUT="1.1.1.1 dev rmnet_data1 src 10.0.0.1"; SB_PATH_CHECK=0; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY" "up|204| generate_204=204" "$_p：SB_PATH_CHECK=0 跳过路由检查 → 继续探测"
+  vpn_seed up 2 1; SB_PATH_PROBE=0; probe_vpn
+  t_eq "$HEALTH_STATE|$HEALTH_CODE|$HEALTH_WHY|$FAILS|$OKS" "up||route-only|0|0" "$_p：SB_PATH_PROBE=0 → route-only（FAILS/OKS=0）"
+  t_eq "$VPN_HTTP_CALLS" "0" "$_p：route-only 不调用 HTTP 探测"
+}
+
+t_eq "$(command -v vpn_state_go 2>/dev/null)" "" "旧 shell fallback：vpn_state_go 未定义（command -v 守卫命中不到）"
+vpn_state_cases "旧 shell fallback"
+t_eq "$(wc -l < "$VPN_MOD_CALLS" | tr -d ' ')" "0" "旧 shell fallback：vpn_state_go 未 eval → 不调用 ah-netd 状态机"
+t_eq "$(wc -l < "$VPN_MOD_ALL" | tr -d ' ')" "0" "旧 shell fallback：累计调用日志也为空"
+
+# ---------- 6. 可选：真实 host ah-netd 的 Go vpnstate 路径（与第 5 节同一套用例对齐）----------
+# 用法（WSL/dash 或本机 Git sh；先在仓库外构建 host 二进制）：
+#   AH_VPNSTATE_REAL_BIN=/path/to/ah-netd-linux sh tests/test_stability_logic.sh
+# 默认不设置 → 只跑第 5 节旧 shell fallback（设备/CI 不依赖 Go）。
+if [ -n "${AH_VPNSTATE_REAL_BIN:-}" ] && [ -x "${AH_VPNSTATE_REAL_BIN:-}" ]; then
+  # Windows/MSYS：默认 PATH 的 timeout.exe 不接受 GNU 语法；把 Git 的 GNU timeout 提到前面。
+  if ! timeout 1 true >/dev/null 2>&1; then
+    for _t in "/c/Program Files/Git/usr/bin/timeout" "/usr/bin/timeout"; do
+      if [ -x "$_t" ]; then
+        mkdir -p "$WORK/gintools"
+        ln -s "$_t" "$WORK/gintools/timeout" 2>/dev/null || cp "$_t" "$WORK/gintools/timeout" 2>/dev/null
+        if [ -x "$WORK/gintools/timeout" ]; then PATH="$WORK/gintools:$PATH"; export PATH; fi
+        break
+      fi
+    done
+  fi
+  if timeout 1 true >/dev/null 2>&1; then
+    mkdir -p "$WORK/vpnmod_go/bin"
+    cp "$AH_VPNSTATE_REAL_BIN" "$WORK/vpnmod_go/bin/ah-netd.real" 2>/dev/null
+    chmod +x "$WORK/vpnmod_go/bin/ah-netd.real" 2>/dev/null || :
+    cat > "$WORK/vpnmod_go/bin/ah-netd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$VPN_MOD_ALL"
+exec "$(dirname "$0")/ah-netd.real" "$@"
+EOF
+    chmod +x "$WORK/vpnmod_go/bin/ah-netd" 2>/dev/null || :
+    # 同一套用例，但 eval vpn_state_go → probe_vpn 走真实 Go 状态机。
+    eval "$(sed -n '/^vpn_state_go()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+    MODDIR="$WORK/vpnmod_go"
+    : > "$VPN_MOD_ALL"
+    vpn_state_cases "Go vpnstate（真实 host binary）"
+    _go_calls=$(wc -l < "$VPN_MOD_ALL" | tr -d ' ')
+    t_eq "$_go_calls" "18" "Go 路径：vpnstate 调用次数 = 进入状态机的 probe_vpn 次数（18）"
+    t_eq "$(sed -n '1p' "$VPN_MOD_ALL")" "vpnstate --state unknown --fails 0 --oks 0 --ok 1 --edge-oks 2 --fail-threshold 2" "Go 路径：首调用参数（unknown/0/0/ok=1/默认阈值）"
+    t_eq "$(sed -n '10p' "$VPN_MOD_ALL")" "vpnstate --state down --fails 0 --oks 0 --ok 1 --edge-oks 3 --fail-threshold 2" "Go 路径：EDGE_OKS=3 用例参数（第 10 次调用）"
+  else
+    t_ok "跳过 Go vpnstate 对齐（宿主机无 GNU timeout；可用 WSL/dash 跑）"
+  fi
+fi
 
 t_summary

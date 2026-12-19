@@ -14,7 +14,9 @@
 #   4) tools/status.sh：== DNS / 看门狗 == 与 == 监督 == 动态输出（env 隔离）与源码断言。
 #   5) WebUI：app.js 使用全部新字段、dns_alert 纳入 ok 判定、过滤 dns_proxy_start；
 #      i18n.js 新词条 zh/en/ja（en 无中文）；webroot/assets 构建产物已重建。
-#   6) sh -n 所有改动脚本。
+#   6) 1.94：stability 白名单透传 dns_cache_* 8 键、status.sh 缓存行、WebUI 缓存/TTL 展示
+#      （迁移到 tests/test_cache_ui.sh 的更完整覆盖：非零值 + 旧后端兼容 + DOM）。
+#   7) sh -n 所有改动脚本。
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -199,6 +201,23 @@ done
 t_eq "$(printf '%s\n' "$ST" | grep -c '^dns_probe=')" 1 "stability 中 dns_probe 只出现一次（不重复追加）"
 t_eq "$(printf '%s\n' "$ST" | grep -c '^dns_failover=')" 1 "stability 中 dns_failover 只出现一次（不重复追加）"
 t_eq "$(printf '%s\n' "$ST" | grep -c '^dns_alert=')" 1 "stability 中 dns_alert 出现一次"
+# 1.94：dns-report 1.92 的 8 个 dns_cache_* 键也经白名单透传（本场景无缓存日志/参数 → 全 0）。
+CACHE_KEYS8='dns_cache_queries dns_cache_queries_a dns_cache_cached dns_cache_forwarded dns_cache_hit_pct dns_cache_size dns_cache_ttl dns_cache_min_ttl'
+for kv in \
+  'dns_cache_queries=0' \
+  'dns_cache_queries_a=0' \
+  'dns_cache_cached=0' \
+  'dns_cache_forwarded=0' \
+  'dns_cache_hit_pct=0' \
+  'dns_cache_size=0' \
+  'dns_cache_ttl=0' \
+  'dns_cache_min_ttl=0'; do
+  has_line "$ST" "$kv" "stability 透传新键 $kv"
+done
+for k in $CACHE_KEYS8; do
+  t_eq "$(printf '%s\n' "$ST" | grep -c "^$k=")" 1 "stability 中 $k 恰出现一次（不重复）"
+done
+t_eq "$(printf '%s\n' "$ST" | grep -c '^dns_engine=')" 1 "stability 中 dns_engine 仍只出现一次"
 
 # ============================================================================
 echo "== 3. tools/status.sh：DNS / 看门狗 + 监督 段（离线动态） =="
@@ -238,6 +257,8 @@ for want in \
   'tunshare: pid=777 alive=1 restarts=2 rc=0 enabled=1'; do
   has_text "$STATUS_OUT" "$want" "status 输出 [$want]"
 done
+# 1.94：DNS 段末尾追加缓存/TTL 行（本场景全 0、无 cache-size → size 显示 -，ttl=0 → 未限制）
+has_text "$STATUS_OUT" '缓存: 命中率 0% (cached=0 / forwarded=0)  查询 0 (A 0)  size=-  TTL 上限=未限制 下限=未限制' "status 输出缓存/TTL 行（ttl=0→未限制；size=0→-）"
 has_text "$STATUS_OUT" '== 实例 ==' "status 保留原有 == 实例 == 段"
 has_text "$STATUS_OUT" '== VPN 共享 ==' "status 保留原有 == VPN 共享 == 段"
 has_text "$STATUS_OUT" '== 定位缓存 ==' "status 保留原有 == 定位缓存 == 段"
@@ -255,6 +276,9 @@ t_contains '== 监督 ==' "$STATUS_SRC" "status.sh 源码含 监督 段"
 t_contains 'tools/dns-report.sh' "$STATUS_SRC" "status.sh 复用 dns-report.sh"
 t_contains 'ah_supervisor' "$STATUS_SRC" "status.sh 默认读 ah_supervisor 目录"
 t_contains 'tunshare' "$STATUS_SRC" "status.sh 输出 tunshare pid/restarts"
+t_contains 'dns_cache_hit_pct' "$STATUS_SRC" "status.sh 源码读取缓存命中率"
+t_contains 'dns_cache_size' "$STATUS_SRC" "status.sh 源码读取 cache size"
+t_contains '未限制' "$STATUS_SRC" "status.sh 源码：ttl=0 显示未限制"
 
 # ============================================================================
 echo "== 4. dns-report：告警阈值 / 优先级 / tether / force_fb 过期 =="
@@ -482,7 +506,9 @@ APP_SRC=$(cat "$APP")
 I18N_SRC=$(cat "$I18N")
 for f in dns_alert dns_engine dns_engine_path dns_upstream dns_fallback dns_uptime \
          dns_restarts_today dns_restarts_1h dns_last_restart_ts dns_last_restart_reason \
-         dns_force_fb_left dns_tether dns_strict_order dns_user_mode; do
+         dns_force_fb_left dns_tether dns_strict_order dns_user_mode \
+         dns_cache_queries dns_cache_queries_a dns_cache_cached dns_cache_forwarded \
+         dns_cache_hit_pct dns_cache_size dns_cache_ttl dns_cache_min_ttl; do
   t_contains "$f" "$APP_SRC" "app.js 使用 $f"
 done
 t_contains "s.dns_alert === '1'" "$APP_SRC" "app.js：dns_alert==='1' 判定"
@@ -491,18 +517,27 @@ t_contains 'note warn' "$APP_SRC" "app.js：DNS 告警用 note warn 提示条"
 t_contains "ln.split('|')[1] !== 'dns_proxy_start'" "$APP_SRC" "app.js：最近事件过滤 dns_proxy_start"
 t_contains 'DNS 可观测性' "$APP_SRC" "app.js：DNS 状态块标题"
 t_contains 'DNS 告警' "$APP_SRC" "app.js：DNS 告警文案"
+# 1.94 缓存/TTL：旧后端无键不渲染；ttl=0→未限制；size=0/缺失→-；展示块接进稳定性卡
+t_contains 'DNS_CACHE_KEYS' "$APP_SRC" "app.js：缓存键清单"
+t_contains 'DNS_CACHE_KEYS.some((k) => k in s)' "$APP_SRC" "app.js：旧后端无缓存键时不渲染缓存块"
+t_contains "v === 0 ? t('未限制')" "$APP_SRC" "app.js：ttl=0 → 未限制"
+t_contains 'size === null || size === 0' "$APP_SRC" "app.js：size 未知/0 → -"
+t_contains 'DNS 缓存' "$APP_SRC" "app.js：DNS 缓存小节标题"
+t_contains '${dnsCacheBlock(s)}' "$APP_SRC" "app.js：稳定性卡渲染缓存块"
 
 for k in 'DNS 可观测性' 'DNS 告警' 'DNS 状态异常' '引擎' '已运行' '严格顺序' '运行用户' \
          '主上游 / 备上游' '重启统计' '今日' '近 1 小时' '最近重启' '暂无重启记录' \
          'force_fb 剩余' '未生效' '已停止' '系统 dns_tether' '系统 dns_tether 正在运行' \
-         '近 1 小时重启次数达到阈值' 'force_fb 生效中：已切到备用上游，剩余'; do
+         '近 1 小时重启次数达到阈值' 'force_fb 生效中：已切到备用上游，剩余' \
+         'DNS 缓存' '缓存命中率' '日志行级近似' '查询数' '缓存大小' '缓存 TTL' '未限制' \
+         'TTL 上限 / 下限（0 = 未限制）'; do
   t_contains "'$k': [" "$I18N_SRC" "i18n.js 有词条：$k"
 done
 
 if command -v node >/dev/null 2>&1; then
   NODE_CHK=$(cd "$ROOT/webui" && node --input-type=module -e '
     import { DICT } from "./src/lib/i18n.js";
-    const keys = ["DNS 可观测性","DNS 告警","DNS 状态异常","引擎","已运行","严格顺序","运行用户","主上游 / 备上游","重启统计","今日","近 1 小时","最近重启","暂无重启记录","force_fb 剩余","未生效","已停止","系统 dns_tether","系统 dns_tether 正在运行","近 1 小时重启次数达到阈值","force_fb 生效中：已切到备用上游，剩余","dns_proxy_start","dns_stopped_watch","dns_restart_storm"];
+    const keys = ["DNS 可观测性","DNS 告警","DNS 状态异常","引擎","已运行","严格顺序","运行用户","主上游 / 备上游","重启统计","今日","近 1 小时","最近重启","暂无重启记录","force_fb 剩余","未生效","已停止","系统 dns_tether","系统 dns_tether 正在运行","近 1 小时重启次数达到阈值","force_fb 生效中：已切到备用上游，剩余","dns_proxy_start","dns_stopped_watch","dns_restart_storm","DNS 缓存","缓存命中率","日志行级近似","查询数","缓存大小","缓存 TTL","未限制","TTL 上限 / 下限（0 = 未限制）"];
     const bad = keys.filter((k) => {
       const v = DICT[k];
       if (!Array.isArray(v) || v.length < 2) return true;
@@ -521,7 +556,8 @@ fi
 ASSET=$(ls "$ROOT"/webroot/assets/*.js 2>/dev/null | sed -n '1p')
 t_file "$ASSET" "webroot/assets 有构建 JS 产物"
 if [ -n "$ASSET" ]; then
-  for s in dns_alert dns_engine dns_restarts_1h dns_last_restart_reason dns_force_fb_left dns_tether 'DNS 可观测性'; do
+  for s in dns_alert dns_engine dns_restarts_1h dns_last_restart_reason dns_force_fb_left dns_tether 'DNS 可观测性' \
+           'dns_cache_hit_pct' 'dns_cache_min_ttl' 'DNS 缓存' '缓存命中率' '日志行级近似' '未限制'; do
     if grep -qF -- "$s" "$ASSET" 2>/dev/null; then t_ok "构建产物含 [$s]（已重建）"; else t_bad "构建产物缺 [$s]（未重建？）"; fi
   done
 fi
@@ -529,7 +565,8 @@ fi
 # ============================================================================
 echo "== 9. sh -n 语法 =="
 # ============================================================================
-for f in "$DNSREPORT" "$NETMON" "$API" "$STATUS" "$TESTDIR/test_observability.sh"; do
+for f in "$DNSREPORT" "$NETMON" "$API" "$STATUS" "$TESTDIR/test_observability.sh" "$TESTDIR/test_cache_ui.sh"; do
+  [ -f "$f" ] || continue
   sh -n "$f" 2>/dev/null
   t_zero $? "sh -n ${f##*/}"
 done

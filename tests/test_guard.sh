@@ -55,14 +55,20 @@ printf 'deadbeef  webroot/index.html\n' > "$MOD/manifest.sha256"
 # 全部路径用 env 覆盖（external witness / legacy witness / alert / 模块目录）。
 export AH_GUARD_MOD="$MOD"
 export AH_MANIFEST_WITNESS="$WORK/adb/auto_hotspot.manifest.expected"
+export AH_MANIFEST_BASELINE="$WORK/adb/auto_hotspot.manifest.baseline"
+export AH_STATE_DIR="$WORK/tmp/ah_state"
 export AH_GUARD_LEGACY="$WORK/tmp/ah_state/manifest.expected"
 export AH_GUARD_ALERT="$WORK/alert/auto_hotspot.integrity.alert"
 mkdir -p "$WORK/adb" "$WORK/tmp/ah_state"
 # 注意：$WORK/alert 故意先不建 —— 验证 alert 父目录由守卫自己 mkdir -p。
+BASE="$AH_MANIFEST_BASELINE"
+SBASE="$AH_STATE_DIR/manifest.baseline"
 
 _digest() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 _set_ext() { printf '%s\n' "$1" > "$AH_MANIFEST_WITNESS"; }
 _set_legacy() { printf '%s\n' "$1" > "$AH_GUARD_LEGACY"; }
+_set_base() { printf 'baseline=1 buildId=guard-test ts=1\n' > "$BASE"; }
+_rm_base() { rm -f "$BASE" "$SBASE"; }
 _rm_alert() { rm -f "$AH_GUARD_ALERT"; }
 _alert_lines() {
   if [ -f "$AH_GUARD_ALERT" ]; then wc -l < "$AH_GUARD_ALERT" | tr -d ' '; else echo 0; fi
@@ -81,14 +87,21 @@ GT=$(cat "$GUARD")
 t_contains 'AH_GUARD_MOD:-/data/adb/modules/auto_hotspot' "$GT" "默认模块目录 /data/adb/modules/auto_hotspot"
 t_contains 'AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected' "$GT" "默认外部 witness /data/adb/auto_hotspot.manifest.expected"
 t_contains 'AH_GUARD_ALERT:-/data/adb/auto_hotspot.integrity.alert' "$GT" "默认 alert /data/adb/auto_hotspot.integrity.alert"
+t_contains 'AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline' "$GT" "默认 external 基线标记 /data/adb/auto_hotspot.manifest.baseline"
+t_contains 'manifest.baseline' "$GT" "守卫识别 state 镜像基线标记 manifest.baseline"
+t_contains 'exit 1' "$GT" "守卫具备 fail-closed 非 0 退出路径"
 t_contains '/data/local/tmp/ah_state' "$GT" "默认 legacy witness 在 /data/local/tmp/ah_state"
 t_contains 'log -t ah-integrity' "$GT" "logcat tag: ah-integrity"
 t_contains 'manifest.sha256' "$GT" "守卫校验 manifest.sha256 自身摘要"
 t_contains 'AH_SERVICE_D:-/data/adb/service.d' "$(cat "$ROOT/customize.sh")" "customize 默认把守卫装到 /data/adb/service.d"
 t_contains 'conf/service.d/99-auto-hotspot-integrity.sh' "$(cat "$ROOT/customize.sh")" "customize 从 conf/service.d 模板安装守卫"
 t_contains '/data/adb/auto_hotspot.manifest.expected' "$(cat "$ROOT/customize.sh")" "customize 默认写 /data/adb external witness"
+t_contains 'AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline' "$(cat "$ROOT/customize.sh")" "customize 默认写 /data/adb external 基线标记"
+t_contains 'manifest.baseline' "$(cat "$ROOT/customize.sh")" "customize 写 state 镜像基线标记"
 t_contains '99-auto-hotspot-integrity.sh' "$(cat "$ROOT/uninstall.sh")" "uninstall 清理 service.d 守卫"
 t_contains '/data/adb/auto_hotspot.manifest.expected' "$(cat "$ROOT/uninstall.sh")" "uninstall 清理 external witness"
+t_contains 'AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline' "$(cat "$ROOT/uninstall.sh")" "uninstall 清理 external 基线标记"
+t_contains 'manifest.baseline' "$(cat "$ROOT/uninstall.sh")" "uninstall 清理 state 镜像基线标记"
 t_contains '/data/adb/auto_hotspot.integrity.alert' "$(cat "$ROOT/uninstall.sh")" "uninstall 清理 alert"
 t_contains '--cleanup-release-files' "$(cat "$ROOT/uninstall.sh")" "uninstall 提供 --cleanup-release-files 清理模式（测试/手工）"
 
@@ -115,12 +128,12 @@ printf '%s\n' "$DIG" > "$ST2/manifest.expected"
 ( AH_GUARD_LEGACY= AH_STATE_DIR="$ST2" "$SELF_SH" "$GUARD_RUN" >/dev/null 2>&1 )
 t_zero $? "未设 AH_GUARD_LEGACY 时使用 AH_STATE_DIR/manifest.expected"
 
-# ---- manifest 缺失：manifest_missing（仍 exit 0、写 alert、不动 witness）----
+# ---- manifest 缺失：manifest_missing（exit 1、写 alert、不动 witness；KernelSU 忽略退出码不阻塞开机）----
 _rm_alert
 _set_ext "$DIG"
 mv "$MOD/manifest.sha256" "$WORK/manifest.bak"
 _run_guard
-t_zero "$G_RC" "manifest 缺失时守卫仍退出 0（不阻塞开机）"
+t_nonzero "$G_RC" "manifest 缺失时守卫 exit 1（fail-closed；不阻塞开机）"
 t_file "$AH_GUARD_ALERT" "manifest 缺失写 alert（自动建 alert 父目录）"
 t_eq "$(_alert_lines)" "1" "manifest 缺失写 1 行 alert"
 ALINE=$(cat "$AH_GUARD_ALERT" 2>/dev/null)
@@ -136,21 +149,40 @@ esac
 t_eq "$(cat "$AH_MANIFEST_WITNESS")" "$DIG" "manifest 缺失不改 external witness"
 mv "$WORK/manifest.bak" "$MOD/manifest.sha256"
 
-# ---- witness 缺失（external + legacy 都没有）：witness_missing ----
+# ---- witness 缺失（external + legacy 都没有）+ 无基线标记：旧安装兼容路径 -> alert、exit 0 ----
 _rm_alert
 rm -f "$AH_MANIFEST_WITNESS" "$AH_GUARD_LEGACY"
 _run_guard
-t_zero "$G_RC" "witness 缺失时守卫仍退出 0"
+t_zero "$G_RC" "无基线标记的 witness 缺失：守卫仍退出 0（旧安装/升级兼容）"
 t_eq "$(_alert_lines)" "1" "witness 缺失写 1 行 alert"
 t_contains "reason=witness_missing" "$(cat "$AH_GUARD_ALERT" 2>/dev/null)" "alert 标明 witness_missing"
 t_contains "witness=none" "$(cat "$AH_GUARD_ALERT" 2>/dev/null)" "witness 缺失时 witness=none"
+t_contains "baseline=0" "$(cat "$AH_GUARD_ALERT" 2>/dev/null)" "无基线标记时 alert baseline=0"
+
+# ---- 已建立基线但 witness 缺失：fail-closed exit 1 + alert ----
+_set_base
+_rm_alert
+_run_guard
+t_nonzero "$G_RC" "有基线标记而 witness 缺失时守卫 exit 1（fail-closed）"
+t_eq "$(_alert_lines)" "1" "有基线标记的 witness_missing 写 1 行 alert"
+t_contains "reason=witness_missing" "$(cat "$AH_GUARD_ALERT" 2>/dev/null)" "有基线标记时 alert 仍标明 witness_missing"
+t_contains "baseline=1" "$(cat "$AH_GUARD_ALERT" 2>/dev/null)" "有基线标记时 alert 带 baseline=1"
+
+# ---- 仅 state 镜像基线标记（external marker 缺失）：同样算已建立基线 -> exit 1 ----
+rm -f "$BASE"
+printf 'baseline=1 buildId=guard-test ts=1\n' > "$SBASE"
+_rm_alert
+_run_guard
+t_nonzero "$G_RC" "仅 state 镜像基线标记时 witness_missing 仍 exit 1"
+_rm_alert
+_set_base
 
 # ---- external 不符（即使 legacy 正确也不回退）：manifest_mismatch ----
 _rm_alert
 _set_ext "0000deadbeef"
 _set_legacy "$DIG"
 _run_guard
-t_zero "$G_RC" "摘要不符时守卫仍退出 0"
+t_nonzero "$G_RC" "摘要不符时守卫 exit 1（fail-closed）"
 t_eq "$(_alert_lines)" "1" "摘要不符写 1 行 alert"
 ALINE=$(cat "$AH_GUARD_ALERT" 2>/dev/null)
 t_contains "reason=manifest_mismatch" "$ALINE" "alert 标明 manifest_mismatch"
@@ -178,7 +210,7 @@ _rm_alert
 rm -f "$AH_MANIFEST_WITNESS"
 _set_legacy "dddddddd"
 _run_guard
-t_zero "$G_RC" "仅 legacy 不符时守卫仍退出 0"
+t_nonzero "$G_RC" "仅 legacy 不符时守卫 exit 1（fail-closed）"
 ALINE=$(cat "$AH_GUARD_ALERT" 2>/dev/null)
 t_contains "reason=manifest_mismatch" "$ALINE" "仅 legacy 不符 → manifest_mismatch"
 t_contains "witness=legacy" "$ALINE" "仅 legacy 时 alert 标 witness=legacy"
@@ -196,6 +228,18 @@ printf '%s\n' "$MD5DIG" > "$AH_MANIFEST_WITNESS"
 t_zero $? "32 位 md5 witness 时守卫退出 0"
 t_eq "$(_alert_lines)" "0" "md5 witness 匹配时无 alert（md5sum 回退）"
 
+# ---- 损坏 witness（64 位垃圾摘要，external 优先）：manifest_mismatch + exit 1，不覆盖 ----
+_rm_alert
+_set_ext "0000000000000000000000000000000000000000000000000000000000000000"
+_set_legacy "$DIG"
+_run_guard
+t_nonzero "$G_RC" "损坏的 64 位 witness 时守卫 exit 1"
+ALINE=$(cat "$AH_GUARD_ALERT" 2>/dev/null)
+t_contains "reason=manifest_mismatch" "$ALINE" "损坏 witness → manifest_mismatch"
+t_contains "expected=0000000000000000000000000000000000000000000000000000000000000000" "$ALINE" "alert 带损坏的 expected"
+t_eq "$(cat "$AH_MANIFEST_WITNESS")" "0000000000000000000000000000000000000000000000000000000000000000" "损坏 witness 不被覆盖"
+_set_ext "$DIG"
+
 # ---- 守卫不修改模块文件：仍只有 3 个文件，manifest 摘要未变 ----
 t_eq "$(find "$MOD" -type f | wc -l | tr -d ' ')" "3" "守卫不新增模块文件（仍 3 个）"
 t_eq "$(_digest "$MOD/manifest.sha256")" "$DIG" "守卫不改模块 manifest 内容"
@@ -206,22 +250,27 @@ t_eq "$(_digest "$MOD/manifest.sha256")" "$DIG" "守卫不改模块 manifest 内
 UN="$WORK/uninstall"
 mkdir -p "$UN/adb/service.d" "$UN/state"
 printf 'external witness\n' > "$UN/adb/auto_hotspot.manifest.expected"
+printf 'baseline=1 buildId=uninstall-test ts=1\n' > "$UN/adb/auto_hotspot.manifest.baseline"
 printf 'alert line\n' > "$UN/adb/auto_hotspot.integrity.alert"
 cp "$GUARD" "$UN/adb/service.d/99-auto-hotspot-integrity.sh"
 printf '#!/system/bin/sh\necho other boot script\n' > "$UN/adb/service.d/tunshare-boot.sh"
 printf 'unrelated\n' > "$UN/adb/auto_hotspot.other"
 printf 'legacy witness\n' > "$UN/state/manifest.expected"
+printf 'baseline=1 buildId=uninstall-test ts=1\n' > "$UN/state/manifest.baseline"
 printf '{"v":1}\n' > "$UN/state/other.json"
 
 ( AH_MANIFEST_WITNESS="$UN/adb/auto_hotspot.manifest.expected" \
+  AH_MANIFEST_BASELINE="$UN/adb/auto_hotspot.manifest.baseline" \
   AH_GUARD_ALERT="$UN/adb/auto_hotspot.integrity.alert" \
   AH_SERVICE_D="$UN/adb/service.d" AH_STATE_DIR="$UN/state" \
   "$SELF_SH" "$ROOT/uninstall.sh" --cleanup-release-files > "$WORK/u.out" 2>&1 )
 t_zero $? "uninstall.sh --cleanup-release-files 退出 0"
 t_eq "$([ -e "$UN/adb/auto_hotspot.manifest.expected" ] && echo exists || echo gone)" "gone" "卸载删除 external witness"
+t_eq "$([ -e "$UN/adb/auto_hotspot.manifest.baseline" ] && echo exists || echo gone)" "gone" "卸载删除 external 基线标记"
 t_eq "$([ -e "$UN/adb/auto_hotspot.integrity.alert" ] && echo exists || echo gone)" "gone" "卸载删除 alert"
 t_eq "$([ -e "$UN/adb/service.d/99-auto-hotspot-integrity.sh" ] && echo exists || echo gone)" "gone" "卸载删除 service.d 守卫"
 t_eq "$([ -e "$UN/state/manifest.expected" ] && echo exists || echo gone)" "gone" "卸载删除 legacy witness"
+t_eq "$([ -e "$UN/state/manifest.baseline" ] && echo exists || echo gone)" "gone" "卸载删除 state 镜像基线标记"
 t_file "$UN/adb/service.d/tunshare-boot.sh" "不删 service.d 其它脚本（如 tunshare-boot.sh）"
 t_file "$UN/adb/auto_hotspot.other" "不删 /data/adb 其它文件"
 t_file "$UN/state/other.json" "不删 state 其它文件"
@@ -232,12 +281,15 @@ mkdir -p "$UN2/service.d"
 printf '#!/system/bin/sh\necho not ours\n' > "$UN2/service.d/99-auto-hotspot-integrity.sh"
 printf 'w\n' > "$UN2/ext.expected"
 printf 'a\n' > "$UN2/alert"
+printf 'b\n' > "$UN2/base.expected"
 ( AH_MANIFEST_WITNESS="$UN2/ext.expected" AH_GUARD_ALERT="$UN2/alert" \
+  AH_MANIFEST_BASELINE="$UN2/base.expected" \
   AH_SERVICE_D="$UN2/service.d" AH_STATE_DIR="$UN2/state" \
   "$SELF_SH" "$ROOT/uninstall.sh" --cleanup-release-files >/dev/null 2>&1 )
 t_zero $? "uninstall 清理模式（同名非本模块文件）退出 0"
 t_file "$UN2/service.d/99-auto-hotspot-integrity.sh" "不删不像本模块模板的同名守卫文件"
 t_eq "$([ -e "$UN2/ext.expected" ] && echo exists || echo gone)" "gone" "仍删 external witness（同名非模板场景）"
+t_eq "$([ -e "$UN2/base.expected" ] && echo exists || echo gone)" "gone" "仍删 external 基线标记（同名非模板场景）"
 t_eq "$([ -e "$UN2/alert" ] && echo exists || echo gone)" "gone" "仍删 alert（同名非模板场景）"
 
 t_summary

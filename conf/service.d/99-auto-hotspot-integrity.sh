@@ -14,15 +14,30 @@
 #   - 模块 manifest 缺失 -> manifest_missing
 #   - 摘要不一致         -> manifest_mismatch
 #   - 一致              -> 静默退出 0（不写 alert；历史告警保留，不清空）
+#
+# 1.94 fail-closed（docs/53-witness-hardening.md）：
+#   - 退出码：manifest_missing / manifest_mismatch / hasher_missing / “已建立过基线但
+#     witness 缺失” -> exit 1；无基线标记的 witness_missing（旧安装/升级迁移路径）-> 仍写
+#     alert、exit 0。KernelSU service.d 属 late_start 非阻塞阶段（与启动并行），exit≠0 预期
+#     不阻塞开机；退出码供调用方/测试/人工识别（未真机实测，见 docs/53 §6）。
+#   - 基线标记（任一非空即视为“已建立过基线”）：
+#       external ${AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline}
+#       state 镜像 ${AH_STATE_DIR:-/data/local/tmp/ah_state}/manifest.baseline
+#     customize.sh / manifest.sh bootstrap / verify 通过时写入；uninstall.sh 清理。
+#     没有标记 + 双 witness 缺失 = 旧版本升级/尚未安装期建立基线的兼容路径（只告警）。
+#     标记只是“基线建立过”的旗标，不是秘密/签名，不防同机 root（root 可把 marker+witness 一起删）。
+#
 # 告警：一行带时间戳的记录追加到 $ALERT（默认 /data/adb/auto_hotspot.integrity.alert），
 #   并尽量 log -t ah-integrity。告警/日志/目录创建失败全部忽略；永不修改模块文件、
-#   不杀进程、不阻塞开机，任何情况下 exit 0。
+#   不杀进程、不阻塞开机。
 #
 # 环境覆盖（测试/排障用，避免碰 /data/adb）：
-#   AH_GUARD_MOD=模块目录        默认 /data/adb/modules/auto_hotspot
+#   AH_GUARD_MOD=模块目录            默认 /data/adb/modules/auto_hotspot
 #   AH_MANIFEST_WITNESS=外部 witness  默认 /data/adb/auto_hotspot.manifest.expected
+#   AH_MANIFEST_BASELINE=外部基线标记 默认 /data/adb/auto_hotspot.manifest.baseline
 #   AH_GUARD_LEGACY=legacy witness    未设时用 ${AH_STATE_DIR:-/data/local/tmp/ah_state}/manifest.expected
-#   AH_GUARD_ALERT=告警文件       默认 /data/adb/auto_hotspot.integrity.alert
+#   AH_GUARD_ALERT=告警文件           默认 /data/adb/auto_hotspot.integrity.alert
+#   AH_STATE_DIR=state 目录           默认 /data/local/tmp/ah_state（也用于基线标记 state 镜像）
 
 MOD=${AH_GUARD_MOD:-/data/adb/modules/auto_hotspot}
 EXT=${AH_MANIFEST_WITNESS:-/data/adb/auto_hotspot.manifest.expected}
@@ -31,12 +46,22 @@ if [ -n "${AH_GUARD_LEGACY:-}" ]; then
 else
   LEGACY=${AH_STATE_DIR:-/data/local/tmp/ah_state}/manifest.expected
 fi
+BASE=${AH_MANIFEST_BASELINE:-/data/adb/auto_hotspot.manifest.baseline}
+if [ -n "${AH_STATE_DIR:-}" ]; then
+  BASE_LEGACY=$AH_STATE_DIR/manifest.baseline
+elif [ -n "${AH_GUARD_LEGACY:-}" ]; then
+  BASE_LEGACY=${AH_GUARD_LEGACY%/*}/manifest.baseline
+else
+  BASE_LEGACY=/data/local/tmp/ah_state/manifest.baseline
+fi
 ALERT=${AH_GUARD_ALERT:-/data/adb/auto_hotspot.integrity.alert}
 MANIFEST=$MOD/manifest.sha256
 
 WSRC=none
 EXPECTED=""
 ACTUAL=""
+BASELINE=0
+if [ -s "$BASE" ] || [ -s "$BASE_LEGACY" ]; then BASELINE=1; fi
 
 # 只追加告警 + 尽量写 logcat；不返回失败，告警写不进去也不影响退出码。
 _ah_alert() {
@@ -44,7 +69,7 @@ _ah_alert() {
   _ats=$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)
   [ -n "$_ats" ] || _ats=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
   [ -n "$_ats" ] || _ats=unknown-time
-  _aline="$_ats ah-integrity reason=$_ar mod=$MOD witness=$WSRC expected=${EXPECTED:--} actual=${ACTUAL:--}"
+  _aline="$_ats ah-integrity reason=$_ar mod=$MOD witness=$WSRC expected=${EXPECTED:--} actual=${ACTUAL:--} baseline=$BASELINE"
   _adir=${ALERT%/*}
   [ "$_adir" = "$ALERT" ] && _adir=.
   [ -d "$_adir" ] || mkdir -p "$_adir" 2>/dev/null
@@ -67,13 +92,15 @@ if [ -z "$EXPECTED" ] && [ -s "$LEGACY" ]; then
 fi
 if [ -z "$EXPECTED" ]; then
   _ah_alert witness_missing
+  # 只有“已建立过基线”才 fail-closed；无标记的旧安装/升级路径保持 exit 0（仍留 alert）。
+  if [ "$BASELINE" = "1" ]; then exit 1; fi
   exit 0
 fi
 
 # ---- 2) 模块 manifest.sha256 是否还在 ----
 if [ ! -f "$MANIFEST" ]; then
   _ah_alert manifest_missing
-  exit 0
+  exit 1
 fi
 
 # ---- 3) 选哈希命令：期望是 32 位 md5 摘要就用 md5sum，否则 sha256sum 优先、md5sum 兜底 ----
@@ -89,7 +116,7 @@ else
 fi
 if [ -z "$HASHER" ]; then
   _ah_alert hasher_missing
-  exit 0
+  exit 1
 fi
 
 ACTUAL=$("$HASHER" "$MANIFEST" 2>/dev/null)
@@ -101,4 +128,4 @@ if [ -n "$ACTUAL" ] && [ "$ACTUAL" = "$EXPECTED" ]; then
 fi
 
 _ah_alert manifest_mismatch
-exit 0
+exit 1
