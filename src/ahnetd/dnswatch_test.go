@@ -349,7 +349,7 @@ func TestTetherGuard(t *testing.T) {
 	_ = netDir
 }
 
-// 1.87：S-hang 突发（3 次/5 分钟）→ 写 dns.force_fb 切直连 223.5.5.5；已生效不重复写；TTL 过期后可再写。
+// 1.87/1.89：S-hang 突发（1.89 起 2 次/5 分钟）→ 写 dns.force_fb 切直连 223.5.5.5；已生效不重复写；TTL 过期后可再写。
 func TestSHangBurstEscalation(t *testing.T) {
 	cfg, netDir, stateDir, procRoot := watchTestCfg(t)
 	cfg.qBytes = 512
@@ -387,16 +387,12 @@ func TestSHangBurstEscalation(t *testing.T) {
 	if fileExists(cfg.forceFb) {
 		t.Fatal("force_fb must not be written on first S-hang")
 	}
-	run(1100) // #2
-	if spawns != 2 || fileExists(cfg.forceFb) {
-		t.Fatalf("after #2 spawns=%d forceFb=%v", spawns, fileExists(cfg.forceFb))
+	run(1100) // #2 @1108 → 1.89 阈值 2 → expiry 1228
+	if spawns != 2 {
+		t.Fatalf("after #2 spawns=%d", spawns)
 	}
-	run(1200) // #3 @1208 → expiry 1328
-	if spawns != 3 {
-		t.Fatalf("after #3 spawns=%d", spawns)
-	}
-	if got := readHeartbeatEpoch(cfg.forceFb); got != 1328 {
-		t.Fatalf("force_fb expiry = %d want 1328", got)
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1228 {
+		t.Fatalf("force_fb expiry = %d want 1228", got)
 	}
 	if burstLogs() != 1 {
 		t.Fatalf("burst logs = %d want 1: %v", burstLogs(), logs)
@@ -404,7 +400,7 @@ func TestSHangBurstEscalation(t *testing.T) {
 	foundBurst := false
 	foundBurstLog := false
 	for _, m := range logs {
-		if strings.Contains(m, "S-hang burst (3 in 300s) → upstream failover to 223.5.5.5 for 120s") {
+		if strings.Contains(m, "S-hang burst (2 in 300s) → upstream failover to 223.5.5.5 for 120s") {
 			foundBurstLog = true
 		}
 	}
@@ -421,19 +417,19 @@ func TestSHangBurstEscalation(t *testing.T) {
 	if !foundBurst {
 		t.Fatal("missing dns_upstream_fallback shang_burst event")
 	}
-	run(1250) // #4 @1258: force_fb 1328 still valid → no rewrite
-	if got := readHeartbeatEpoch(cfg.forceFb); got != 1328 || burstLogs() != 1 {
+	run(1200) // #3 @1208: force_fb 1228 still valid → no rewrite
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1228 || burstLogs() != 1 {
 		t.Fatalf("valid force_fb should not be rewritten: expiry=%d burstLogs=%d", got, burstLogs())
 	}
-	run(1400) // #5 @1408: TTL expired → rewrite 1528
-	if got := readHeartbeatEpoch(cfg.forceFb); got != 1528 {
-		t.Fatalf("force_fb after TTL = %d want 1528", got)
+	run(1350) // #4 @1358: TTL expired → rewrite 1478
+	if got := readHeartbeatEpoch(cfg.forceFb); got != 1478 {
+		t.Fatalf("force_fb after TTL = %d want 1478", got)
 	}
 	if burstLogs() != 2 {
 		t.Fatalf("burst logs after re-escalation = %d want 2", burstLogs())
 	}
 	for _, ts := range rt.sHang {
-		if ts < 1408-dnsWatchSHangBurstWindow {
+		if ts < 1358-dnsWatchSHangBurstWindow {
 			t.Fatalf("sHang window not pruned: %v", rt.sHang)
 		}
 	}

@@ -47,8 +47,10 @@ const (
 	dnsWatchHeartbeatFresh = 3
 	dnsWatchDefaultTickMS  = 250
 	// 1.87：S-hang 突发升级（3 次/5 分钟内 → 写 dns.force_fb 120s，切 223.5.5.5 直连上游）。
+	// 1.89：docs/42 lab 证实 strict-order 慢主上游可让 1s 探针连续失败；阈值下调为 2 次/5 分钟，
+	//       首对 23:10:25/23:13:40 就会升级（原阈值 3 次要等到 23:17:09，晚 ~3.5 分钟）。
 	dnsWatchSHangBurstWindow = 300
-	dnsWatchSHangBurstCount  = 3
+	dnsWatchSHangBurstCount  = 2
 	dnsWatchFallbackTTL      = 120
 	dnsWatchTetherLogMessage = "⚠ dnsstop-watch: system dns_tether reappeared → dhcpdns ensure (write DHCP DNS then stop)"
 )
@@ -468,7 +470,7 @@ func (w *dnsWatch) writeHeartbeat(now int64) {
 	_ = writeFileAtomic(w.cfg.heartbeat, []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
 }
 
-// noteSHangBurst 在 S-hang 触发成功时记录窗口；≥3 次/300s 且无有效 force_fb 时写 dns.force_fb（120s）。
+// noteSHangBurst 在 S-hang 触发成功时记录窗口；≥2 次/300s（1.89 下调）且无有效 force_fb 时写 dns.force_fb（120s）。
 // 目的（docs/40）：23:10–23:33 的 S-hang 突发里反复重启同一慢主上游；升级到直连 223.5.5.5 让 dnsmasq
 // 脱离“strict-order 等慢主上游 → Recv-Q 堆积 → 重启 → 再等”循环。只由 Go 看门狗执行（shell 兜底只重启）。
 func (w *dnsWatch) noteSHangBurst(rt *dnsWatchRuntime, now int64) {
