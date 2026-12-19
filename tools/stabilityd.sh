@@ -383,8 +383,39 @@ cell_cpu_request() {
 
 # ---------------- VPN 健康探测 ----------------
 # 写 HEALTH_STATE/HEALTH_CODE/HEALTH_WHY/HEALTH_TS/FAILS/OKS；不做事件/落盘（主循环统一做）。
+# 1.92（阶段 2c）：HTTP 2-URL 探测执行优先 Go `ah-netd vpnprobe`（GET + 2xx/3xx/401/403/404 判定），
+# 不可执行（126/127）/出错/输出不合法时回落旧 curl 循环（VPN_PROBE_GO=0 强制 curl）。
+# **状态机仍在 shell**：FAILS/OKS/EDGE_OKS/HEALTH_STATE 变化、iface link 与 uid 路由检查都在 probe_vpn。
+# Go stdout 三行 KV：ok=1|0 / code=NNN（无 HTTP 响应=000）/ why=" <label>=<NNN> ..."；
+# Go exit 0 且 KV 合法即采用（ok=0 是有效探测失败，不再重复 curl，避免 2× 超时）。
+vpn_probe_http_go() {
+  # 调 ah-netd vpnprobe 并解析 stdout；rc=0 且 KV 合法 → 写 VPN_HTTP_OK/CODE/WHY 并返回 0；
+  # 其余（126/127 不可执行、非 0、超时、输出不合法）返回 1 → probe_vpn 回落旧 curl 循环。
+  local out rc k v ok code why
+  ok=""; code=""; why=""
+  out=$(timeout 10 "$MODDIR/bin/ah-netd" vpnprobe --timeout 3s 2>/dev/null); rc=$?
+  case "$rc" in
+    0) ;;
+    126|127) return 1 ;;  # 不可执行/找不到（旧 bin、非 Linux 等）→ 回落 curl
+    *) return 1 ;;        # Go 自身失败/超时 → 回落 curl
+  esac
+  while IFS='=' read -r k v; do
+    case "$k" in
+      ok) ok=$v ;;
+      code) code=$v ;;
+      why) why=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  case "$ok" in 0|1) ;; *) return 1 ;; esac
+  case "$code" in 000|[1-5][0-9][0-9]) ;; *) return 1 ;; esac
+  VPN_HTTP_OK=$ok; VPN_HTTP_CODE=$code; VPN_HTTP_WHY=$why
+  return 0
+}
+
 probe_vpn() {
-  local now code url why ok route probe_uid
+  local now code url why ok route probe_uid got
   now=$(date +%s)
   PROBE_TS=$now
   HEALTH_TS=$now
@@ -407,18 +438,26 @@ probe_vpn() {
     HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="route-only"; FAILS=0; OKS=0
     return 0
   fi
-  if ! command -v curl >/dev/null 2>&1; then
-    HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="no curl, route-only"; FAILS=0; OKS=0
-    return 0
+  ok=0; code=""; why=""; got=0
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${VPN_PROBE_GO:-1}" = "1" ]; then
+    if vpn_probe_http_go; then
+      ok=$VPN_HTTP_OK; code=$VPN_HTTP_CODE; why=$VPN_HTTP_WHY; got=1
+    fi
   fi
-  ok=0; code=""; why=""
-  for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
-    code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url" 2>/dev/null)
-    why="$why ${url##*/}=${code:-timeout}"
-    case "$code" in
-      2??|3??|401|403|404) ok=1; break ;;
-    esac
-  done
+  if [ "$got" = 0 ]; then
+    # 旧 curl 循环（回落路径，保持原语义）：Go 不可用/失败时才走到这里。
+    if ! command -v curl >/dev/null 2>&1; then
+      HEALTH_STATE=up; HEALTH_CODE=""; HEALTH_WHY="no curl, route-only"; FAILS=0; OKS=0
+      return 0
+    fi
+    for url in "https://www.gstatic.com/generate_204" "https://ipinfo.io/"; do
+      code=$(curl -4 -sS -o /dev/null -w '%{http_code}' --max-time 3 "$url" 2>/dev/null)
+      why="$why ${url##*/}=${code:-timeout}"
+      case "$code" in
+        2??|3??|401|403|404) ok=1; break ;;
+      esac
+    done
+  fi
   HEALTH_CODE=$code
   HEALTH_WHY=$why
   if [ "$ok" = "1" ]; then
@@ -493,14 +532,18 @@ $ip"*) return 0 ;; esac
 }
 
 dns_probe_once() { # $1=port, $2=extra dig args（可空）
-  local port="$1" extra="${2:-}" out rc tcpflag=""
+  local port="$1" extra="${2:-}" out rc tcpflag="" arch
   DNS_PROBE_RAW=""
   # 1.86（阶段 2b）：单次探测执行优先 Go `ah-netd dnsprobe`（UDP/TCP + A 记录解析，不依赖 dig）。
   # 输出语义同 dig +short：每行 A 记录；rc=0 有响应（可能无 A）；rc!=0 无响应/RCODE 错。
   # 不可执行（非 Linux/旧 bin，如本机离线测试）→ 回落 dig；DNS_PROBE_GO=0 可强制 dig。
   # 0.3s 复检 / 2-strike / force_fb / T 立即 / UDP 答错才试 TCP 等状态机仍在 shell 主循环。
+  # 1.92：仅 aarch64/arm64 才尝试 Go（CI Ubuntu x86_64 上 arm64 ELF 被 dash 当脚本解析会返回 rc=0/空输出，
+  # 不能靠 126/127 判断；不加 arch guard 会误把空输出当“答错”而不回落 dig，见 docs/49 集成记录）。
+  arch=$(uname -m 2>/dev/null || echo unknown)
+  case "$arch" in aarch64|arm64) ;; *) arch=other ;; esac
   [ "$extra" = "+tcp" ] && tcpflag="--tcp"
-  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${DNS_PROBE_GO:-1}" = "1" ]; then
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "$arch" != other ] && [ "${DNS_PROBE_GO:-1}" = "1" ]; then
     # shellcheck disable=SC2086
     out=$(timeout 2 "$MODDIR/bin/ah-netd" dnsprobe --server "$ALIAS" --port "$port" --name "$DNS_PROBE_NAME" --timeout 1s $tcpflag 2>/dev/null); rc=$?
     case "$rc" in

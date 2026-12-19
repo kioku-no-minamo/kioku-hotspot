@@ -1,0 +1,16 @@
+# clients.json —— writer: tools/clients.sh（客户端访问控制意图）
+# 由 tools/netctl.sh 按意图生成 AH_CLIENTS（v4+v6）/ AH_PAUSE / AH_PORTAL；
+# 缺文件 = netctl 不接管这些链（兼容旧版 clients.sh 直写 / 外部 owner）。
+# want: 1 = AH_CLIENTS（白名单/上限/踢人）生效；0 = 不装 AH_CLIENTS/AH_PORTAL（paused 仍可单独生效）
+# allowed/blocked/paused: 空格分隔、小写、去重后的 MAC 列表（由 clients.sh 计算并规范化）
+# portal_ip/portal_port: 受限页面 DNAT 目标；portal=0 时允许为空（portal_ip 可空）
+# subnet: AH_PAUSE 的“局域网例外”网段（a.b.c.0/24），空 = 不装 AH_PAUSE
+want bool
+iface str
+allowed str
+blocked str
+portal bool
+portal_ip ipv4
+portal_port uint
+paused str
+subnet str

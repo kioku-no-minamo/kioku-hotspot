@@ -18,6 +18,11 @@
 //     逻辑。ah-netd 没跑/被 --check 回退到 shell netwatch 时，shell 看门狗照常工作。
 //   - 开关：AH_DNS_WATCH=0 关闭 Go watchdog（不写心跳 → shell 兜底立即接管）。
 //
+// 1.92（docs/46）：S-hang/T 触发时（重启前）抓一份只读上下文，写入**新事件** dns_watch_context
+// 与日志 `⚠ dnsstop-watch: ctx ...`（pid/state/wchan/io/loadavg/MemAvailable/dns.log 大小/net.json）。
+// 不改 dns_stopped_watch 既有 detail，也不改 T 立即、claim 去重、S-hang 突发 force_fb 与 gating 逻辑；
+// 任何上下文读取失败只回退为 "-"（/proc/<pid>/io、wchan 在设备上可能不可读）。
+//
 // 测试：dnswatch_test.go 用 fake /proc、fake netDir 与注入的 now/spawn/ensure，不碰设备。
 // 设备验证由 lead 做（/proc/net/udp rx_queue 与 ss Recv-Q 的一致性已按设备实测格式：
 //
@@ -229,6 +234,156 @@ func readProcStateFrom(procRoot string, pid int) (string, bool) {
 		return "", false
 	}
 	return f[0], true
+}
+
+// dashIfEmpty 把上下文值压成单个 token（换行/空白→下划线）；空值输出 "-"，保证事件/日志单行可解析。
+func dashIfEmpty(s string) string {
+	if t := strings.Join(strings.Fields(s), "_"); t != "" {
+		return t
+	}
+	return "-"
+}
+
+// readProcWchanFrom 读 /proc/<pid>/wchan（fake/real procRoot）。缺失/空文件返回 false；
+// 内核可能给出 "0"（正在运行、未睡眠），保留原值。
+func readProcWchanFrom(procRoot string, pid int) (string, bool) {
+	if procRoot == "" || pid <= 0 {
+		return "", false
+	}
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "wchan"))
+	if err != nil {
+		return "", false
+	}
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return "", false
+	}
+	return f[0], true
+}
+
+// readProcIOFrom 读 /proc/<pid>/io 的 rchar/wchar/syscr/syscw（1.92 上下文用）。
+// 文件缺失、权限不足（Android 上可能 SELinux 拒绝）或值非十进制数字时容错跳过；调用方输出 "-"。
+func readProcIOFrom(procRoot string, pid int) map[string]string {
+	out := map[string]string{}
+	if procRoot == "" || pid <= 0 {
+		return out
+	}
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "io"))
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		switch k {
+		case "rchar", "wchar", "syscr", "syscw":
+			v = strings.TrimSpace(v)
+			if _, err := strconv.ParseUint(v, 10, 64); err == nil {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+// readLoadAvgFrom 读 /proc/loadavg 的 load1/load5/load15；缺失或格式异常返回 false。
+func readLoadAvgFrom(procRoot string) (string, string, string, bool) {
+	if procRoot == "" {
+		return "", "", "", false
+	}
+	b, err := os.ReadFile(filepath.Join(procRoot, "loadavg"))
+	if err != nil {
+		return "", "", "", false
+	}
+	f := strings.Fields(string(b))
+	if len(f) < 3 {
+		return "", "", "", false
+	}
+	for _, v := range f[:3] {
+		if _, err := strconv.ParseFloat(v, 64); err != nil {
+			return "", "", "", false
+		}
+	}
+	return f[0], f[1], f[2], true
+}
+
+// readMemAvailableFrom 读 /proc/meminfo 的 MemAvailable 行，返回 kB 数字串；缺失返回 false。
+func readMemAvailableFrom(procRoot string) (string, bool) {
+	if procRoot == "" {
+		return "", false
+	}
+	b, err := os.ReadFile(filepath.Join(procRoot, "meminfo"))
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, "MemAvailable:") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) >= 2 {
+			if _, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+				return f[1], true
+			}
+		}
+	}
+	return "", false
+}
+
+// fileSizeBytesString 返回文件大小（字节）的十进制串；缺失/目录/出错返回 false。
+func fileSizeBytesString(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return "", false
+	}
+	return strconv.FormatInt(st.Size(), 10), true
+}
+
+// dnsWatchNetContextKeys 是上下文从 stateDir/net.json 读取的字段（schema 见 conf/schema/net.schema）。
+var dnsWatchNetContextKeys = []string{"dns_probe", "dns_fails", "dns_up", "fail_open", "dns_failover", "vpn", "probe_ts"}
+
+// readNetWatchContextFrom 读 stateDir/net.json 的 dns_probe 等字段（只读；缺失/坏 JSON → 空 map）。
+// stabilityd 的 state_write 把这些字段都写成字符串；这里同时兼容数字/bool，统一成无引号字符串。
+func readNetWatchContextFrom(stateDir string) map[string]string {
+	out := map[string]string{}
+	if stateDir == "" {
+		return out
+	}
+	b, err := os.ReadFile(filepath.Join(stateDir, "net.json"))
+	if err != nil {
+		return out
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return out
+	}
+	for _, k := range dnsWatchNetContextKeys {
+		v, ok := m[k]
+		if !ok {
+			continue
+		}
+		switch t := v.(type) {
+		case string:
+			if s := strings.TrimSpace(t); s != "" {
+				out[k] = s
+			}
+		case float64:
+			out[k] = strconv.FormatFloat(t, 'f', -1, 64)
+		case bool:
+			if t {
+				out[k] = "1"
+			} else {
+				out[k] = "0"
+			}
+		}
+	}
+	return out
 }
 
 // parseUDPRecvQ 解析 /proc/net/udp 文本，返回本地端口为 port 的 socket 的 rx_queue 字节数。
@@ -513,6 +668,93 @@ func (w *dnsWatch) noteSHangBurst(rt *dnsWatchRuntime, now int64) {
 	w.appendEvent("dns_upstream_fallback", now, fmt.Sprintf("ttl=%d reason=shang_burst", w.cfg.fallbackTTL))
 }
 
+// dnsWatchContext 是一次 S-hang/T 触发时（重启前）的只读上下文快照。
+// 空字段在 detail() 中统一输出 "-"；字段顺序固定，便于 grep/awk 与测试。
+type dnsWatchContext struct {
+	pid         int
+	state       string
+	wchan       string
+	rchar       string
+	wchar       string
+	syscr       string
+	syscw       string
+	load1       string
+	load5       string
+	load15      string
+	memavail    string // /proc/meminfo MemAvailable，单位 kB
+	dnslog      string // netDir/dns.log 文件大小，单位字节
+	dnsProbe    string // stateDir/net.json 的 dns_probe
+	dnsFails    string
+	dnsUp       string
+	failOpen    string
+	dnsFailover string
+	vpn         string
+	probeTS     string
+}
+
+// detail 输出 dns_watch_context 的 detail（同时也是 ctx 日志行 `⚠ dnsstop-watch: ctx ` 之后的内容）。
+func (c dnsWatchContext) detail() string {
+	parts := []string{
+		fmt.Sprintf("pid=%d", c.pid),
+		"state=" + dashIfEmpty(c.state),
+		"wchan=" + dashIfEmpty(c.wchan),
+		"rchar=" + dashIfEmpty(c.rchar),
+		"wchar=" + dashIfEmpty(c.wchar),
+		"syscr=" + dashIfEmpty(c.syscr),
+		"syscw=" + dashIfEmpty(c.syscw),
+		"load1=" + dashIfEmpty(c.load1),
+		"load5=" + dashIfEmpty(c.load5),
+		"load15=" + dashIfEmpty(c.load15),
+		"memavail=" + dashIfEmpty(c.memavail),
+		"dnslog=" + dashIfEmpty(c.dnslog),
+		"dns_probe=" + dashIfEmpty(c.dnsProbe),
+		"dns_fails=" + dashIfEmpty(c.dnsFails),
+		"dns_up=" + dashIfEmpty(c.dnsUp),
+		"fail_open=" + dashIfEmpty(c.failOpen),
+		"dns_failover=" + dashIfEmpty(c.dnsFailover),
+		"vpn=" + dashIfEmpty(c.vpn),
+		"probe_ts=" + dashIfEmpty(c.probeTS),
+	}
+	return strings.Join(parts, " ")
+}
+
+// captureContext 在写 dns.watch_restart / spawn 重启前抓取一份上下文快照（只读 /proc 与状态文件）。
+// 任何字段读取失败都只留空（detail 输出 "-"），不会阻止/延迟触发语义。
+func (w *dnsWatch) captureContext(pid int) dnsWatchContext {
+	c := dnsWatchContext{pid: pid}
+	procRoot := w.cfg.procRoot
+	if pid > 0 && procRoot != "" {
+		if st, ok := readProcStateFrom(procRoot, pid); ok {
+			c.state = st
+		}
+		if wc, ok := readProcWchanFrom(procRoot, pid); ok {
+			c.wchan = wc
+		}
+		io := readProcIOFrom(procRoot, pid)
+		c.rchar, c.wchar, c.syscr, c.syscw = io["rchar"], io["wchar"], io["syscr"], io["syscw"]
+	}
+	if l1, l5, l15, ok := readLoadAvgFrom(procRoot); ok {
+		c.load1, c.load5, c.load15 = l1, l5, l15
+	}
+	if m, ok := readMemAvailableFrom(procRoot); ok {
+		c.memavail = m
+	}
+	if w.cfg.netDir != "" {
+		if sz, ok := fileSizeBytesString(filepath.Join(w.cfg.netDir, "dns.log")); ok {
+			c.dnslog = sz
+		}
+	}
+	net := readNetWatchContextFrom(w.cfg.stateDir)
+	c.dnsProbe = net["dns_probe"]
+	c.dnsFails = net["dns_fails"]
+	c.dnsUp = net["dns_up"]
+	c.failOpen = net["fail_open"]
+	c.dnsFailover = net["dns_failover"]
+	c.vpn = net["vpn"]
+	c.probeTS = net["probe_ts"]
+	return c
+}
+
 // trigger 与 shell dns_watch_trigger 等价：claim → (S-hang burst 升级) → 写 watch_restart → 日志 → 事件 → detached restart。
 func (w *dnsWatch) trigger(rt *dnsWatchRuntime, now int64, reason string) {
 	if !w.claim(now) {
@@ -523,9 +765,16 @@ func (w *dnsWatch) trigger(rt *dnsWatchRuntime, now int64, reason string) {
 		w.noteSHangBurst(rt, now)
 	}
 	pid := readDNSWatchPID(w.cfg.netDir)
+	// 1.92：重启前抓上下文（/proc/<pid>/stat+wchan+io、loadavg、MemAvailable、dns.log 大小、net.json）。
+	// 只读；失败字段为 "-"；不改变下面的触发/升级/重启顺序。
+	ctx := w.captureContext(pid)
 	w.writeWatchRest(now)
 	w.logWatch(fmt.Sprintf("⚠ dnsstop-watch: 5353 pid=%d %s → netmon dns restart (independent of main-loop probes)", pid, reason))
 	w.appendEvent("dns_stopped_watch", now, fmt.Sprintf("%s pid=%d", reason, pid))
+	// 新事件 dns_watch_context：与 dns_stopped_watch 同 ts（紧邻在它之后），便于按 ts 对齐；
+	// dns_stopped_watch 既有 detail 格式保持不变（旧测试/解析器不受影响）。
+	w.logWatch("⚠ dnsstop-watch: ctx " + ctx.detail())
+	w.appendEvent("dns_watch_context", now, ctx.detail())
 	w.spawnRestart()
 }
 

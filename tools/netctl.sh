@@ -23,9 +23,14 @@
 #   - 同一时刻只有一个 reconcile 在跑（flock；无 flock 时 mkdir 锁兜底）。
 #
 # 功能模块里 portfwd.sh / vipmap.sh 的规则已收进 netctl（portfwd.json / vip.json 意图；
-# 规则注释 ahctl-pfwd / ahctl-vip）。clients.sh 的 AH_CLIENTS/AH_PAUSE/AH_PORTAL 与
-# daemon/forceap 的 TERMUX_SSHD 仍是外部 owner，netctl 不会碰它们的链和规则；详见
-# docs/28-net-policy-ownership.md 的 ownership matrix。
+# 规则注释 ahctl-pfwd / ahctl-vip）。客户端访问控制也协议化：clients.sh 写
+# clients.json（白名单/暂停/门户意图），netctl 据此生成 AH_CLIENTS（v4+v6）/
+# AH_PAUSE / AH_PORTAL，并保证 FORWARD 头部顺序 AH_PAUSE → AH_CLIENTS → AHCTL_FWD、
+# PREROUTING 头部 AH_PORTAL → AHCTL_VIP_PRE → AHCTL_DNS → AHCTL_PFWD。
+# 注意：**clients.json 不存在时** netctl 完全沿用旧行为（不碰 AH_PAUSE/AH_CLIENTS/
+# AH_PORTAL，只把它们当锚点），以便兼容旧版 clients.sh / 滚动升级。
+# daemon/forceap 的 TERMUX_SSHD、local_network 路由与 diy.sh 的 AH_DIY_* 仍是外部
+# owner，netctl 不会碰；详见 docs/28-net-policy-ownership.md 与 docs/48。
 #
 # 用法：
 #   netctl.sh reconcile [--force]   # 让内核等于期望状态（幂等；默认 digest 未变且 5s 内验过就跳过）
@@ -91,6 +96,66 @@ nc_load_features() {
     NC_VIP_MAP=$(state_get "$AH_STATE_DIR/vip.json" mappings 2>/dev/null)
   fi
   [ "$NC_VIP_WANT" = "1" ] || NC_VIP_WANT=0
+}
+
+# 客户端管控意图（clients.json）：协议标记，clients.sh 用它判断 netctl 是否支持意图路径。
+# 缺文件 = 不接管 AH_CLIENTS/AH_PAUSE/AH_PORTAL（旧版直写/外部 owner，行为与 1.91 完全一致）。
+nc_clients_protocol=1
+
+nc_mac_list() { # 输入任意空白分隔 MAC → 小写、去重、保序的合法 MAC 列表
+  printf '%s\n' $1 | tr 'A-Z' 'a-z' | awk '
+    function okmac(s) { return s ~ /^([0-9a-f][0-9a-f]:){5}[0-9a-f][0-9a-f]$/ }
+    okmac($0) && !seen[$0]++ { printf "%s%s", (n++ ? " " : ""), $0 }'
+}
+
+nc_is_ipv4() {
+  case "$1" in ''|*[!0-9.]*) return 1 ;; esac
+  printf '%s\n' "$1" | awk -F. '
+    NF == 4 { ok = 1; for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]{1,3}$/ || $i + 0 > 255) ok = 0 }
+    END { exit (NF == 4 && ok) ? 0 : 1 }'
+}
+
+nc_is_cidr() {
+  local ip pfx
+  case "$1" in */*) ;; *) return 1 ;; esac
+  ip=${1%/*}; pfx=${1#*/}
+  nc_is_ipv4 "$ip" || return 1
+  case "$pfx" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 32 ] 2>/dev/null || return 1
+  return 0
+}
+
+nc_load_clients() {
+  NC_CL_FILE=0; NC_CL_WANT=0; NC_CL_IFACE=""
+  NC_CL_ALLOWED=""; NC_CL_BLOCKED=""; NC_CL_PAUSED=""
+  NC_CL_PORTAL=0; NC_CL_PORTAL_IP=""; NC_CL_PORTAL_PORT=8088; NC_CL_SUBNET=""
+  NC_CL_ACL=0; NC_CL_PAUSE=0
+  [ -f "$AH_STATE_DIR/clients.json" ] || return 0
+  NC_CL_FILE=1
+  NC_CL_WANT=$(state_get "$AH_STATE_DIR/clients.json" want 2>/dev/null)
+  NC_CL_IFACE=$(state_get "$AH_STATE_DIR/clients.json" iface 2>/dev/null)
+  NC_CL_ALLOWED=$(nc_mac_list "$(state_get "$AH_STATE_DIR/clients.json" allowed 2>/dev/null)")
+  NC_CL_BLOCKED=$(nc_mac_list "$(state_get "$AH_STATE_DIR/clients.json" blocked 2>/dev/null)")
+  NC_CL_PAUSED=$(nc_mac_list "$(state_get "$AH_STATE_DIR/clients.json" paused 2>/dev/null)")
+  NC_CL_PORTAL_IP=$(state_get "$AH_STATE_DIR/clients.json" portal_ip 2>/dev/null)
+  NC_CL_PORTAL_PORT=$(state_get "$AH_STATE_DIR/clients.json" portal_port 2>/dev/null)
+  NC_CL_SUBNET=$(state_get "$AH_STATE_DIR/clients.json" subnet 2>/dev/null)
+  [ "$NC_CL_WANT" = "1" ] || NC_CL_WANT=0
+  case "$NC_CL_IFACE" in ''|*[!A-Za-z0-9_.-]*) NC_CL_IFACE="" ;; esac
+  case "$NC_CL_PORTAL_PORT" in ''|*[!0-9]*) NC_CL_PORTAL_PORT=8088 ;; esac
+  if [ "$NC_CL_PORTAL_PORT" -lt 1 ] 2>/dev/null || [ "$NC_CL_PORTAL_PORT" -gt 65535 ] 2>/dev/null; then
+    NC_CL_PORTAL_PORT=8088
+  fi
+  [ "$NC_CL_WANT" = "1" ] && [ -n "$NC_CL_IFACE" ] && NC_CL_ACL=1
+  if [ -n "$NC_CL_PAUSED" ] && [ -n "$NC_CL_IFACE" ] && nc_is_cidr "$NC_CL_SUBNET"; then
+    NC_CL_PAUSE=1
+  fi
+  # portal 只有在 ACL 生效、确有 blocked 设备、目标 IP 合法时才建（与旧 clients.sh 相同）
+  if [ "$NC_CL_ACL" = "1" ] && [ "$(state_get "$AH_STATE_DIR/clients.json" portal 2>/dev/null)" = "1" ] \
+     && [ -n "$NC_CL_BLOCKED" ] && nc_is_ipv4 "$NC_CL_PORTAL_IP"; then
+    NC_CL_PORTAL=1
+  fi
+  return 0
 }
 
 nc_compute() {
@@ -191,6 +256,8 @@ nc_compute() {
 
   # ---- 功能组意图（端口转发 / VIP）----
   nc_load_features
+  # ---- 客户端管控意图（clients.json；缺文件 = 旧版外部 owner，保持原行为）----
+  nc_load_clients
 }
 
 # 功能组规则（portfwd + VIP）：只从意图 JSON 生成，注释 ahctl-pfwd / ahctl-vip。
@@ -235,10 +302,57 @@ nc_emit_feature_rules() {
   return 0
 }
 
+# 客户端管控规则（clients.json 存在时）：只从意图生成。
+# 规则形状必须与真实 `iptables -S` / `ip6tables -S` 的规范输出逐字一致（audit 是精确比较）：
+#   - MAC 为小写（xtables 1.8 的 xtables_print_mac 输出小写）；
+#   - `-p ... -m mac ... -m <proto> --dport ...`：核心字段 `-p` 在 matches 之前，
+#     matches 按添加顺序 mac → udp/tcp（与旧 clients.sh 的 `-m mac ... -p udp --dport` 存储顺序相同）；
+#   - AH_PAUSE 的 `! -d` 属于核心字段，在 matches 之前；
+#   - AH_PORTAL 用 `-p tcp -m mac ... -m tcp --dport 80 -j DNAT --to-destination IP:PORT`。
+# 调用方：nc_desired（nc_compute 已加载 NC_CL_*）。
+nc_emit_client_rules() {
+  [ "${NC_CL_FILE:-0}" = "1" ] || return 0
+  local m p
+  p=$NC_CL_PORTAL_PORT
+  if [ "$NC_CL_ACL" = "1" ]; then
+    for m in $NC_CL_ALLOWED; do
+      echo "CHAIN|4|filter|AH_CLIENTS|-m mac --mac-source $m -j RETURN"
+    done
+    if [ "$NC_CL_PORTAL" = "1" ]; then
+      for m in $NC_CL_BLOCKED; do
+        echo "CHAIN|4|filter|AH_CLIENTS|-p udp -m mac --mac-source $m -m udp --dport 67 -j RETURN"
+        echo "CHAIN|4|filter|AH_CLIENTS|-p udp -m mac --mac-source $m -m udp --dport 53 -j RETURN"
+        echo "CHAIN|4|filter|AH_CLIENTS|-p tcp -m mac --mac-source $m -m tcp --dport 53 -j RETURN"
+        echo "CHAIN|4|filter|AH_CLIENTS|-p tcp -m mac --mac-source $m -m tcp --dport $p -j RETURN"
+      done
+    fi
+    echo "CHAIN|4|filter|AH_CLIENTS|-j DROP"
+    # IPv6 镜像：被拒设备在 v6 上直接 DROP（不能 DNAT 到 v4 提示页）
+    for m in $NC_CL_ALLOWED; do
+      echo "CHAIN|6|filter|AH_CLIENTS|-m mac --mac-source $m -j RETURN"
+    done
+    echo "CHAIN|6|filter|AH_CLIENTS|-j DROP"
+  fi
+  if [ "$NC_CL_PAUSE" = "1" ]; then
+    for m in $NC_CL_PAUSED; do
+      echo "CHAIN|4|filter|AH_PAUSE|! -d $NC_CL_SUBNET -m mac --mac-source $m -j DROP"
+    done
+  fi
+  if [ "$NC_CL_PORTAL" = "1" ]; then
+    for m in $NC_CL_BLOCKED; do
+      echo "CHAIN|4|nat|AH_PORTAL|-p tcp -m mac --mac-source $m -m tcp --dport 80 -j DNAT --to-destination $NC_CL_PORTAL_IP:$p"
+    done
+  fi
+  return 0
+}
+
 nc_desired() {
   nc_compute
   local ifc net dohip
   local ipt_comment
+
+  # ⓪ 客户端管控（AH_CLIENTS/AH_PAUSE/AH_PORTAL）：clients.json 存在时由 netctl 生成
+  nc_emit_client_rules
 
   # ① 常驻：蜂窝 DNS 上游（5353 的 5354/223.5.5.5 fallback）走蜂窝表 12550 —— 只在这个表存在时
   if [ -n "$NC_CELL_ID" ]; then
@@ -407,10 +521,29 @@ nc_dump_file() { # fam table
 }
 nc_chains_for() {
   case "$1:$2" in
-    4:filter) echo "$NC_CHAINS_4_FILTER" ;;
-    4:nat)    echo "$NC_CHAINS_4_NAT" ;;
+    4:filter)
+      echo "$NC_CHAINS_4_FILTER"
+      # clients.json 存在时这些链归 netctl 管（只列当前应存在的；不在意图里的由 prune 清掉）
+      if [ "${NC_CL_FILE:-0}" = "1" ]; then
+        [ "${NC_CL_ACL:-0}" = "1" ] && echo "AH_CLIENTS"
+        [ "${NC_CL_PAUSE:-0}" = "1" ] && echo "AH_PAUSE"
+      fi ;;
+    4:nat)
+      echo "$NC_CHAINS_4_NAT"
+      [ "${NC_CL_FILE:-0}" = "1" ] && [ "${NC_CL_PORTAL:-0}" = "1" ] && echo "AH_PORTAL" ;;
     4:mangle) echo "$NC_CHAINS_4_MANGLE" ;;
-    6:filter) echo "$NC_CHAINS_6_FILTER" ;;
+    6:filter)
+      echo "$NC_CHAINS_6_FILTER"
+      [ "${NC_CL_FILE:-0}" = "1" ] && [ "${NC_CL_ACL:-0}" = "1" ] && echo "AH_CLIENTS" ;;
+  esac
+}
+nc_cl_chain_active() { # fam table chain（clients.json 存在时才可调用）
+  case "$1:$2:$3" in
+    4:filter:AH_CLIENTS) [ "${NC_CL_ACL:-0}" = "1" ] ;;
+    6:filter:AH_CLIENTS) [ "${NC_CL_ACL:-0}" = "1" ] ;;
+    4:filter:AH_PAUSE)   [ "${NC_CL_PAUSE:-0}" = "1" ] ;;
+    4:nat:AH_PORTAL)     [ "${NC_CL_PORTAL:-0}" = "1" ] ;;
+    *) return 1 ;;
   esac
 }
 nc_chain_exists() { # fam table chain  (uses snapshot)
@@ -438,7 +571,33 @@ nc_chain_desired() { # fam table chain < desired file
 # nat PREROUTING 顺序契约（VIP 必须先于 DNS，DNS 必须先于端口转发）：
 #   AHCTL_VIP_PRE(1) → AHCTL_DNS → AHCTL_PFWD
 # 1.78：AHCTL_DNS_TOP 已删除（旧版升级时由 nc_cleanup_legacy_dns_top / reconcile 自动清理）。
+# clients.json 存在时，客户端管控链也归 netctl 管，头部分布契约见 nc_hook_order：
+#   filter FORWARD:  [AH_PAUSE] [AH_CLIENTS] AHCTL_FWD
+#   filter INPUT:    [AH_CLIENTS]
+#   nat PREROUTING:  [AH_PORTAL] AHCTL_VIP_PRE AHCTL_DNS AHCTL_PFWD
+#   filter6 FORWARD: [AH_CLIENTS] AHCTL_FWD6
+#   filter6 INPUT:   [AH_CLIENTS]
 nc_hook_defs() {
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    # 只输出“当前意图需要存在”的客户端钩子；不再需要的由 nc_clients_prune_stale 清掉。
+    [ "${NC_CL_ACL:-0}" = "1" ] && echo "4|filter|INPUT|AH_CLIENTS||"
+    [ "${NC_CL_PAUSE:-0}" = "1" ] && echo "4|filter|FORWARD|AH_PAUSE||"
+    [ "${NC_CL_ACL:-0}" = "1" ] && echo "4|filter|FORWARD|AH_CLIENTS||"
+    echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
+    if [ "${NC_HAVE_IP6:-0}" = "1" ]; then
+      [ "${NC_CL_ACL:-0}" = "1" ] && echo "6|filter|INPUT|AH_CLIENTS||"
+      [ "${NC_CL_ACL:-0}" = "1" ] && echo "6|filter|FORWARD|AH_CLIENTS||"
+      echo "6|filter|FORWARD|AHCTL_FWD6|AH_PAUSE AH_CLIENTS|"
+    fi
+    [ "${NC_CL_PORTAL:-0}" = "1" ] && echo "4|nat|PREROUTING|AH_PORTAL||"
+    echo "4|nat|PREROUTING|AHCTL_VIP_PRE||"
+    echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_VIP_PRE"
+    echo "4|nat|PREROUTING|AHCTL_PFWD||@AHCTL_DNS"
+    echo "4|nat|OUTPUT|AHCTL_VIP_OUT||"
+    echo "4|nat|POSTROUTING|AHCTL_VIP_POST||"
+    echo "4|mangle|FORWARD|AHCTL_MANGLE||"
+    return 0
+  fi
   echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
   echo "4|nat|PREROUTING|AHCTL_VIP_PRE||"
   echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_VIP_PRE"
@@ -451,10 +610,107 @@ nc_hook_defs() {
   fi
 }
 
+# clients.json 模式下的头部顺序（空格分隔；缺省/未激活的链不出现）。
+# 返回 1 表示该 builtin 没有 netctl 管理的头部顺序约束（走旧版 anchors/after 逻辑）。
+nc_hook_order() { # fam table builtin
+  local o=""
+  [ "${NC_CL_FILE:-0}" = "1" ] || return 1
+  case "$1:$2:$3" in
+    4:filter:FORWARD)
+      [ "${NC_CL_PAUSE:-0}" = "1" ] && o="$o AH_PAUSE"
+      [ "${NC_CL_ACL:-0}" = "1" ] && o="$o AH_CLIENTS"
+      echo $o AHCTL_FWD; return 0 ;;
+    4:filter:INPUT)
+      [ "${NC_CL_ACL:-0}" = "1" ] || return 1
+      echo "AH_CLIENTS"; return 0 ;;
+    6:filter:FORWARD)
+      [ "${NC_HAVE_IP6:-0}" = "1" ] || return 1
+      [ "${NC_CL_ACL:-0}" = "1" ] && o="$o AH_CLIENTS"
+      echo $o AHCTL_FWD6; return 0 ;;
+    6:filter:INPUT)
+      [ "${NC_HAVE_IP6:-0}" = "1" ] && [ "${NC_CL_ACL:-0}" = "1" ] || return 1
+      echo "AH_CLIENTS"; return 0 ;;
+    4:nat:PREROUTING)
+      [ "${NC_CL_PORTAL:-0}" = "1" ] && o="$o AH_PORTAL"
+      echo $o AHCTL_VIP_PRE AHCTL_DNS AHCTL_PFWD; return 0 ;;
+  esac
+  return 1
+}
+
+# 完整前缀校验：builtin 的前 nw 条必须正好是顺序表（且每条只出现一次）。
+nc_order_state() { # fam table builtin "ordered chains"
+  local f; f=$(nc_dump_file "$1" "$2"); [ -f "$f" ] || { echo missing; return 0; }
+  awk -v b="$3" -v want="$4" -v ifc="${NC_CL_IFACE:-}" '
+    function isclient(t) { return t == "AH_CLIENTS" || t == "AH_PAUSE" || t == "AH_PORTAL" }
+    function okhook(i, k,   tg) {
+      tg = tgts[i]
+      if (tg != w[k]) return 0
+      if (isclient(tg)) {
+        if (ifc == "" || index(rules[i], "-i " ifc " ") == 0) return 0
+      }
+      return 1
+    }
+    BEGIN { nw = split(want, w, / /) }
+    $1 == "-A" && $2 == b {
+      idx++
+      tg = ""; for (i = 1; i <= NF; i++) if (($i == "-j" || $i == "-g") && i < NF) { tg = $(i + 1); break }
+      tgts[idx] = tg
+      r = $0; sub(/^-A [^ ]+ /, "", r); rules[idx] = r
+    }
+    END {
+      if (idx < nw) { print "fix"; exit }
+      for (i = 1; i <= nw; i++) if (!okhook(i, i)) { print "fix"; exit }
+      for (i = 1; i <= nw; i++) {
+        c = 0; for (j = 1; j <= idx; j++) if (tgts[j] == w[i]) c++
+        if (c != 1) { print "fix"; exit }
+      }
+      print "ok"
+    }' "$f"
+}
+
+# 单链成员校验（ensure 用）：只要求到本链为止的前缀正确；后面的链由各自 def 负责补齐，
+# 避免“后面的钩子还没装 → 前面的钩子被反复删插”。
+nc_order_member_state() { # fam table builtin target "ordered chains"
+  local f; f=$(nc_dump_file "$1" "$2"); [ -f "$f" ] || { echo missing; return 0; }
+  awk -v b="$3" -v target="$4" -v want="$5" -v ifc="${NC_CL_IFACE:-}" '
+    function isclient(t) { return t == "AH_CLIENTS" || t == "AH_PAUSE" || t == "AH_PORTAL" }
+    function okhook(i, k,   tg) {
+      tg = tgts[i]
+      if (tg != w[k]) return 0
+      if (isclient(tg)) {
+        if (ifc == "" || index(rules[i], "-i " ifc " ") == 0) return 0
+      }
+      return 1
+    }
+    BEGIN { nw = split(want, w, / /); k = 0; for (i = 1; i <= nw; i++) if (w[i] == target) k = i }
+    $1 == "-A" && $2 == b {
+      idx++
+      tg = ""; for (i = 1; i <= NF; i++) if (($i == "-j" || $i == "-g") && i < NF) { tg = $(i + 1); break }
+      tgts[idx] = tg
+      r = $0; sub(/^-A [^ ]+ /, "", r); rules[idx] = r
+    }
+    END {
+      if (k == 0 || idx < k) { print "fix"; exit }
+      for (i = 1; i <= k; i++) if (!okhook(i, i)) { print "fix"; exit }
+      for (i = 1; i <= k; i++) {
+        c = 0; for (j = 1; j <= idx; j++) if (tgts[j] == w[i]) c++
+        if (c != 1) { print "fix"; exit }
+      }
+      print "ok"
+    }' "$f"
+}
+
 # 分析某个 builtin 链里 netctl 钩子的位置；输出 "ok" 或者 "fix"
 # $1=fam $2=table $3=builtin $4=chain $5=anchors $6=after
 nc_hook_state() {
-  local f; f=$(nc_dump_file "$1" "$2"); [ -f "$f" ] || { echo missing; return 0; }
+  local f ord
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    ord=$(nc_hook_order "$1" "$2" "$3" 2>/dev/null)
+    case " $ord " in
+      *" $4 "*) nc_order_state "$1" "$2" "$3" "$ord"; return 0 ;;
+    esac
+  fi
+  f=$(nc_dump_file "$1" "$2"); [ -f "$f" ] || { echo missing; return 0; }
   awk -v b="$3" -v c="$4" -v anchors="$5" -v after="$6" '
     BEGIN { na = split(anchors, a, / /); for (i = 1; i <= na; i++) if (a[i] != "") isanchor[a[i]] = 1 }
     $1 == "-A" && $2 == b {
@@ -490,6 +746,18 @@ nc_hook_state() {
     }' "$f"
 }
 
+# ensure 用的单步状态：clients 模式按头部顺序逐链校验，否则与旧版 nc_hook_state 一致。
+nc_hook_member_state() { # fam table builtin chain anchors after
+  local ord
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    ord=$(nc_hook_order "$1" "$2" "$3" 2>/dev/null)
+    case " $ord " in
+      *" $4 "*) nc_order_member_state "$1" "$2" "$3" "$4" "$ord"; return 0 ;;
+    esac
+  fi
+  nc_hook_state "$1" "$2" "$3" "$4" "${5:-}" "${6:-}"
+}
+
 # 当前 builtin 里第 $4 个链的钩子规则（-A 之后的部分）
 nc_hook_rules() { # fam table builtin chain
   local f; f=$(nc_dump_file "$1" "$2"); [ -f "$f" ] || return 0
@@ -521,7 +789,7 @@ nc_anchor_pos() { # fam table builtin anchors
 
 # 确保钩子存在且顺序正确。只在我们自己的钩子缺失/错位时才动；稳态零开销。
 nc_ensure_hooks() {
-  local defs def fam table builtin chain anchors after st loop rule args pos
+  local defs def fam table builtin chain anchors after st loop rule args pos ord prev c hip
   defs=$(nc_hook_defs)
   printf '%s\n' "$defs" | while IFS='|' read -r fam table builtin chain anchors after; do
     [ -n "$chain" ] || continue
@@ -529,7 +797,7 @@ nc_ensure_hooks() {
     while [ "$loop" -lt 6 ]; do
       loop=$((loop + 1))
       # 用最新快照分析（fix 之后重新拉一次表）
-      st=$(nc_hook_state "$fam" "$table" "$builtin" "$chain" "$anchors" "$after")
+      st=$(nc_hook_member_state "$fam" "$table" "$builtin" "$chain" "$anchors" "$after")
       [ "$st" = "ok" ] && break
       # 先删掉该钩子的所有副本（重复 / 错位）
       while rule=$(nc_hook_rules "$fam" "$table" "$builtin" "$chain"); do
@@ -540,7 +808,22 @@ nc_ensure_hooks() {
         if [ -z "$(nc_hook_rules "$fam" "$table" "$builtin" "$chain")" ]; then break; fi
       done
       # 计算插入位置
-      if [ -n "$after" ]; then
+      ord=""
+      if [ "${NC_CL_FILE:-0}" = "1" ]; then
+        ord=$(nc_hook_order "$fam" "$table" "$builtin" 2>/dev/null)
+        case " $ord " in *" $chain "*) ;; *) ord="" ;; esac
+      fi
+      if [ -n "$ord" ]; then
+        # clients 模式：插到顺序表里前一个（当前已存在）钩子的后面；没有前驱则头部
+        prev=""
+        for c in $ord; do [ "$c" = "$chain" ] && break; prev="$c"; done
+        if [ -n "$prev" ]; then
+          pos=$(nc_hook_index "$fam" "$table" "$builtin" "$prev")
+          if [ -n "$pos" ] && [ "$pos" -gt 0 ] 2>/dev/null; then pos=$((pos + 1)); else pos=1; fi
+        else
+          pos=1
+        fi
+      elif [ -n "$after" ]; then
         case "$after" in
           @*)
             pos=$(nc_hook_index "$fam" "$table" "$builtin" "${after#@}")
@@ -554,9 +837,13 @@ nc_ensure_hooks() {
         pos=1
       fi
       [ -z "$pos" ] && pos=1
+      case "$chain" in
+        AH_CLIENTS|AH_PAUSE|AH_PORTAL) hip="-i $NC_CL_IFACE" ;;
+        *) hip="" ;;
+      esac
       case "$fam" in
-        6) $IPT6 -t "$table" -I "$builtin" "$pos" -j "$chain" 2>/dev/null ;;
-        *) $IPT -t "$table" -I "$builtin" "$pos" -j "$chain" 2>/dev/null ;;
+        6) $IPT6 -t "$table" -I "$builtin" "$pos" $hip -j "$chain" 2>/dev/null ;;
+        *) $IPT -t "$table" -I "$builtin" "$pos" $hip -j "$chain" 2>/dev/null ;;
       esac
       nc_refresh_builtin "$fam" "$table" "$builtin"
     done
@@ -682,6 +969,76 @@ nc_apply_routes() { # desired
   nc_log "· route table 2001: $(printf '%s' "$cur" | grep -c .) → $(printf '%s' "$des" | grep -c .)"
 }
 
+# ---------------- clients.json 接管：清 stale / 审计 ----------------
+# 删除某个 builtin 里所有指向 target 的跳转；有删到返回 0，否则返回 1。
+# 用 awk 读完整 `-S` 输出（不提前退出、不用 grep -q 管道），避免大表下的互等问题。
+nc_delete_hook_target() { # fam table builtin target
+  local ipt line n=0
+  case "$1" in 6) ipt="$IPT6" ;; *) ipt="$IPT" ;; esac
+  while line=$($ipt -t "$2" -S "$3" 2>/dev/null | awk -v tg="$4" '
+      $1 == "-A" {
+        t = ""; for (i = 1; i <= NF; i++) if (($i == "-j" || $i == "-g") && i < NF) { t = $(i + 1); break }
+        if (t == tg && !done) { done = 1; sub(/^-A /, ""); print }
+      }'); do
+    [ -n "$line" ] || break
+    $ipt -t "$2" -D $line 2>/dev/null || break
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ]
+}
+
+# clients.json 存在时，netctl 拥有 AH_CLIENTS(v4/v6)/AH_PAUSE/AH_PORTAL。
+# 清掉“意图里已不需要”的链/钩子；参数 all 用于 flush（不管意图，全清）。
+nc_clients_prune_stale() { # [all]
+  local mode="${1:-stale}" spec fam table chain bs b ipt changed=0
+  NC_CL_PRUNE_CHANGED=0
+  [ "${NC_CL_FILE:-0}" = "1" ] || return 0
+  for spec in "4:filter:AH_CLIENTS:INPUT FORWARD" "6:filter:AH_CLIENTS:INPUT FORWARD" \
+              "4:filter:AH_PAUSE:FORWARD" "4:nat:AH_PORTAL:PREROUTING"; do
+    fam=${spec%%:*}; spec=${spec#*:}
+    table=${spec%%:*}; spec=${spec#*:}
+    chain=${spec%%:*}; bs=${spec#*:}
+    if [ "$mode" != "all" ] && nc_cl_chain_active "$fam" "$table" "$chain"; then continue; fi
+    for b in $bs; do
+      if nc_delete_hook_target "$fam" "$table" "$b" "$chain"; then changed=1; fi
+    done
+    case "$fam" in 6) ipt="$IPT6" ;; *) ipt="$IPT" ;; esac
+    if $ipt -t "$table" -F "$chain" 2>/dev/null; then
+      changed=1
+      $ipt -t "$table" -X "$chain" 2>/dev/null
+    fi
+  done
+  NC_CL_PRUNE_CHANGED=$changed
+  return 0
+}
+
+# 只读审计：意图里未激活的客户端链/钩子若还在 → 报漂移（reconcile 会 prune）。
+nc_clients_stale_audit() {
+  local spec fam table chain bs b f line
+  [ "${NC_CL_FILE:-0}" = "1" ] || return 0
+  for spec in "4:filter:AH_CLIENTS:INPUT FORWARD" "6:filter:AH_CLIENTS:INPUT FORWARD" \
+              "4:filter:AH_PAUSE:FORWARD" "4:nat:AH_PORTAL:PREROUTING"; do
+    fam=${spec%%:*}; spec=${spec#*:}
+    table=${spec%%:*}; spec=${spec#*:}
+    chain=${spec%%:*}; bs=${spec#*:}
+    [ "$fam" = "6" ] && [ "${NC_HAVE_IP6:-0}" != "1" ] && continue
+    nc_cl_chain_active "$fam" "$table" "$chain" && continue
+    f=$(nc_dump_file "$fam" "$table")
+    for b in $bs; do
+      line=$(awk -v b="$b" -v c="$chain" '
+        $1 == "-A" && $2 == b {
+          t = ""; for (i = 1; i <= NF; i++) if (($i == "-j" || $i == "-g") && i < NF) { t = $(i + 1); break }
+          if (t == c && !done) { done = 1; print $0 }
+        }' "$f" 2>/dev/null)
+      [ -n "$line" ] && echo "DRIFT clients stale hook $fam/$table $b -> $chain: $line"
+    done
+    if [ -f "$f" ] && grep -Eq "^-N $chain\$" "$f" 2>/dev/null; then
+      echo "DRIFT clients stale chain $fam/$table $chain"
+    fi
+  done
+  return 0
+}
+
 # 写 netctl.json（单一 writer）；状态 schema 见 conf/schema/netctl.schema
 nc_write_state() { # status changed digest mode ip4 ipt dns_target failopen
   local status="$1" changed="$2" digest="$3" mode="$4" ip4="$5" ipt="$6" dnst="$7" fo="$8"
@@ -700,7 +1057,7 @@ nc_write_state() { # status changed digest mode ip4 ipt dns_target failopen
 # reconcile：比较期望 vs 现状，必要时原子应用
 nc_reconcile() {
   local force="${1:-0}" old_digest old_verify now age
-  local d prefs changed=0 tbl fam
+  local d prefs changed=0 tbl fam cl_pruned=0
   mkdir -p "$AH_STATE_DIR" 2>/dev/null
   [ -n "${NC_TMP:-}" ] || NC_TMP="$AH_STATE_DIR/tmp.netctl.$$"
   mkdir -p "$NC_TMP" 2>/dev/null || { nc_log "✗ cannot create temp dir"; return 1; }
@@ -722,6 +1079,16 @@ nc_reconcile() {
     nc_log "· removing legacy AHCTL_DNS_TOP hook/chain (single-resolver upgrade)"
     nc_cleanup_legacy_dns_top
     nc_snapshot_now || { nc_log "✗ snapshot failed after legacy cleanup"; nc_cleanup_tmp; return 1; }
+  fi
+
+  # clients.json 接管后：意图里已不需要的客户端链/钩子先清掉（例如白名单关闭/清零暂停）。
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    nc_clients_prune_stale
+    if [ "${NC_CL_PRUNE_CHANGED:-0}" = "1" ]; then
+      cl_pruned=1
+      nc_log "· clients: stale chain(s)/hook(s) pruned"
+      nc_snapshot_now || { nc_log "✗ snapshot failed after clients prune"; nc_cleanup_tmp; return 1; }
+    fi
   fi
 
   # ---- 计算是否需要变更 ----
@@ -755,7 +1122,7 @@ nc_reconcile() {
 
   if [ "$table_changed" = "0" ] && [ "$hooks_need" = "0" ] && [ "$rules_changed" = "0" ] && [ "$routes_changed" = "0" ]; then
     # 内核已经等于期望：只更新校验时间（digest 也许变了——比如规则集语义没变）
-    nc_write_state ok 0 "$digest" "$NC_MODE" "$ip4_n" "$ipt_n" "$NC_DNS_BASE" "$NC_FAILOPEN"
+    nc_write_state ok "$cl_pruned" "$digest" "$NC_MODE" "$ip4_n" "$ipt_n" "$NC_DNS_BASE" "$NC_FAILOPEN"
     nc_cleanup_tmp; return 0
   fi
 
@@ -817,6 +1184,13 @@ nc_audit() {
   if grep -qF -- 'AHCTL_DNS_TOP' "$NC_TMP/nat" 2>/dev/null; then
     drift=$((drift + 1))
     echo "DRIFT legacy nat AHCTL_DNS_TOP (removed in 1.78; run cleanup-legacy): $(grep -F -- 'AHCTL_DNS_TOP' "$NC_TMP/nat" | head -1)"
+  fi
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    nc_clients_stale_audit > "$NC_TMP/clstale"
+    if [ -s "$NC_TMP/clstale" ]; then
+      cat "$NC_TMP/clstale"
+      drift=$((drift + 1))
+    fi
   fi
   for tbl in 4:filter 4:nat 4:mangle 6:filter; do
     fam=${tbl%%:*}; tbl=${tbl#*:}
@@ -975,9 +1349,15 @@ nc_cleanup_legacy() {
 
 nc_flush() {
   local tbl chain line fam defs ipt
+  nc_load_clients
   nc_cleanup_legacy
   NC_HAVE_IP6=0
   $IPT6 -t filter -S FORWARD >/dev/null 2>&1 && NC_HAVE_IP6=1
+  # clients.json 存在时客户端管控链也归 netctl，flush（卸载/demo）须一并撤掉；
+  # 缺 clients.json 时保持旧行为：AH_PAUSE/AH_CLIENTS/AH_PORTAL 是外部 owner，不动。
+  if [ "${NC_CL_FILE:-0}" = "1" ]; then
+    nc_clients_prune_stale all
+  fi
   defs=$(nc_hook_defs 2>/dev/null)
   printf '%s\n' "$defs" | while IFS='|' read -r fam tbl builtin chain anchors after; do
     [ -n "$chain" ] || continue

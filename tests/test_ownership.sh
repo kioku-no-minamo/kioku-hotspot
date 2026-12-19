@@ -1,9 +1,10 @@
 #!/system/bin/sh
 # tests/test_ownership.sh —— docs/28 所有权矩阵的静态门禁（docs/29 §5.1 收尾）
 #
-# 第二轮把 portfwd / VIP 收进了 netctl；剩下仍写内核的只剩：
+# 第二轮把 portfwd / VIP 收进了 netctl；1.92 起 clients.sh 正常路径也改为
+# clients.json 意图 + netctl reconcile（保留旧版直写作为降级，因此仍在 writer 白名单内）：
 #   - netctl.sh                     唯一核心策略 writer（AHCTL_* / 受管 pref / table 2001 / 功能组）
-#   - clients.sh                    客户端访问控制（只碰 AH_CLIENTS/AH_PAUSE/AH_PORTAL；netctl 只把它当锚点）
+#   - clients.sh                    客户端访问控制（正常路径只写 clients.json；直写仅限 legacy 降级区块）
 #   - daemon.sh / forceap.sh        LAN plumbing：local_network 路由 + TERMUX_SSHD 白名单
 #   - diy.sh                        人工应急 AP 模式（独立 AH_DIY_* 链；不接 daemon；自己一套）
 #   - drill.sh                      故障注入（故意删/改规则后恢复；由 test_drill_static 另行约束）
@@ -17,8 +18,7 @@ ROOT=$(cd "$TESTDIR/.." && pwd)
 # 输出该文件里「真正的写操作」行：FNR:原始行（去掉注释后）。
 # 关键：只看命令段 —— 管道/分号/&&/|| 之后的内容不算这条命令的参数
 # （否则 `iptables -S X | grep -F ...` 会被误判成 iptables -F）。
-write_hits() { # file
-  sed 's/#.*$//' "$1" 2>/dev/null | awk '
+WH_AWK='
     {
       line = $0; seg = line
       sub(/\|.*/, "", seg); sub(/;.*/, "", seg); sub(/&&.*/, "", seg); sub(/\|\|.*/, "", seg)
@@ -28,6 +28,8 @@ write_hits() { # file
       if (seg ~ /(^|[[:space:]])ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/) hit = 1
       if (hit) print FNR ": " line
     }'
+write_hits() { # file
+  sed 's/#.*$//' "$1" 2>/dev/null | awk "$WH_AWK"
 }
 
 # ---- 1) 已迁移的核心 + 功能组 owner：不允许任何内核策略写入 ----------------------------
@@ -64,6 +66,19 @@ cl_bad=$(printf '%s\n' "$cl" | awk '
     } }' | head -3)
 t_eq "$cl_bad" "" "clients.sh 的 iptables 写入只针对 AH_CLIENTS/AH_PAUSE/AH_PORTAL"
 t_contains "AH_CLIENTS" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 仍把 AH_CLIENTS 当锚点/兼容"
+# clients.sh 的直接 iptables 写必须全部落在 legacy 降级区块（其余走 clients.json → netctl）
+cl_all=$(write_hits "$ROOT/tools/clients.sh" | wc -l | tr -d ' ')
+cl_fb=$(sed -n '/^# >>> clients legacy direct-write fallback/,/^# <<< clients legacy direct-write fallback/p' "$ROOT/tools/clients.sh" 2>/dev/null \
+  | sed 's/#.*$//' | awk "$WH_AWK" | wc -l | tr -d ' ')
+if [ "${cl_fb:-0}" -gt 0 ] && [ "$cl_all" = "$cl_fb" ]; then
+  t_ok "clients.sh 直接写只在 legacy 降级区块（$cl_fb 行），正常路径走 clients.json"
+else
+  t_bad "clients.sh 有 legacy 区块外的直接写（all=${cl_all:-0} fallback=${cl_fb:-0}）"
+fi
+t_contains "clients.json" "$(cat "$ROOT/tools/clients.sh" 2>/dev/null)" "clients.sh 写 clients.json 意图"
+t_contains "netctl.sh" "$(cat "$ROOT/tools/clients.sh" 2>/dev/null)" "clients.sh 调用 netctl"
+t_contains "reconcile" "$(cat "$ROOT/tools/clients.sh" 2>/dev/null)" "clients.sh 调 netctl reconcile"
+t_contains "AH_CLIENTS_LEGACY" "$(cat "$ROOT/tools/clients.sh" 2>/dev/null)" "clients.sh 保留 legacy 降级开关"
 
 # ---- 4) daemon.sh / forceap.sh：只写 local_network 路由 + TERMUX_SSHD 白名单 ----------
 for f in daemon.sh tools/forceap.sh; do
@@ -106,7 +121,7 @@ if [ "${un_n:-0}" -le 3 ]; then t_ok "uninstall 直接写 ≤3 行（仅 netctl 
 un_bad=$(write_hits "$ROOT/uninstall.sh" | grep -vE 'pref 20450|table 2001|pref 12550|^[0-9]+: *done' | head -2)
 t_eq "$un_bad" "" "uninstall 的残留直接写仅限旧 20450/2001/12550 回退"
 
-# ---- 7) netctl 不碰外部 owner 的链/表 ----------------------------------------------
+# ---- 7) netctl 接管客户端管控链；仍不碰外部 owner（TERMUX_SSHD / AH_DIY / local_network） ----
 nw=$(sed 's/#.*$//' "$ROOT/tools/netctl.sh" 2>/dev/null | awk '
   { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
     w = 0
@@ -114,15 +129,18 @@ nw=$(sed 's/#.*$//' "$ROOT/tools/netctl.sh" 2>/dev/null | awk '
     if (seg ~ /ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/) w = 1
     if (w) print seg
   }')
-t_not_contains "AH_CLIENTS" "$nw" "netctl 写入段不碰 AH_CLIENTS"
-t_not_contains "AH_PAUSE" "$nw" "netctl 写入段不碰 AH_PAUSE"
-t_not_contains "AH_PORTAL" "$nw" "netctl 写入段不碰 AH_PORTAL"
 t_not_contains "TERMUX_SSHD" "$nw" "netctl 写入段不碰 TERMUX_SSHD"
 t_not_contains "AH_DIY" "$nw" "netctl 写入段不碰 diy 的链"
 t_not_contains "local_network" "$nw" "netctl 写入段不碰 local_network 表路由（只读/规则引用不算）"
+t_contains "clients.json" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 读取 clients.json 意图"
+t_contains "nc_clients_protocol" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 声明 clients 协议标记（供 clients.sh 检测降级）"
+t_contains "nc_emit_client_rules" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 有客户端规则 builder"
+t_contains "AH_CLIENTS" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_CLIENTS（v4+v6）"
+t_contains "AH_PAUSE" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_PAUSE"
+t_contains "AH_PORTAL" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_PORTAL"
 
 # ---- 8) 功能组意图 + schema 齐备（netctl 只从 JSON 生成 VIP/portfwd 规则）----------
-for s in portfwd vip; do
+for s in portfwd vip clients; do
   t_file "$ROOT/conf/schema/$s.schema" "conf/schema/$s.schema 存在"
 done
 t_contains "ahctl-vip" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 ahctl-vip 规则"

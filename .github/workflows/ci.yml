@@ -30,7 +30,7 @@ jobs:
             esac
           done
 
-      - name: Offline shell tests (28 files, ~2092 assertions)
+      - name: Offline shell tests (32 files, ~2507 assertions)
         run: sh tests/run.sh
 
       # 离线 smoke 在 CI runner 上必然缺 /system/bin/iptables 与 /system/bin/ip 两项
@@ -72,7 +72,7 @@ jobs:
         working-directory: src/ahnetd
         run: go vet ./...
 
-      # Linux runner 会跑全部 13 个测试（3 个 Linux-only 用例在 Windows 本机是 skip）。
+      # Linux runner 会跑全部 45 个测试（3 个 Linux-only 用例在 Windows 本机是 skip）。
       - name: go test
         working-directory: src/ahnetd
         run: go test -count=1 -v ./...

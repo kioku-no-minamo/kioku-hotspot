@@ -4,6 +4,8 @@
 #   - vipmap.sh ensure/stop 与 portfwd.sh apply/clear 只写意图，不再直接写 iptables
 #   - cleanup-legacy 清旧 --comment ah-vip / 旧无注释 portfwd（按旧 state 文件）
 #   - flush 只清 netctl 自己的链/钩子，保留外部 AH_PAUSE
+#     （本文件不写 clients.json：模拟旧版/未启用客户端管控的外部 owner 语义；
+#       clients.json 存在时 AH_PAUSE 由 netctl 接管并在 flush 时一并撤掉，见 test_clients.sh）
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)

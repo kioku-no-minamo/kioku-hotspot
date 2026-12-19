@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# tools/dns-report.sh —— DNS 可观测性只读报告（1.83）
+# tools/dns-report.sh —— DNS 可观测性只读报告（1.83；1.92 追加 dnsmasq 缓存/TTL 指标，见 docs/47）
 #
 # 用途：
 #   - WebUI「稳定性」卡 / `webroot/api.sh stability`、`api.sh dnshealth`
@@ -13,13 +13,15 @@
 #   $DNS_NET_DIR/dns.pid dns.start dns.up dns.fallback dns.force_fb dns.log
 #   $DNS_NET_DIR/dns.watch_restart（可选；看门狗最近一次触发时间）
 #   $DNS_REPORT_PROC/<pid>/cmdline（引擎 / 严格顺序 / 用户模式推断；默认 /proc）
+#   $DNS_NET_DIR/dns.log + 上面的 cmdline（1.92 缓存/TTL 指标；见下方「缓存指标口径」）
 #   $AH_STATE_DIR/net.json（dns_probe / fail_open / dns_failover）
 #   $AH_STATE_DIR/events-*.jsonl（今日 / 近 1 小时重启；最近重启原因 = 最后一条
 #       dns_proxy_start 前 15s 内最新的触发类事件，否则回落 dns_proxy_start:<detail>）
 #
 # 环境覆盖（离线测试用；设备上不要设置）：
 #   AH_STATE_DIR       事件/状态目录（默认 /data/local/tmp/ah_state）
-#   DNS_NET_DIR        netmon 运行目录（默认 /data/local/tmp/ah_net）
+#   DNS_NET_DIR        netmon 运行目录（默认 ${AH_NET_DIR:-/data/local/tmp/ah_net}）
+#   AH_NET_DIR         同上别名（只在 DNS_NET_DIR 未设时生效；netmon/soak/dns-rtt 用这个名字）
 #   MODDIR             模块根（默认由脚本位置推导；用于默认引擎路径与 dhcpdns 回退）
 #   DNS_REPORT_NOW     now（epoch；默认 date +%s）
 #   DNS_REPORT_TETHER  tether 结果覆盖：stopped | running:<pid> | unknown
@@ -46,6 +48,24 @@
 #     近 1 小时 = 所有 events-*.jsonl 中 now-3600 <= ts <= now 的 dns_proxy_start。
 #   - 触发类事件：dns_stopped_watch / dns_probe_restart / dns_upstream_fallback /
 #     dns_upstream_switch；只取不晚于最后一条 dns_proxy_start 的事件。
+#
+# 缓存指标口径（1.92；只读 dns.log，无时间戳；netmon 每次 dns_spawn 会 : > dns.log，
+# 所以只反映当前 dnsmasq 实例自启动以来的日志；dnsmasq 2.93 的 --log-queries 不打印 TTL）：
+#   接受行：`dnsmasq: ...`、`dnsmasq[pid]: ...`（可带 syslog 时间/主机前缀），以及无前缀但
+#   以 query[/forwarded/cached/reply/started, 开头的容错行；其它行忽略。
+#   dns_cache_queries      query[...] 行数（所有查询类型；客户端每发一次查询一行）
+#   dns_cache_queries_a    query[A] 行数（与 docs/40 的 query[A] 查询量口径一致）
+#   dns_cache_cached       cached ... 行数（从缓存直接应答的记录行；一次查询可多行）
+#   dns_cache_forwarded    forwarded ... 行数（向上游转发的尝试行；重试/多上游可多行）
+#   dns_cache_hit_pct      100*cached/(cached+forwarded)，四舍五入取整；分母 0 → 0。
+#                          **日志行级近似命中率**，不是严格查询级命中率（多 IP/CNAME/重试会放大
+#                          各计数）；只用于趋势/排障，不要当成精确 SLA。
+#   dns_cache_size         cmdline 的 --cache-size=N（也接受 `--cache-size N`）；cmdline 没写该
+#                          参数时回退 dns.log 启动行 `started, ... cachesize N`；都没有 → 0（未知）。
+#   dns_cache_ttl          cmdline 的 --max-cache-ttl=N（缓存 TTL 上限）；未配置 → 0。
+#                          实际 TTL 由上游应答决定且不写日志，无法从这里观测。
+#   dns_cache_min_ttl      cmdline 的 --min-cache-ttl=N；未配置 → 0。
+#   reply 行不参与任何计数；非 dnsmasq 行忽略。
 
 SELF_DIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 [ -n "$SELF_DIR" ] || SELF_DIR=$(pwd)
@@ -58,7 +78,7 @@ if [ -f "$SELF_ROOT/tools/state.sh" ]; then
   . "$SELF_ROOT/tools/state.sh"
 fi
 AH_STATE_DIR=${AH_STATE_DIR:-/data/local/tmp/ah_state}
-DNS_NET_DIR=${DNS_NET_DIR:-/data/local/tmp/ah_net}
+DNS_NET_DIR=${DNS_NET_DIR:-${AH_NET_DIR:-/data/local/tmp/ah_net}}
 DNS_REPORT_PROC=${DNS_REPORT_PROC:-/proc}
 
 REPORT_NOW=${DNS_REPORT_NOW:-}
@@ -311,6 +331,118 @@ if [ -f "$DNS_NET_DIR/dns.log" ]; then
   dns_log_bytes=$(uint_or_zero "$dns_log_bytes")
 fi
 
+# ---------------------------------------------------------------- 缓存 / TTL ----
+# 一次 awk 扫 dns.log：行1=query[*] 行数，行2=query[A] 行数，行3=cached 行数，
+# 行4=forwarded 行数，行5=启动行 cachesize（无则 0）。不产生任何写操作。
+cache_scan() {
+  [ -f "$DNS_NET_DIR/dns.log" ] || return 0
+  awk '
+    BEGIN { qq = 0; qa = 0; cc = 0; ff = 0; cs = 0 }
+    {
+      line = $0
+      rest = ""
+      # 快路径：绝大多数行以 dnsmasq: 或 dnsmasq[pid]: 开头（$0 丢给 awk 做空白切分）。
+      if (substr(line, 1, 7) == "dnsmasq") {
+        ch = substr(line, 8, 1)
+        if (ch == ":" || ch == "[") {
+          p = index(line, ":")
+          if (p > 0) rest = substr(line, p + 1)
+        }
+      } else {
+        # 慢路径：syslog 前缀（"... host dnsmasq[pid]: ..."）或无前缀的容错行。
+        ix = index(line, " dnsmasq")
+        if (ix > 0) {
+          ch = substr(line, ix + 8, 1)
+          if (ch == ":" || ch == "[") {
+            p = index(substr(line, ix + 1), ":")
+            if (p > 0) rest = substr(line, ix + 1 + p)
+          }
+        } else {
+          rest = line
+        }
+      }
+      $0 = rest
+      if ($1 == "") next
+      if (substr($1, 1, 6) == "query[" && substr($1, length($1), 1) == "]") {
+        qq++
+        if ($1 == "query[A]") qa++
+        next
+      }
+      if ($1 == "cached" && NF >= 2) { cc++; next }
+      if ($1 == "forwarded" && NF >= 2) { ff++; next }
+      if ($1 == "started," && match($0, /cachesize[ \t]+[0-9]+/)) {
+        cs = substr($0, RSTART, RLENGTH)
+        sub(/^cachesize[ \t]+/, "", cs)
+        cs += 0
+      }
+    }
+    END { printf "%d\n%d\n%d\n%d\n%d\n", qq + 0, qa + 0, cc + 0, ff + 0, cs + 0 }
+  ' "$DNS_NET_DIR/dns.log" 2>/dev/null
+}
+
+dns_cache_queries=0
+dns_cache_queries_a=0
+dns_cache_cached=0
+dns_cache_forwarded=0
+dns_cache_hit_pct=0
+dns_cache_size=0
+dns_cache_ttl=0
+dns_cache_min_ttl=0
+
+cache_out=$(cache_scan 2>/dev/null)
+log_cache_size=0
+if [ -n "$cache_out" ]; then
+  {
+    IFS= read -r dns_cache_queries
+    IFS= read -r dns_cache_queries_a
+    IFS= read -r dns_cache_cached
+    IFS= read -r dns_cache_forwarded
+    IFS= read -r log_cache_size
+  } <<EOF
+$cache_out
+EOF
+fi
+dns_cache_queries=$(uint_or_zero "$dns_cache_queries")
+dns_cache_queries_a=$(uint_or_zero "$dns_cache_queries_a")
+dns_cache_cached=$(uint_or_zero "$dns_cache_cached")
+dns_cache_forwarded=$(uint_or_zero "$dns_cache_forwarded")
+log_cache_size=$(uint_or_zero "$log_cache_size")
+
+# cmdline 里的缓存参数（--opt=V 与 --opt V 两种写法；只认 dnsmasq 的长选项）。
+cache_size_cmd=0
+cache_size_seen=0
+cache_ttl_cmd=0
+cache_min_ttl_cmd=0
+if [ -n "$cmd" ]; then
+  set -f   # 只做空白切分；cmdline 里出现 * 等字符也不做路径展开
+  set -- $cmd
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cache-size=*) cache_size_seen=1; cache_size_cmd=${1#*=} ;;
+      --cache-size) if [ "$#" -ge 2 ]; then cache_size_seen=1; cache_size_cmd=$2; shift; fi ;;
+      --max-cache-ttl=*) cache_ttl_cmd=${1#*=} ;;
+      --max-cache-ttl) if [ "$#" -ge 2 ]; then cache_ttl_cmd=$2; shift; fi ;;
+      --min-cache-ttl=*) cache_min_ttl_cmd=${1#*=} ;;
+      --min-cache-ttl) if [ "$#" -ge 2 ]; then cache_min_ttl_cmd=$2; shift; fi ;;
+    esac
+    shift
+  done
+  set +f
+fi
+dns_cache_size=$(uint_or_zero "$cache_size_cmd")
+if [ "$cache_size_seen" != 1 ] && [ "$log_cache_size" -gt 0 ] 2>/dev/null; then
+  dns_cache_size=$log_cache_size
+fi
+dns_cache_ttl=$(uint_or_zero "$cache_ttl_cmd")
+dns_cache_min_ttl=$(uint_or_zero "$cache_min_ttl_cmd")
+
+cache_den=$((dns_cache_cached + dns_cache_forwarded))
+if [ "$cache_den" -gt 0 ] 2>/dev/null; then
+  dns_cache_hit_pct=$(( (dns_cache_cached * 200 + cache_den) / (cache_den * 2) ))
+else
+  dns_cache_hit_pct=0
+fi
+
 dns_watchdog_last=0
 wd_last=$(file_trim "$DNS_NET_DIR/dns.watch_restart")
 case "$wd_last" in
@@ -361,4 +493,12 @@ rkv dns_log_bytes "$dns_log_bytes"
 rkv dns_alert "$dns_alert"
 rkv dns_alert_reason "$dns_alert_reason"
 rkv dns_watchdog_last "$dns_watchdog_last"
+rkv dns_cache_queries "$dns_cache_queries"
+rkv dns_cache_queries_a "$dns_cache_queries_a"
+rkv dns_cache_cached "$dns_cache_cached"
+rkv dns_cache_forwarded "$dns_cache_forwarded"
+rkv dns_cache_hit_pct "$dns_cache_hit_pct"
+rkv dns_cache_size "$dns_cache_size"
+rkv dns_cache_ttl "$dns_cache_ttl"
+rkv dns_cache_min_ttl "$dns_cache_min_ttl"
 exit 0

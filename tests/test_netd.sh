@@ -166,7 +166,8 @@ BIN="$ROOT/bin/ah-netd"
 BSIZE=$(wc -c < "$BIN" 2>/dev/null | tr -d ' \r\n')
 case "${BSIZE:-0}" in ''|*[!0-9]*) BSIZE=0 ;; esac
 if [ "$BSIZE" -gt 100000 ]; then t_ok "bin/ah-netd 非空（$BSIZE bytes）"; else t_bad "bin/ah-netd 太小/缺失（$BSIZE bytes）"; fi
-if [ "$BSIZE" -le 5242880 ]; then t_ok "bin/ah-netd ≤5MB（适合入库，$BSIZE bytes）"; else t_bad "bin/ah-netd 过大（$BSIZE bytes，>5MB）"; fi
+# 1.92：vpnprobe 引入 net/http + crypto/tls；-s -w 后 ~6.4MB（1.91 为 3.4MB）。上限放宽到 8MB。
+if [ "$BSIZE" -le 8388608 ]; then t_ok "bin/ah-netd ≤8MB（适合入库，$BSIZE bytes）"; else t_bad "bin/ah-netd 过大（$BSIZE bytes，>8MB）"; fi
 
 elf_checked=0
 if command -v readelf >/dev/null 2>&1; then

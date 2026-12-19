@@ -49,6 +49,47 @@ func watchTestCfg(t *testing.T) (dnsWatchConfig, string, string, string) {
 	return cfg, netDir, stateDir, procRoot
 }
 
+type watchTestEvent struct {
+	V      int    `json:"v"`
+	TS     int64  `json:"ts"`
+	Event  string `json:"event"`
+	Detail string `json:"detail"`
+}
+
+// readWatchEvents 按 JSONL 逐行解析 events-*.jsonl（1.92 起一次触发可能写多条事件）。
+func readWatchEvents(t *testing.T, stateDir string) []watchTestEvent {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(stateDir, "events-*.jsonl"))
+	var out []watchTestEvent
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read event file %s: %v", f, err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var ev watchTestEvent
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				t.Fatalf("event JSON invalid %s:%d: %v (%q)", f, i+1, err, line)
+			}
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func findWatchEvents(evs []watchTestEvent, name string) []watchTestEvent {
+	var out []watchTestEvent
+	for _, ev := range evs {
+		if ev.Event == name {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 func TestParseUDPRecvQ(t *testing.T) {
 	// 设备实测行格式（缩略）：local=192.168.1.1:5353（0101A8C0:14E9），rx_queue=0x200=512。
 	data := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n" +
@@ -194,29 +235,34 @@ func TestWatchT(t *testing.T) {
 	if len(logs) == 0 || !strings.Contains(logs[0], "dnsstop-watch: 5353 pid=4242 state=T → netmon dns restart") {
 		t.Fatalf("T log = %v", logs)
 	}
-	// 事件：v/ts/event/detail，JSON 合法，detail="state=T pid=4242"。
-	evs, _ := filepath.Glob(filepath.Join(stateDir, "events-*.jsonl"))
-	if len(evs) != 1 {
-		t.Fatalf("event files = %v", evs)
+	// 1.92：每次触发 = dns_stopped_watch（旧 detail 不变）+ dns_watch_context（新事件，同 ts）。
+	if len(logs) < 2 || !strings.HasPrefix(logs[1], "⚠ dnsstop-watch: ctx pid=4242 state=T ") {
+		t.Fatalf("T context log missing: %v", logs)
 	}
-	eb, _ := os.ReadFile(evs[0])
-	var ev struct {
-		V      int    `json:"v"`
-		TS     int64  `json:"ts"`
-		Event  string `json:"event"`
-		Detail string `json:"detail"`
+	evs := readWatchEvents(t, stateDir)
+	if len(evs) != 2 {
+		t.Fatalf("events after first T = %+v want stopped_watch+context", evs)
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(eb))), &ev); err != nil {
-		t.Fatalf("event JSON invalid: %v (%q)", err, string(eb))
+	if evs[0].V != 1 || evs[0].TS != 1000 || evs[0].Event != "dns_stopped_watch" || evs[0].Detail != "state=T pid=4242" {
+		t.Fatalf("event[0] = %+v want unchanged dns_stopped_watch detail", evs[0])
 	}
-	if ev.V != 1 || ev.TS != 1000 || ev.Event != "dns_stopped_watch" || ev.Detail != "state=T pid=4242" {
-		t.Fatalf("event = %+v", ev)
+	if evs[1].V != 1 || evs[1].TS != 1000 || evs[1].Event != "dns_watch_context" ||
+		!strings.HasPrefix(evs[1].Detail, "pid=4242 state=T ") {
+		t.Fatalf("event[1] = %+v want dns_watch_context", evs[1])
+	}
+	// 本测试未造 wchan/io/loadavg/meminfo/dns.log/net.json → 全部 "-"（容错，不影响触发）。
+	if !strings.Contains(evs[1].Detail, "wchan=- rchar=- wchar=- syscr=- syscw=- ") ||
+		!strings.Contains(evs[1].Detail, "load1=- load5=- load15=- memavail=- dnslog=- dns_probe=-") {
+		t.Fatalf("missing-fields context = %q", evs[1].Detail)
 	}
 
 	// 2s 内不重复。
 	w.step(rt, 1001)
 	if spawns != 1 {
 		t.Fatalf("T second tick inside 2s spawns=%d want 1", spawns)
+	}
+	if got := len(readWatchEvents(t, stateDir)); got != 2 {
+		t.Fatalf("no context event may be written without an actual trigger: %d events", got)
 	}
 	// 2s 到点但 3s claim 窗口仍挡住 → skip duplicate 日志、不 spawn。
 	w.step(rt, 1002)
@@ -226,16 +272,25 @@ func TestWatchT(t *testing.T) {
 	if len(logs) < 2 || !strings.Contains(logs[len(logs)-1], "skip duplicate (state=T)") {
 		t.Fatalf("dedupe log missing: %v", logs)
 	}
+	if got := len(readWatchEvents(t, stateDir)); got != 2 {
+		t.Fatalf("claim dedupe must not write context event: %d events", got)
+	}
 	// 4s 后 >3s → 新 claim + 新 spawn。
 	w.step(rt, 1004)
 	if spawns != 2 {
 		t.Fatalf("T after claim window spawns=%d want 2", spawns)
+	}
+	if got := len(findWatchEvents(readWatchEvents(t, stateDir), "dns_watch_context")); got != 2 {
+		t.Fatalf("dns_watch_context events after 2 T triggers = %d want 2", got)
 	}
 	// S 状态（非 T）不清零也不触发 T。
 	wfile(t, filepath.Join(procRoot, "4242", "stat"), "4242 (dnsmasq) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n")
 	w.step(rt, 1006)
 	if spawns != 2 {
 		t.Fatalf("S state must not trigger T: spawns=%d", spawns)
+	}
+	if got := len(readWatchEvents(t, stateDir)); got != 4 {
+		t.Fatalf("events after 2 T triggers = %d want 4 (stopped+context each)", got)
 	}
 }
 
@@ -267,10 +322,20 @@ func TestWatchSHang(t *testing.T) {
 	if len(logs) == 0 || !strings.Contains(logs[0], "recvq=512B/4checks (S-hang?) → netmon dns restart") {
 		t.Fatalf("S-hang log = %v", logs)
 	}
-	evs, _ := filepath.Glob(filepath.Join(stateDir, "events-*.jsonl"))
-	eb, _ := os.ReadFile(evs[0])
-	if !strings.Contains(string(eb), `"detail":"recvq=512B/4checks (S-hang?) pid=4242"`) {
-		t.Fatalf("S-hang event = %s", string(eb))
+	if len(logs) < 2 || !strings.Contains(logs[1], "⚠ dnsstop-watch: ctx pid=4242 state=S ") {
+		t.Fatalf("S-hang context log = %v", logs)
+	}
+	// 旧事件 detail 不变；新 dns_watch_context 紧随其后、同 ts、pid/state 一致。
+	evs := readWatchEvents(t, stateDir)
+	if len(evs) != 2 {
+		t.Fatalf("S-hang events = %+v want 2", evs)
+	}
+	if evs[0].Event != "dns_stopped_watch" || evs[0].TS != 2008 || evs[0].Detail != "recvq=512B/4checks (S-hang?) pid=4242" {
+		t.Fatalf("S-hang dns_stopped_watch = %+v", evs[0])
+	}
+	if evs[1].Event != "dns_watch_context" || evs[1].TS != 2008 ||
+		!strings.HasPrefix(evs[1].Detail, "pid=4242 state=S ") {
+		t.Fatalf("S-hang dns_watch_context = %+v", evs[1])
 	}
 	// 阈值以下（511）不得累计：再走 8 拍也不触发。
 	wfile(t, filepath.Join(procRoot, "net", "udp"), strings.ReplaceAll(udp, "00000200", "000001ff"))
@@ -279,6 +344,110 @@ func TestWatchSHang(t *testing.T) {
 	}
 	if spawns != 1 {
 		t.Fatalf("below-threshold rx must not trigger (spawns=%d)", spawns)
+	}
+	if got := len(readWatchEvents(t, stateDir)); got != 2 {
+		t.Fatalf("below-threshold ticks must not write events: %d", got)
+	}
+}
+
+// 1.92：S-hang 触发时（重启前）抓完整上下文：fake procRoot + fake netDir/dns.log + fake stateDir/net.json。
+// 断言日志行、事件 detail、事件顺序（旧 dns_stopped_watch 前、新 dns_watch_context 后，同 ts）与
+// “单个 S-hang 不写 force_fb”（未改变突发升级语义）。
+func TestWatchContextCapture(t *testing.T) {
+	cfg, netDir, stateDir, procRoot := watchTestCfg(t)
+	cfg.qBytes = 512
+	cfg.qChecks = 4
+	wfile(t, filepath.Join(netDir, "dns.pid"), "4242\n")
+	wfile(t, filepath.Join(procRoot, "4242", "stat"), "4242 (dnsmasq) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n")
+	wfile(t, filepath.Join(procRoot, "4242", "wchan"), "ep_poll\n")
+	wfile(t, filepath.Join(procRoot, "4242", "io"), "rchar: 111\nwchar: 222\nsyscr: 3\nsyscw: 4\nread_bytes: 99\nwrite_bytes: 88\n")
+	wfile(t, filepath.Join(procRoot, "loadavg"), "9.10 8.20 7.30 2/1234 5678\n")
+	wfile(t, filepath.Join(procRoot, "meminfo"), "MemTotal: 8000000 kB\nMemFree: 100000 kB\nMemAvailable: 5123456 kB\n")
+	wfile(t, filepath.Join(netDir, "dns.log"), strings.Repeat("x", 1234))
+	wfile(t, filepath.Join(stateDir, "net.json"),
+		`{"v":1,"ts":1797664200,"dns_probe":"fail","dns_fails":"2","dns_up":"0","fail_open":"0","dns_failover":"1","vpn":"up","probe_ts":1797664199}`)
+	wfile(t, filepath.Join(procRoot, "net", "udp"),
+		"  sl  local_address rem_address   st tx_queue rx_queue ...\n"+
+			" 1: 0101A8C0:14E9 00000000:0000 07 00000000:00000200 00 0 0 0 0 0 0 0\n")
+	w := newDNSWatch(cfg, nil)
+	spawns := 0
+	w.spawnRestart = func() { spawns++ }
+	var logs []string
+	w.logWatch = func(msg string) { logs = append(logs, msg) }
+	rt := &dnsWatchRuntime{}
+	for i := int64(1); i <= 8; i++ {
+		w.step(rt, 5000+i)
+	}
+	if spawns != 1 {
+		t.Fatalf("S-hang spawns=%d want 1", spawns)
+	}
+	if fileExists(cfg.forceFb) {
+		t.Fatal("single S-hang must not write dns.force_fb (burst escalation unchanged)")
+	}
+	if b, err := os.ReadFile(cfg.watchRestart); err != nil || strings.TrimSpace(string(b)) != "5008" {
+		t.Fatalf("dns.watch_restart = %q err=%v want 5008", string(b), err)
+	}
+	wantDetail := "pid=4242 state=S wchan=ep_poll rchar=111 wchar=222 syscr=3 syscw=4 " +
+		"load1=9.10 load5=8.20 load15=7.30 memavail=5123456 dnslog=1234 " +
+		"dns_probe=fail dns_fails=2 dns_up=0 fail_open=0 dns_failover=1 vpn=up probe_ts=1797664199"
+	wantLogs := []string{
+		"⚠ dnsstop-watch: 5353 pid=4242 recvq=512B/4checks (S-hang?) → netmon dns restart (independent of main-loop probes)",
+		"⚠ dnsstop-watch: ctx " + wantDetail,
+	}
+	if len(logs) != len(wantLogs) {
+		t.Fatalf("logs = %v want trigger+ctx only", logs)
+	}
+	for i := range wantLogs {
+		if logs[i] != wantLogs[i] {
+			t.Fatalf("logs[%d] = %q want %q", i, logs[i], wantLogs[i])
+		}
+	}
+	evs := readWatchEvents(t, stateDir)
+	if len(evs) != 2 {
+		t.Fatalf("events = %+v want 2", evs)
+	}
+	if evs[0].V != 1 || evs[0].TS != 5008 || evs[0].Event != "dns_stopped_watch" ||
+		evs[0].Detail != "recvq=512B/4checks (S-hang?) pid=4242" {
+		t.Fatalf("dns_stopped_watch = %+v (legacy detail must stay unchanged)", evs[0])
+	}
+	if evs[1].V != 1 || evs[1].TS != 5008 || evs[1].Event != "dns_watch_context" || evs[1].Detail != wantDetail {
+		t.Fatalf("dns_watch_context = %+v want detail %q", evs[1], wantDetail)
+	}
+}
+
+// 1.92：上下文读取全部容错（缺文件/空 wchan/坏 loadavg/无 MemAvailable/坏 net.json/无 dns.log），
+// 全部回退 "-"，T 仍立即触发（spawn=1）、旧事件 detail 不变，日志/事件仍各一行一个新事件。
+func TestWatchContextMissingAndPartial(t *testing.T) {
+	cfg, netDir, stateDir, procRoot := watchTestCfg(t)
+	wfile(t, filepath.Join(netDir, "dns.pid"), "4242\n")
+	wfile(t, filepath.Join(procRoot, "4242", "stat"), "4242 (dnsmasq) T 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n")
+	// io 部分可读：wchar 有效；rchar/syscr/syscw 缺失或非法 → "-"。
+	wfile(t, filepath.Join(procRoot, "4242", "io"), "wchar: 55\nsyscr: bad\n")
+	wfile(t, filepath.Join(procRoot, "4242", "wchan"), "\n")
+	wfile(t, filepath.Join(procRoot, "loadavg"), "garbage\n")
+	wfile(t, filepath.Join(procRoot, "meminfo"), "MemTotal: 1 kB\nMemFree: 2 kB\n")
+	wfile(t, filepath.Join(stateDir, "net.json"), "{not json\n")
+	w := newDNSWatch(cfg, nil)
+	spawns := 0
+	w.spawnRestart = func() { spawns++ }
+	var logs []string
+	w.logWatch = func(msg string) { logs = append(logs, msg) }
+	rt := &dnsWatchRuntime{}
+	w.step(rt, 7000) // T 立即触发（第一条，不受上下文读取影响）
+	if spawns != 1 {
+		t.Fatalf("T immediate trigger spawns=%d want 1", spawns)
+	}
+	wantDetail := "pid=4242 state=T wchan=- rchar=- wchar=55 syscr=- syscw=- " +
+		"load1=- load5=- load15=- memavail=- dnslog=- " +
+		"dns_probe=- dns_fails=- dns_up=- fail_open=- dns_failover=- vpn=- probe_ts=-"
+	if len(logs) != 2 || !strings.Contains(logs[0], "dnsstop-watch: 5353 pid=4242 state=T → netmon dns restart") ||
+		logs[1] != "⚠ dnsstop-watch: ctx "+wantDetail {
+		t.Fatalf("T logs = %v", logs)
+	}
+	evs := readWatchEvents(t, stateDir)
+	if len(evs) != 2 || evs[0].Event != "dns_stopped_watch" || evs[0].Detail != "state=T pid=4242" ||
+		evs[1].Event != "dns_watch_context" || evs[1].Detail != wantDetail {
+		t.Fatalf("T events = %+v", evs)
 	}
 }
 
@@ -417,6 +586,17 @@ func TestSHangBurstEscalation(t *testing.T) {
 	if !foundBurst {
 		t.Fatal("missing dns_upstream_fallback shang_burst event")
 	}
+	// 1.92：触发上下文只追加事件，不得改变 force_fb 时机或 dns_stopped_watch 旧 detail。
+	evs2 := readWatchEvents(t, stateDir)
+	if got := len(findWatchEvents(evs2, "dns_stopped_watch")); got != 2 {
+		t.Fatalf("dns_stopped_watch after #2 = %d want 2", got)
+	}
+	if got := len(findWatchEvents(evs2, "dns_watch_context")); got != 2 {
+		t.Fatalf("dns_watch_context after #2 = %d want 2", got)
+	}
+	if got := len(findWatchEvents(evs2, "dns_upstream_fallback")); got != 1 {
+		t.Fatalf("dns_upstream_fallback after #2 = %d want 1", got)
+	}
 	run(1200) // #3 @1208: force_fb 1228 still valid → no rewrite
 	if got := readHeartbeatEpoch(cfg.forceFb); got != 1228 || burstLogs() != 1 {
 		t.Fatalf("valid force_fb should not be rewritten: expiry=%d burstLogs=%d", got, burstLogs())
@@ -432,6 +612,22 @@ func TestSHangBurstEscalation(t *testing.T) {
 		if ts < 1358-dnsWatchSHangBurstWindow {
 			t.Fatalf("sHang window not pruned: %v", rt.sHang)
 		}
+	}
+	finalEvs := readWatchEvents(t, stateDir)
+	if got := len(findWatchEvents(finalEvs, "dns_watch_context")); got != 4 {
+		t.Fatalf("dns_watch_context after 4 S-hang triggers = %d want 4", got)
+	}
+	stopped := findWatchEvents(finalEvs, "dns_stopped_watch")
+	if len(stopped) != 4 {
+		t.Fatalf("dns_stopped_watch after 4 S-hang triggers = %d want 4", len(stopped))
+	}
+	for _, ev := range stopped {
+		if ev.Detail != "recvq=512B/4checks (S-hang?) pid=4242" {
+			t.Fatalf("dns_stopped_watch detail changed: %q", ev.Detail)
+		}
+	}
+	if got := len(findWatchEvents(finalEvs, "dns_upstream_fallback")); got != 2 {
+		t.Fatalf("dns_upstream_fallback after 4 triggers = %d want 2", got)
 	}
 }
 

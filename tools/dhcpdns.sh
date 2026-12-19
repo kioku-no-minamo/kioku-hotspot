@@ -30,6 +30,9 @@ PROC=${DHCPDNS_PROC:-/proc}              # 测试可指向假 /proc
 TETHER_KILL_WAIT=${DHCPDNS_KILL_WAIT:-20} # 0.1s 步数（默认最多 2s）
 TETHER_SH=${DHCPDNS_TETHER_SH:-/data/local/tmp/tether.sh}
 TETHER_START_WAIT=${DHCPDNS_TETHER_START_WAIT:-100} # 0.2s 步数（默认最多 20s）
+REBUILD_MARK=${DHCPDNS_REBUILD_MARK:-/data/local/tmp/ah_dhcpdns.rebuild}
+REBUILD_STALE=${DHCPDNS_REBUILD_STALE:-180}
+DUMPSYS=${DHCPDNS_DUMPSYS:-dumpsys}
 
 [ -f "$CONF" ] && . "$CONF" 2>/dev/null
 : "${DHCP_DNS:=1}"
@@ -132,6 +135,38 @@ dns_set() {
 }
 
 # 拉起系统 dns_tether（优先用 /data/local/tmp/tether.sh start，uid 1000；旧 cpuwatch 同路径）。
+# 1.92（docs/49）：tethering 已是 TetheredState 但 dns_tether 不在时，单发 tether.sh start 只会
+# ERR:onTetheringFailed(18)（2026-12-19 复发）；必须 detached worker：tether stop → start。
+# 这些 helper 让 ensure 只“调度一次 + 短退避”，不再每轮阻塞 daemon 20s。
+tethering_on() {
+  "$DUMPSYS" tethering 2>/dev/null | grep -c 'TetheredState' >/dev/null 2>&1
+}
+
+native_rebuild_pending() {
+  local ts now age
+  [ -f "$REBUILD_MARK" ] || return 1
+  ts=$(cat "$REBUILD_MARK" 2>/dev/null | tr -d ' \r\n')
+  case "$ts" in ''|*[!0-9]*) return 1 ;; esac
+  now=$(date +%s)
+  age=$((now - ts))
+  [ "$age" -ge 0 ] && [ "$age" -lt "$REBUILD_STALE" ]
+}
+
+schedule_native_rebuild() {
+  if native_rebuild_pending; then
+    log "native: rebuild already pending (since $(cat "$REBUILD_MARK" 2>/dev/null)); skip duplicate"
+    return 0
+  fi
+  printf '%s\n' "$(date +%s)" > "$REBUILD_MARK.$$" 2>/dev/null && mv -f "$REBUILD_MARK.$$" "$REBUILD_MARK" 2>/dev/null
+  log "native: tethering already on but dns_tether absent → scheduling detached rebuild (stop→start; AP blip ~5-15s)"
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
+  else
+    sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
+  fi
+  return 0
+}
+
 # 只拉起；不写 NATIVE_MARK（自动 native 恢复不抑制之后的 ensure）。测试可用
 # DHCPDNS_TETHER_RUNNER="sh -c" + DHCPDNS_TETHER_SH=<fake>。
 tether_start() {
@@ -219,15 +254,17 @@ tether_off() {
 # 恢复 saved upstream → 写抑制文件。仅当 tethering 已 on 但 dns_tether 被模块停掉时用
 # （StartTether start 在已 tethering 状态下只回 ERR:onTetheringFailed(18)，不会重造 dnsmasq）。
 native_worker() {
+  printf '%s\n' "$(date +%s)" > "$REBUILD_MARK.$$" 2>/dev/null && mv -f "$REBUILD_MARK.$$" "$REBUILD_MARK" 2>/dev/null
   log "native worker: rebuilding system dns_tether (tether stop → start; AP will blip)"
   tether_off
   sleep 3
   if tether_start && native_restore; then
     printf '%s\n' "$(date +%s)" > "$NATIVE_MARK" 2>/dev/null
+    rm -f "$REBUILD_MARK" 2>/dev/null
     log "native worker: system dns_tether rebuilt and upstream restored (inhibit=$NATIVE_MARK)"
     return 0
   fi
-  rm -f "$NATIVE_MARK" 2>/dev/null
+  rm -f "$NATIVE_MARK" "$REBUILD_MARK" 2>/dev/null
   log "! native worker: failed to rebuild system dns_tether (manual hotspot toggle may be needed)"
   return 1
 }
@@ -278,6 +315,13 @@ ensure() {
     else
       # NETMON_DNS=0：保留/拉回系统 dns_tether 作原生解析器，并恢复 saved upstream。
       if [ -z "$(tether_pids)" ]; then
+        if native_rebuild_pending; then
+          return 1
+        fi
+        if tethering_on; then
+          schedule_native_rebuild
+          return 1
+        fi
         native_restore || { log "! DHCP_DNS=0 & NETMON_DNS=0: could not start native dns_tether; DNS clients may fail until tether returns"; return 1; }
       else
         restore
@@ -310,6 +354,13 @@ ensure() {
   # NETMON_DNS 关闭：保留系统 dns_tether 作原生解析器，只做原来的 DHCP DNS 下发。
   # 1.83：若 tether 之前被停过（旧 NETMON_DNS=1 状态遗留）→ 拉回，否则没有解析器可用。
   if [ -z "$(tether_pids)" ]; then
+    if native_rebuild_pending; then
+      return 1
+    fi
+    if tethering_on; then
+      schedule_native_rebuild
+      return 1
+    fi
     native_restore || log "! NETMON_DNS=0: system dns_tether not running; cannot advertise native DHCP DNS"
   fi
   if [ -f "$MARK" ] && [ "$(sed -n 's/^addr=//p' "$MARK")" = "$DHCP_DNS_ADDR" ]; then
@@ -344,13 +395,8 @@ case "${1:-ensure}" in
     # tether 不在：若 tethering 已经是 on，单靠 tether.sh start 不会重造 dns_tether（设备实测 ERR 18）→
     # 只能 stop→start 重建（AP 会短暂消失/重连）；用 detached worker，避免 SSH/WebUI 调用随断线被杀。
     # 不用 grep -q：dumpsys 输出很大，早退的读端会卡住写端（smoke 管道卫生会报）；-c 读完整流。
-    if dumpsys tethering 2>/dev/null | grep -c 'TetheredState' >/dev/null 2>&1; then
-      log "native: tethering already on but dns_tether absent → scheduling detached rebuild (stop→start; AP blip ~5-15s)"
-      if command -v setsid >/dev/null 2>&1; then
-        setsid sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
-      else
-        sh "$0" _native-worker >/dev/null 2>&1 </dev/null &
-      fi
+    if tethering_on; then
+      schedule_native_rebuild
       echo "native=rebuilding (tether stop→start; AP blip ~5-15s; see log; poll: dhcpdns.sh status)"
       exit 0
     fi

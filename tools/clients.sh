@@ -1,33 +1,52 @@
 #!/system/bin/sh
-# tools/clients.sh —— 热点客户端访问控制：白名单 / 客户端上限 / 踢人
+# tools/clients.sh —— 热点客户端访问控制：白名单 / 客户端上限 / 踢人 / 暂停 / 受限页面
+#
+# 1.92 协议化（docs/48）：本脚本计算“意图”并写 $AH_STATE_DIR/clients.json
+#   （schema: conf/schema/clients.schema），再调用 tools/netctl.sh reconcile；
+#   AH_CLIENTS（filter v4+v6）/ AH_PAUSE / AH_PORTAL 由 netctl 统一生成，不再由本脚本直写。
+#   - apply/clear：写意图 + reconcile；意图签名未变时幂等返回（不调 netctl）。
+#   - 降级：若 netctl 不支持 clients 意图（缺 nc_clients_protocol 标记或 clients.schema），
+#     或显式设置 AH_CLIENTS_LEGACY=1，则回退到旧版直写实现（下面 legacy 区块，行为同 1.91）。
+#     旧版直写只在降级时使用；test_ownership.sh 将直接 iptables 写操作限定在该区块内。
 #
 # 原理：AP 是路由模式（非桥接），客户端帧从 AP 接口进来，可用 iptables 的
-#       -m mac --mac-source 精确匹配。新建 AH_CLIENTS 链挂在 INPUT/FORWARD 的
+#       -m mac --mac-source 精确匹配。AH_CLIENTS 链挂在 INPUT/FORWARD 的
 #       「-i <AP接口>」入口，只放行允许的 MAC，其余 DROP。
 #       被拒的设备仍能关联，但拿不到 DHCP、也无法转发 → 实际不可用。
 #
 # 用法：clients.sh apply | clear | list | status
 #       clients.sh allow <MAC> | deny <MAC>
 #       clients.sh kick <MAC> [秒=300] | unkick <MAC>
+#       clients.sh pause <MAC> | unpause <MAC>
 #       clients.sh mode on|off      （白名单开关，写回 config.conf）
+#       clients.sh portal on|off    （受限页面开关，写回 config.conf）
 #       clients.sh max <N>          （客户端上限，写回 config.conf，0=不限）
 MODDIR=$(cd "${0%/*}/.." && pwd)
-. "$MODDIR/config.conf"
+CONF=${AH_CONFIG:-$MODDIR/config.conf}
+[ -f "$CONF" ] && . "$CONF" 2>/dev/null
 
-ALLOW=$MODDIR/clients.allow
-BLOCK=/data/local/tmp/ah_clients.block      # 每行：MAC 过期时间戳
-ACTIVE=/data/local/tmp/ah_block_active
+# 状态/意图目录：默认 /data/local/tmp/ah_state；离线测试用 AH_STATE_DIR / STATE_SCHEMA_DIR 覆盖。
+. "$MODDIR/tools/state.sh"
+
+NETCTL=$MODDIR/tools/netctl.sh
+CLIENTS_JSON=$AH_STATE_DIR/clients.json
+TMP_CLIENTS=${AH_CLIENTS_TMP:-/data/local/tmp}
+ALLOW=${AH_CLIENTS_ALLOW:-$MODDIR/clients.allow}
+BLOCK=$TMP_CLIENTS/ah_clients.block      # 每行：MAC 过期时间戳
+ACTIVE=$TMP_CLIENTS/ah_block_active
+PAUSE=$TMP_CLIENTS/ah_clients.pause      # 每行一个 MAC
+SIG=$TMP_CLIENTS/ah_clients.sig
+PORTAL_SH=${AH_CLIENTS_PORTAL_SH:-$MODDIR/tools/portal.sh}
+PORTAL_PORT=${PORTAL_PORT:-8088}
+LOG=${AH_LOG:-/data/local/tmp/auto_hotspot.log}
 CHAIN=AH_CLIENTS
 PAUSE_CHAIN=AH_PAUSE                        # 只断外网、保留局域网
-PAUSE=/data/local/tmp/ah_clients.pause      # 每行一个 MAC
-V6=ip6tables                                # IPv4 链的 IPv6 镜像（见 apply 里的说明）
+V6=ip6tables                                # IPv4 链的 IPv6 镜像（见 legacy apply 里的说明）
 NAT_CHAIN=AH_PORTAL
-PORTAL_PORT=${PORTAL_PORT:-8088}
-SIG=/data/local/tmp/ah_clients.sig
-LOG=/data/local/tmp/auto_hotspot.log
+mkdir -p "$TMP_CLIENTS" 2>/dev/null
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [clients] $*" >> "$LOG"; }
-has_v6() { command -v "$V6" >/dev/null 2>&1 && [ -x /system/bin/$V6 ]; }
+has_v6() { command -v "$V6" >/dev/null 2>&1; }
 v6_blocked() { has_v6 && [ -n "$($V6 -S $CHAIN 2>/dev/null | grep -m1 -- '-j DROP')" ]; }
 
 ap_iface() {
@@ -61,23 +80,6 @@ ap_ip() {
 
 # 计算"已连接但不在允许列表"的设备
 build_paused() { [ -f "$PAUSE" ] && grep -vE '^[[:space:]]*(#|$)' "$PAUSE" | tr 'A-Z' 'a-z'; }
-
-# 暂停外网：匹配源 MAC，目标是"非热点网段"才 DROP（局域网 / 手机服务照常）
-# 这条链不受白名单开关影响，clear() 也不会删它
-apply_pause() {
-  local ifc ip subnet m
-  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
-  ip=$(ap_ip); [ -z "$ip" ] && return 0
-  subnet=$(echo "$ip" | awk -F. '{print $1"."$2"."$3".0/24"}')
-  iptables -N $PAUSE_CHAIN 2>/dev/null
-  iptables -F $PAUSE_CHAIN 2>/dev/null
-  for m in $(build_paused); do
-    iptables -A $PAUSE_CHAIN -m mac --mac-source "$m" ! -d "$subnet" -j DROP 2>/dev/null
-  done
-  # 直达钩子必须排在 AH_CLIENTS 前面（白名单会 RETURN，先在它之前拦掉外网）
-  while iptables -D FORWARD -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null; do :; done
-  iptables -I FORWARD 1 -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null
-}
 
 build_blocked() {
   local mac m out=""
@@ -123,14 +125,36 @@ policy_active() {
   return 1
 }
 
-apply() {
+# >>> clients legacy direct-write fallback
+# 仅当 netctl 不支持 clients 意图（旧版 netctl/缺 schema）或 AH_CLIENTS_LEGACY=1 时使用。
+# 行为与 1.91 完全一致：直接写 AH_CLIENTS/AH_PAUSE/AH_PORTAL。test_ownership.sh 限定
+# 本文件的直接 iptables 写操作只允许出现在这两个标记之间。
+#
+# 暂停外网：匹配源 MAC，目标是"非热点网段"才 DROP（局域网 / 手机服务照常）
+# 这条链不受白名单开关影响，clear() 也不会删它
+apply_pause() {
+  local ifc ip subnet m
+  ifc=$(ap_iface); [ -z "$ifc" ] && return 0
+  ip=$(ap_ip); [ -z "$ip" ] && return 0
+  subnet=$(echo "$ip" | awk -F. '{print $1"."$2"."$3".0/24"}')
+  iptables -N $PAUSE_CHAIN 2>/dev/null
+  iptables -F $PAUSE_CHAIN 2>/dev/null
+  for m in $(build_paused); do
+    iptables -A $PAUSE_CHAIN -m mac --mac-source "$m" ! -d "$subnet" -j DROP 2>/dev/null
+  done
+  # 直达钩子必须排在 AH_CLIENTS 前面（白名单会 RETURN，先在它之前拦掉外网）
+  while iptables -D FORWARD -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null; do :; done
+  iptables -I FORWARD 1 -i "$ifc" -j $PAUSE_CHAIN 2>/dev/null
+}
+
+legacy_apply() {
   local ifc allowed blocked sig ip portal=0
   ifc=$(ap_iface)
-  [ -z "$ifc" ] && { clear; return 0; }
+  [ -z "$ifc" ] && { legacy_clear; return 0; }
 
   allowed=$(build_allowed)
   if ! policy_active; then
-    clear
+    legacy_clear
     apply_pause          # 白名单关着，"暂停外网"照样生效
     return 0
   fi
@@ -164,7 +188,7 @@ apply() {
       iptables -A $CHAIN -m mac --mac-source "$m" -p tcp --dport "$PORTAL_PORT" -j RETURN 2>/dev/null
     done
   fi
-  iptables -A $CHAIN -j DROP
+  iptables -A $CHAIN -j DROP 2>/dev/null
   iptables -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
   iptables -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || iptables -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
 
@@ -179,7 +203,7 @@ apply() {
     for m in $allowed; do
       $V6 -A $CHAIN -m mac --mac-source "$m" -j RETURN 2>/dev/null
     done
-    $V6 -A $CHAIN -j DROP
+    $V6 -A $CHAIN -j DROP 2>/dev/null
     $V6 -C INPUT   -i "$ifc" -j $CHAIN 2>/dev/null || $V6 -I INPUT   1 -i "$ifc" -j $CHAIN 2>/dev/null
     $V6 -C FORWARD -i "$ifc" -j $CHAIN 2>/dev/null || $V6 -I FORWARD 1 -i "$ifc" -j $CHAIN 2>/dev/null
   fi
@@ -194,13 +218,13 @@ apply() {
     done
     iptables -t nat -C PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null \
       || iptables -t nat -I PREROUTING 1 -i "$ifc" -j $NAT_CHAIN 2>/dev/null
-    [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" start >/dev/null 2>&1
+    [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" start >/dev/null 2>&1
     log "restricted access enabled: blocking [$(echo $blocked | tr ' ' ',')], port 80 → $ip:$PORTAL_PORT"
   else
     iptables -t nat -D PREROUTING -i "$ifc" -j $NAT_CHAIN 2>/dev/null
     iptables -t nat -F $NAT_CHAIN 2>/dev/null
     iptables -t nat -X $NAT_CHAIN 2>/dev/null
-    [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" stop >/dev/null 2>&1
+    [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" stop >/dev/null 2>&1
   fi
 
   # AH_CLIENTS 刚被插到 FORWARD 第 1 条，把 pause 重新顶到它前面
@@ -210,7 +234,7 @@ apply() {
   log "client policy applied: allow [${allowed:-none}] block [${blocked:-none}] (IPv4${has_v6:+IPv6})"
 }
 
-clear() {
+legacy_clear() {
   local ifc
   ifc=$(ap_iface)
   if [ -n "$ifc" ]; then
@@ -232,15 +256,136 @@ clear() {
   fi
   iptables -t nat -F $NAT_CHAIN 2>/dev/null
   iptables -t nat -X $NAT_CHAIN 2>/dev/null
-  [ -x "$MODDIR/tools/portal.sh" ] && sh "$MODDIR/tools/portal.sh" stop >/dev/null 2>&1
+  [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" stop >/dev/null 2>&1
   rm -f "$SIG"
+}
+# <<< clients legacy direct-write fallback
+
+# ---------------- 意图路径：clients.json → netctl reconcile ----------------
+netctl_supports_clients() {
+  [ "${AH_CLIENTS_LEGACY:-0}" = "1" ] && return 1
+  [ -f "$NETCTL" ] || return 1
+  [ -f "$STATE_SCHEMA_DIR/clients.schema" ] || return 1
+  grep -F 'nc_clients_protocol' "$NETCTL" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+norm_macs() { # 任意空白分隔列表 → 小写、合法、去重、空格分隔
+  printf '%s\n' $1 | tr 'A-Z' 'a-z' | awk '
+    function okmac(s) { return s ~ /^([0-9a-f][0-9a-f]:){5}[0-9a-f][0-9a-f]$/ }
+    okmac($0) && !seen[$0]++ { printf "%s%s", (n++ ? " " : ""), $0 }'
+}
+
+pause_subnet() { echo "$1" | awk -F. 'NF==4 {printf "%s.%s.%s.0/24\n", $1, $2, $3}'; }
+
+intent_read_old() { # 读旧意图里与 clear 保留暂停相关的字段
+  I_OLD_IFACE=""; I_OLD_SUBNET=""
+  [ -f "$CLIENTS_JSON" ] || return 0
+  I_OLD_IFACE=$(state_get "$CLIENTS_JSON" iface 2>/dev/null)
+  I_OLD_SUBNET=$(state_get "$CLIENTS_JSON" subnet 2>/dev/null)
+  return 0
+}
+
+# 写 clients.json + reconcile；签名未变直接返回（幂等）。参数：
+# want ifc allowed blocked portal portal_ip paused subnet
+intent_commit() {
+  local want="$1" ifc="$2" allowed="$3" blocked="$4" portal="$5" pip="$6" paused="$7" subnet="$8"
+  local sig
+  sig="$ifc|$want|$allowed|$blocked|$portal|$pip|$PORTAL_PORT|$paused|$subnet"
+  if [ -f "$CLIENTS_JSON" ] && [ "$(cat "$SIG" 2>/dev/null)" = "$sig" ]; then
+    return 0
+  fi
+  if ! state_write clients want="$want" iface="$ifc" allowed="$allowed" blocked="$blocked" \
+       portal="$portal" portal_ip="$pip" portal_port="$PORTAL_PORT" paused="$paused" subnet="$subnet" \
+       >/dev/null 2>&1; then
+    log "✗ clients.json write failed (policy not applied)"
+    return 1
+  fi
+  if ! sh "$NETCTL" reconcile >/dev/null 2>&1; then
+    log "✗ netctl reconcile failed (policy not confirmed)"
+    rm -f "$SIG"
+    return 1
+  fi
+  echo "$sig" > "$SIG"
+
+  if [ "$want" = "1" ]; then
+    if [ "$portal" = "1" ]; then
+      [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" start >/dev/null 2>&1
+      log "restricted access enabled: blocking [$(echo $blocked | tr ' ' ',')], port 80 → $pip:$PORTAL_PORT"
+    else
+      [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" stop >/dev/null 2>&1
+    fi
+    log "client policy applied: allow [${allowed:-none}] block [${blocked:-none}] (IPv4${has_v6:+IPv6})"
+  else
+    # ACL/门户已撤；AH_PAUSE 仍按 paused 意图由 netctl 保留/清理
+    [ -f "$PORTAL_SH" ] && sh "$PORTAL_SH" stop >/dev/null 2>&1
+  fi
+  return 0
+}
+
+intent_apply() {
+  local ifc ip allowed="" blocked="" paused="" portal=0 pip="" subnet="" want=0
+  intent_read_old
+  paused=$(norm_macs "$(build_paused)")
+  ifc=$(ap_iface)
+  if [ -z "$ifc" ]; then
+    # AP 不在：清 ACL；沿用旧意图的 iface/subnet 保留 AH_PAUSE（旧 clear 也不删暂停）
+    intent_commit 0 "$I_OLD_IFACE" "" "" 0 "" "$paused" "$I_OLD_SUBNET"
+    return 0
+  fi
+
+  ip=$(ap_ip)
+  [ -n "$ip" ] && subnet=$(pause_subnet "$ip")
+  allowed=$(norm_macs "$(build_allowed)")
+  if policy_active; then
+    want=1
+    blocked=$(norm_macs "$(build_blocked)")
+    if [ "${CLIENT_WHITELIST:-0}" = "1" ] && [ "${CLIENT_PORTAL:-1}" = "1" ] \
+       && [ -n "$blocked" ] && [ -n "$ip" ]; then
+      portal=1; pip=$ip
+    fi
+  else
+    want=0; allowed=""; blocked=""; portal=0; pip=""
+  fi
+  intent_commit "$want" "$ifc" "$allowed" "$blocked" "$portal" "$pip" "$paused" "$subnet"
+}
+
+intent_clear() {
+  local ifc ip paused subnet=""
+  intent_read_old
+  paused=$(norm_macs "$(build_paused)")
+  ifc=$(ap_iface)
+  if [ -n "$ifc" ]; then
+    ip=$(ap_ip)
+    [ -n "$ip" ] && subnet=$(pause_subnet "$ip")
+  fi
+  [ -n "$ifc" ] || ifc="$I_OLD_IFACE"
+  [ -n "$subnet" ] || subnet="$I_OLD_SUBNET"
+  # 旧 clear 只撤 AH_CLIENTS/AH_PORTAL，保留 AH_PAUSE；意图里继续保留 paused + 其网段。
+  intent_commit 0 "$ifc" "" "" 0 "" "$paused" "$subnet"
+}
+
+apply() {
+  if netctl_supports_clients; then
+    intent_apply
+  else
+    legacy_apply
+  fi
+}
+
+clear() {
+  if netctl_supports_clients; then
+    intent_clear
+  else
+    legacy_clear
+  fi
 }
 
 show_list() {
   local mac m mark
   echo "接口: $(ap_iface)"
   echo "模式: 白名单=$([ "${CLIENT_WHITELIST:-0}" = 1 ] && echo 开 || echo 关)  上限=${MAX_CLIENTS:-0}  受限页面=$([ "${CLIENT_PORTAL:-1}" = 1 ] && echo 开 || echo 关)"
-  [ -x "$MODDIR/tools/portal.sh" ] && { printf "门户: "; sh "$MODDIR/tools/portal.sh" status 2>/dev/null | head -1; }
+  [ -f "$PORTAL_SH" ] && { printf "门户: "; sh "$PORTAL_SH" status 2>/dev/null | head -1; }
   printf "IPv6 封禁: %s\n" "$(v6_blocked && echo 生效 || echo 未生效)"
   iptables -L $CHAIN -v -n 2>/dev/null | awk '$3=="DROP" && $1+0>0 {printf "  v4 DROP: %s 包 / %s 字节\n", $1, $2}'
   if has_v6; then
@@ -266,7 +411,7 @@ show_list() {
 }
 
 set_cfg() {  # $1=key $2=value
-  local f="$MODDIR/config.conf"
+  local f="$CONF"
   if grep -qE "^$1=" "$f"; then
     sed -i "s|^$1=.*|$1=$2|" "$f"
   else
@@ -324,21 +469,21 @@ case "$1" in
       off|0) set_cfg CLIENT_WHITELIST 0; echo "白名单模式：关" ;;
       *) echo "用法: clients.sh mode on|off" >&2; exit 2 ;;
     esac
-    . "$MODDIR/config.conf"; apply ;;
+    . "$CONF" 2>/dev/null; apply ;;
   portal)
     case "$2" in
       on|1)  set_cfg CLIENT_PORTAL 1; echo "受限页面：开（未授权设备访问网页会看到提示页）" ;;
       off|0) set_cfg CLIENT_PORTAL 0; echo "受限页面：关（未授权设备完全断网）" ;;
       *) echo "用法: clients.sh portal on|off" >&2; exit 2 ;;
     esac
-    . "$MODDIR/config.conf"; apply ;;
+    . "$CONF" 2>/dev/null; apply ;;
   max)
     case "$2" in
       ''|*[!0-9]*) echo "用法: clients.sh max <N>（0=不限）" >&2; exit 2 ;;
     esac
     set_cfg MAX_CLIENTS "$2"; echo "客户端上限：$2"
-    . "$MODDIR/config.conf"; apply ;;
+    . "$CONF" 2>/dev/null; apply ;;
   *)
-    echo "用法: clients.sh apply|clear|list|status|allow <MAC>|deny <MAC>|kick <MAC> [秒]|unkick <MAC>|mode on|off|max <N>|portal on|off" >&2
+    echo "用法: clients.sh apply|clear|list|status|allow <MAC>|deny <MAC>|kick <MAC> [秒]|unkick <MAC>|pause <MAC>|unpause <MAC>|mode on|off|max <N>|portal on|off" >&2
     exit 2 ;;
 esac
