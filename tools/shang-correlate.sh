@@ -1,16 +1,19 @@
 #!/system/bin/sh
-# tools/shang-correlate.sh —— S-hang 关联报告（events + context/tail + dns-rtt + dns-rtt-direct），只读（1.96）
+# tools/shang-correlate.sh —— S-hang 关联报告（events + context/tail + dns-rtt + dns-rtt-direct），只读（1.96；1.97 加 --probe-fails）
 #
 # 背景：docs/56 的手工对拍（每个 dns_stopped_watch 前 45s 最近 RTT）已脚本化；1.95 起
 # dns_watch_context 末尾带 dnslog_tail（docs/57），另有直连主上游 dns-rtt-direct.tsv（docs/58，9 列）。
 # 本工具把 events / context / tail 域名 / RTT / direct / 随后 force_fb+dns_proxy_start 一次对齐，
 # 并输出自然 S-hang 汇总。只读：不改/不删/不创建任何文件；输出只到 stdout/stderr；不 SSH、不触发重启。
+# 1.97：--probe-fails 追加 probe-fail 分节（dns_probe_fail + dns_probe_fail_context 21 字段 / recvq=0 候选 /
+# 后续 dns_probe_fallback / dns_probe_restart / dns_upstream_fallback / dns_proxy_start / dns_probe_ok 恢复），
+# 默认不输出该分节；旧事件块与旧 summary 字段/顺序/数值完全不变。
 #
 # 用法：
 #   shang-correlate.sh [--date YYYY-MM-DD | --events FILE]
 #                      [--rtt FILE] [--direct FILE]
 #                      [--since TS] [--until TS] [--last N]
-#                      [--test-window START-END]... [--top N] [--help]
+#                      [--test-window START-END]... [--top N] [--probe-fails] [--help]
 #
 # 默认输入（env 可覆盖目录）：
 #   events  = ${AH_STATE_DIR:-/data/local/tmp/ah_state}/events-<date>.jsonl（date 默认今天，date +%Y-%m-%d）
@@ -27,6 +30,10 @@
 #   --last N            在 --since/--until 过滤后只取最后 N 个 dns_stopped_watch（N>=1）
 #   --test-window A-B   可重复；ts 落在 [A,B] 的事件标 scope=test（不计入“自然 S-hang”）；epoch 秒
 #   --top N             tail Top 输出前 N 个域名（默认 5；0=全部）
+#   --probe-fails       追加 probe-fail 分节（旧 blocks/summary 不变）：每个 dns_probe_fail 锚点 1 块 +
+#                       dns_probe_fail_context（21 字段；recvq=0 有效/recvq=- 不可读，recvq_zero=1/0）+
+#                       后续 fallback/restart/upstream_fallback/proxy_start/下一 dns_probe_ok（到恢复）；
+#                       再输出 probe_fail_* 汇总；不传该选项时输出与 1.96 完全一致（无该分节）。
 #   -h, --help          本帮助
 #
 # 口径（细节见 docs/61）：
@@ -43,6 +50,12 @@
 #   summary：自然 S-hang = kind=S 且 scope=natural；RTT/direct/tail Top 均只统计自然 S-hang。
 #           force_fb 数 = events 文件（受 --since/--until 过滤、不受 --last 影响）里的 dns_upstream_fallback 数；
 #           follow_* 是选中事件随后 10s 实际出现的事件数。
+#   probe-fail（仅 --probe-fails）：锚点 = dns_probe_fail（只在 fails 0→1 写，fails 恒 1）；配紧随其后同 ts 或
+#           +1s 内（未占用）的 dns_probe_fail_context；recvq=0 有效（recvq_zero=1）、recvq=- 不可读（recvq_zero=0）；
+#           follow 到首个 dns_probe_ok（锚点→恢复）或下一个 dns_probe_fail 前/EOF；dns_proxy_start 只认
+#           dns_probe_restart 后 10s 内（[restart.ts, restart.ts+10]）；two_strike=1 表示有 restart 且 state!=T；
+#           --since/--until 同样筛 probe_fail 锚点；--last 对 stopped_watch 与 probe_fail 锚点各自取最后 N 个；
+#           --test-window 给 probe_fail 锚点标 scope=test|natural；probe_fail_total 仍是全文件锚点数。
 #   缺文件：events 缺失/不可读 → 仍打印报告与零汇总，stderr 提示，rc=1；events 存在但为空 → rc=0。
 #           dns-rtt/direct 缺失或为空 → 对应字段 -/miss、比例 0.0，rc 仍 0。
 #   time：用 date -d "@ts" 转本地时间 YYYY-MM-DDTHH:MM:SS（不依赖 gawk 时间函数；date 失败则 -）。
@@ -61,6 +74,7 @@ UNTIL=""
 LAST=""
 TOP="5"
 TEST_WINDOWS=""
+PROBE_FAILS=0
 
 help() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -109,6 +123,8 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || die "--top 需要非负整数 N"
       is_uint "$2" || die "invalid --top (want N>=0): $2"
       TOP=$2; shift 2 ;;
+    --probe-fails)
+      PROBE_FAILS=1; shift ;;
     -h|--help)
       help; exit 0 ;;
     *) die "未知参数: $1（用 --help 看用法）" ;;
@@ -144,7 +160,8 @@ awk -v E_EXISTS="$E_EXISTS" -v E_NONEMPTY="$E_NONEMPTY" \
     -v R_EXISTS="$R_EXISTS" -v R_NONEMPTY="$R_NONEMPTY" \
     -v D_EXISTS="$D_EXISTS" -v D_NONEMPTY="$D_NONEMPTY" \
     -v SINCE="$SINCE" -v UNTIL="$UNTIL" -v LAST="$LAST" -v TOP="$TOP" \
-    -v TEST_WINDOWS="$TEST_WINDOWS" -v BEFORE_S=45 -v AFTER_S=10 '
+    -v TEST_WINDOWS="$TEST_WINDOWS" -v PROBE_FAILS="$PROBE_FAILS" \
+    -v BEFORE_S=45 -v AFTER_S=10 '
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function dash(s) { return (s == "") ? "-" : s }
 
@@ -232,15 +249,18 @@ function extras_scan(raw,   em, k, it, eq, evv, sl, ms, rc) {
   }
 }
 
-# 解析 dnslog_tail：| 分段；TQ=最后 query[...] 域名，TR=最后 reply 域名，TN=段数。
+# 解析 dnslog_tail：| 分段；TQ=最后 query[...] 域名，TR=最后 reply 域名，TN=段数，TL=最后一段类型（query/reply/other/none）。
 function tail_parse(tail,   n, a, i, seg, p, rest, e, c) {
-  TQ = ""; TR = ""; TN = 0
+  TQ = ""; TR = ""; TN = 0; TL = "none"
   if (tail == "" || tail == "-") return
   n = split(tail, a, "|")
   for (i = 1; i <= n; i++) {
     seg = a[i]
     if (seg == "") continue
     TN++
+    if (index(seg, "query[") > 0) TL = "query"
+    else if (index(seg, "reply") > 0) TL = "reply"
+    else TL = "other"
     p = index(seg, "query[")
     if (p > 0) {
       rest = substr(seg, p + 6)
@@ -641,6 +661,293 @@ BEGIN {
   printf "proxy_start_total=%d\n", pxTotal
   printf "follow_proxy_start_events=%d\n", followPx
   printf "natural_follow_proxy_start=%d\n", natFollowPx
+
+  # ==========================================================================
+  # 1.97 probe-fail 分节（仅 --probe-fails；默认不输出，旧输出逐字节不变）
+  # ==========================================================================
+  if (PROBE_FAILS + 0 == 1) {
+    # ---- 配对：dns_probe_fail → 紧随其后、同 ts 或 +1s 内、未占用的 dns_probe_fail_context ----
+    # （docs/57 §2.1：shell 每个事件各自 date +%s，通常同秒，context 抓取跨秒时 ≤1s；按相邻行顺序更稳。）
+    for (i = 1; i <= evN; i++) {
+      pf_ctx_of[i] = 0
+      if (ev_name[i] != "dns_probe_fail") continue
+      for (j = i + 1; j <= evN; j++) {
+        if (ev_name[j] == "dns_probe_fail") break
+        if (ev_ts[j] < ev_ts[i]) continue
+        if (ev_ts[j] > ev_ts[i] + 1) break
+        if (ev_name[j] == "dns_probe_fail_context" && !pf_ctx_used[j]) {
+          pf_ctx_of[i] = j; pf_ctx_used[j] = 1; break
+        }
+      }
+    }
+
+    # ---- 选锚点：--since/--until 过滤；--last N 与 stopped_watch 一样只取最后 N 个 ----
+    pfTotal = 0; pfSelN = 0
+    for (i = 1; i <= evN; i++) {
+      if (ev_name[i] != "dns_probe_fail") continue
+      pfTotal++
+      if (SINCE != "" && ev_ts[i] < SINCE + 0) continue
+      if (UNTIL != "" && ev_ts[i] > UNTIL + 0) continue
+      pfSelN++; pfSel[pfSelN] = i
+    }
+    if (lastN > 0 && pfSelN > lastN) {
+      drop = pfSelN - lastN
+      for (k = 1; k <= pfSelN - drop; k++) pfSel[k] = pfSel[k + drop]
+      pfSelN -= drop
+    }
+
+    # ---- 逐锚点：context 字段 + episode（到首个 dns_probe_ok / 下一锚点前 / EOF）follow ----
+    for (k = 1; k <= pfSelN; k++) {
+      i = pfSel[k]; aTs = ev_ts[i]
+      cj = pf_ctx_of[i]; pf_ctx[k] = cj
+      if (cj > 0) {
+        cd = ev_detail[cj]
+        pf_state[k] = kv_get(cd, "state")
+        pf_wchan[k] = kv_get(cd, "wchan")
+        pf_recvq[k] = kv_get(cd, "recvq")
+        pf_pid[k] = kv_get(cd, "pid")
+        pf_dnsfails[k] = kv_get(cd, "dns_fails")
+        pf_load1[k] = kv_get(cd, "load1")
+        pf_load5[k] = kv_get(cd, "load5")
+        pf_load15[k] = kv_get(cd, "load15")
+        pf_memavail[k] = kv_get(cd, "memavail")
+        pf_dnslog[k] = kv_get(cd, "dnslog")
+        pf_rchar[k] = kv_get(cd, "rchar")
+        pf_wchar[k] = kv_get(cd, "wchar")
+        pf_syscr[k] = kv_get(cd, "syscr")
+        pf_syscw[k] = kv_get(cd, "syscw")
+        pf_tail[k] = kv_get(cd, "dnslog_tail")
+        pf_dnsprobe[k] = kv_get(cd, "dns_probe")
+        pf_dnsup[k] = kv_get(cd, "dns_up")
+        pf_failopen[k] = kv_get(cd, "fail_open")
+        pf_dnsfailover[k] = kv_get(cd, "dns_failover")
+        pf_vpn[k] = kv_get(cd, "vpn")
+        pf_probets[k] = kv_get(cd, "probe_ts")
+        tail_parse(pf_tail[k])
+        pf_tq[k] = TQ; pf_tr[k] = TR; pf_tn[k] = TN; pf_tl[k] = TL
+        if (pf_recvq[k] == "0") { pf_rqzero[k] = 1; pf_rqkind[k] = "zero" }
+        else if (pf_recvq[k] ~ /^[0-9]+$/) { pf_rqzero[k] = 0; pf_rqkind[k] = "positive" }
+        else { pf_rqzero[k] = 0; pf_rqkind[k] = "unreadable" }
+      } else {
+        pf_state[k] = "-"; pf_wchan[k] = "-"; pf_recvq[k] = "-"; pf_pid[k] = "-"; pf_dnsfails[k] = "-"
+        pf_load1[k] = "-"; pf_load5[k] = "-"; pf_load15[k] = "-"; pf_memavail[k] = "-"; pf_dnslog[k] = "-"
+        pf_rchar[k] = "-"; pf_wchar[k] = "-"; pf_syscr[k] = "-"; pf_syscw[k] = "-"
+        pf_tail[k] = "-"; pf_dnsprobe[k] = "-"; pf_dnsup[k] = "-"; pf_failopen[k] = "-"; pf_dnsfailover[k] = "-"
+        pf_vpn[k] = "-"; pf_probets[k] = "-"
+        pf_tq[k] = ""; pf_tr[k] = ""; pf_tn[k] = 0; pf_tl[k] = "none"; pf_rqzero[k] = 0; pf_rqkind[k] = "missing"
+      }
+
+      ptest = 0
+      for (w = 1; w <= twN; w++) if (aTs >= twS[w] && aTs <= twE[w]) ptest = 1
+      pf_scope[k] = ptest ? "test" : "natural"
+
+      okIdx = 0; epEnd = evN
+      for (j = i + 1; j <= evN; j++) {
+        if (ev_name[j] == "dns_probe_fail") { epEnd = j - 1; break }
+        if (ev_name[j] == "dns_probe_ok" && ev_ts[j] >= aTs) { okIdx = j; epEnd = j; break }
+      }
+
+      hIdx = 0; hCnt = 0; rCnt = 0; uIdx = 0; uCnt = 0; pCnt = 0; pFirst = 0; pPids = ""; pArs = ""
+      for (j = i + 1; j <= epEnd; j++) {
+        if (ev_ts[j] < aTs) continue
+        if (ev_name[j] == "dns_probe_fallback") { hCnt++; if (hIdx == 0) hIdx = j }
+        else if (ev_name[j] == "dns_probe_restart") { rCnt++; tmp_rst[rCnt] = j }
+        else if (ev_name[j] == "dns_upstream_fallback") { uCnt++; if (uIdx == 0) uIdx = j }
+      }
+      # proxy_start 只认 dns_probe_restart 之后 10s 内（[restart.ts, restart.ts+10]，含边界）的第一条未占用事件。
+      for (r = 1; r <= rCnt; r++) {
+        rj = tmp_rst[r]; rts = ev_ts[rj]
+        for (j = rj + 1; j <= epEnd; j++) {
+          if (ev_ts[j] < rts) continue
+          if (ev_ts[j] > rts + afterS) break
+          if (ev_name[j] == "dns_proxy_start" && !pf_pxused[j]) {
+            pf_pxused[j] = 1
+            pCnt++
+            if (pFirst == 0) pFirst = j
+            pp = kv_get(ev_detail[j], "pid")
+            pPids = (pPids == "" ? pp : pPids "," pp)
+            ars = ev_ts[j] - rts
+            pArs = (pArs == "" ? ars "" : pArs "," ars)
+            break
+          }
+        }
+      }
+
+      pf_hint_cnt[k] = hCnt
+      if (hIdx > 0) { pf_hint_ts[k] = ev_ts[hIdx]; pf_hint_delta[k] = ev_ts[hIdx] - aTs }
+      else { pf_hint_ts[k] = "-"; pf_hint_delta[k] = "-" }
+
+      pf_rst_cnt[k] = rCnt
+      if (rCnt > 0) {
+        pf_rst_ts[k] = ev_ts[tmp_rst[1]]; pf_rst_delta[k] = ev_ts[tmp_rst[1]] - aTs
+        deltas = ""
+        for (r = 1; r <= rCnt; r++) {
+          dd = ev_ts[tmp_rst[r]] - aTs
+          deltas = (deltas == "" ? dd "" : deltas "," dd)
+        }
+        pf_rst_deltas[k] = deltas
+      } else { pf_rst_ts[k] = "-"; pf_rst_delta[k] = "-"; pf_rst_deltas[k] = "-" }
+
+      pf_uf_cnt[k] = uCnt
+      if (uIdx > 0) {
+        pf_uf_ts[k] = ev_ts[uIdx]; pf_uf_delta[k] = ev_ts[uIdx] - aTs
+        pf_uf_ttl[k] = kv_get(ev_detail[uIdx], "ttl"); pf_uf_reason[k] = kv_get(ev_detail[uIdx], "reason")
+      } else { pf_uf_ts[k] = "-"; pf_uf_delta[k] = "-"; pf_uf_ttl[k] = "-"; pf_uf_reason[k] = "-" }
+
+      pf_px_cnt[k] = pCnt
+      if (pCnt > 0) {
+        pf_px_ts[k] = ev_ts[pFirst]; pf_px_delta[k] = ev_ts[pFirst] - aTs
+        pf_px_pids[k] = pPids; pf_px_ars[k] = pArs
+      } else { pf_px_ts[k] = "-"; pf_px_delta[k] = "-"; pf_px_pids[k] = "-"; pf_px_ars[k] = "-" }
+
+      if (okIdx > 0) { pf_ok[k] = 1; pf_ok_ts[k] = ev_ts[okIdx]; pf_ok_delta[k] = ev_ts[okIdx] - aTs }
+      else { pf_ok[k] = 0; pf_ok_ts[k] = "-"; pf_ok_delta[k] = "-" }
+
+      # two_strike：有 dns_probe_restart 且 context state 不是 T（T 是首败立即重启，不算 2-strike）；
+      # context 缺失时无法区分 T 立即 vs 2-strike → "-"。
+      # fails_min：由 episode 事件推断的“已计数失败次数”下界（dns_probe_fail 只在 0→1 写，锚点=1；
+      # 每个 restart 至少再 +1；出现 upstream_fallback 至少 3；T 立即时为 1）。
+      if (rCnt > 0) {
+        if (cj > 0) {
+          if (pf_state[k] == "T") { pf_two[k] = 0; pf_fmin[k] = 1 }
+          else { pf_two[k] = 1; pf_fmin[k] = 1 + rCnt; if (uCnt > 0 && pf_fmin[k] < 3) pf_fmin[k] = 3 }
+        } else {
+          pf_two[k] = "-"; pf_fmin[k] = (uCnt > 0 ? 3 : 1)
+        }
+      } else {
+        pf_two[k] = 0; pf_fmin[k] = (uCnt > 0 ? 3 : 1)
+      }
+    }
+
+    # ---- 打印 probe-fail blocks ----
+    print ""
+    print "# --- probe-fails ---"
+    for (k = 1; k <= pfSelN; k++) {
+      i = pfSel[k]; ts = ev_ts[i]
+      print ""
+      printf "probe_fail=%d/%d time=%s ts=%d probe=%s scope=%s fails=1\n", k, pfSelN, fmt_time(ts), ts, dash(ev_detail[i]), pf_scope[k]
+      printf "probe_fail_detail=%s\n", dash(ev_detail[i])
+      printf "context=%s recvq_zero=%d recvq_kind=%s state=%s wchan=%s recvq=%s pid=%s dns_fails=%s\n", ((pf_ctx[k] > 0) ? "present" : "missing"), pf_rqzero[k], pf_rqkind[k], pf_state[k], pf_wchan[k], pf_recvq[k], pf_pid[k], pf_dnsfails[k]
+      printf "load1=%s load5=%s load15=%s memavail=%s dnslog=%s\n", pf_load1[k], pf_load5[k], pf_load15[k], pf_memavail[k], pf_dnslog[k]
+      printf "rchar=%s wchar=%s syscr=%s syscw=%s\n", pf_rchar[k], pf_wchar[k], pf_syscr[k], pf_syscw[k]
+      printf "dns_probe=%s dns_up=%s fail_open=%s dns_failover=%s vpn=%s probe_ts=%s\n", pf_dnsprobe[k], pf_dnsup[k], pf_failopen[k], pf_dnsfailover[k], pf_vpn[k], pf_probets[k]
+      printf "dnslog_tail=%s\n", pf_tail[k]
+      printf "tail_last_query=%s tail_last_reply=%s tail_lines=%d tail_last_kind=%s\n", dash(pf_tq[k]), dash(pf_tr[k]), pf_tn[k], pf_tl[k]
+      printf "probe_fail_follow_fallback=%d probe_fail_follow_fallback_ts=%s probe_fail_follow_fallback_delta_s=%s probe_fail_follow_fallback_count=%d\n", ((pf_hint_cnt[k] > 0) ? 1 : 0), pf_hint_ts[k], pf_hint_delta[k], pf_hint_cnt[k]
+      printf "probe_fail_follow_restart=%d probe_fail_follow_restart_ts=%s probe_fail_follow_restart_delta_s=%s probe_fail_follow_restart_count=%d probe_fail_follow_restart_deltas=%s\n", ((pf_rst_cnt[k] > 0) ? 1 : 0), pf_rst_ts[k], pf_rst_delta[k], pf_rst_cnt[k], pf_rst_deltas[k]
+      printf "probe_fail_follow_upstream_fallback=%d probe_fail_follow_upstream_fallback_ts=%s probe_fail_follow_upstream_fallback_delta_s=%s probe_fail_follow_upstream_fallback_count=%d probe_fail_follow_upstream_fallback_ttl=%s probe_fail_follow_upstream_fallback_reason=%s\n", ((pf_uf_cnt[k] > 0) ? 1 : 0), pf_uf_ts[k], pf_uf_delta[k], pf_uf_cnt[k], pf_uf_ttl[k], pf_uf_reason[k]
+      printf "probe_fail_follow_proxy_start=%d probe_fail_follow_proxy_start_ts=%s probe_fail_follow_proxy_start_delta_s=%s probe_fail_follow_proxy_start_count=%d probe_fail_follow_proxy_start_pids=%s probe_fail_follow_proxy_start_after_restart_s=%s\n", ((pf_px_cnt[k] > 0) ? 1 : 0), pf_px_ts[k], pf_px_delta[k], pf_px_cnt[k], pf_px_pids[k], pf_px_ars[k]
+      printf "probe_fail_follow_ok=%d probe_fail_follow_ok_ts=%s probe_fail_follow_ok_delta_s=%s\n", pf_ok[k], pf_ok_ts[k], pf_ok_delta[k]
+      printf "two_strike=%s fails_min=%d\n", pf_two[k], pf_fmin[k]
+    }
+
+    # ---- 汇总（只统计选中锚点；total 例外=全文件） ----
+    pfTes = 0; pfNat = 0; pfCtxN = 0; pfNoCtx = 0
+    pfRZ = 0; pfRZCtx = 0; pfRZPos = 0; pfRZUnr = 0; pfRZMiss = 0
+    pfRZReply = 0; pfRZQuery = 0; pfRZRestart = 0; pfRZUf = 0; pfRZRec = 0
+    pfHintB = 0; pfHintE = 0; pfRstB = 0; pfRstE = 0; pfTwoB = 0
+    pfUfB = 0; pfUfE = 0; pfPxB = 0; pfPxE = 0
+    pfRec = 0; pfRecMax = 0; pfRecSum = 0
+    pfHintRec = 0; pfHintRecMax = 0; pfHintRecSum = 0
+    pfUfRec = 0; pfUfRecMax = 0; pfUfRecSum = 0
+    pfTailQ = 0; pfTailKR = 0; pfTailKQ = 0; pfTailKN = 0
+    for (k = 1; k <= pfSelN; k++) {
+      if (pf_scope[k] == "test") pfTes++; else pfNat++
+      if (pf_ctx[k] > 0) pfCtxN++; else pfNoCtx++
+      if (pf_rqkind[k] == "zero") {
+        pfRZ++; if (pf_ctx[k] > 0) pfRZCtx++
+        pf_zs[pf_state[k]]++
+        if (pf_tl[k] == "reply") pfRZReply++
+        if (pf_tl[k] == "query") pfRZQuery++
+        if (pf_rst_cnt[k] > 0) pfRZRestart++
+        if (pf_uf_cnt[k] > 0) pfRZUf++
+        if (pf_ok[k] == 1) pfRZRec++
+      } else if (pf_rqkind[k] == "positive") pfRZPos++
+      else if (pf_rqkind[k] == "unreadable") pfRZUnr++
+      else pfRZMiss++
+      if (pf_hint_cnt[k] > 0) { pfHintB++; pfHintE += pf_hint_cnt[k] }
+      if (pf_rst_cnt[k] > 0) { pfRstB++; pfRstE += pf_rst_cnt[k] }
+      if (pf_two[k] == 1) pfTwoB++
+      if (pf_uf_cnt[k] > 0) { pfUfB++; pfUfE += pf_uf_cnt[k] }
+      if (pf_px_cnt[k] > 0) { pfPxB++; pfPxE += pf_px_cnt[k] }
+      if (pf_ok[k] == 1) {
+        pfRec++
+        dd = pf_ok_delta[k]
+        if (dd > pfRecMax) pfRecMax = dd
+        pfRecSum += dd
+        if (pf_hint_cnt[k] > 0) {
+          dd = pf_ok_ts[k] - pf_hint_ts[k]
+          pfHintRec++
+          if (dd > pfHintRecMax) pfHintRecMax = dd
+          pfHintRecSum += dd
+        }
+        if (pf_uf_cnt[k] > 0) {
+          dd = pf_ok_ts[k] - pf_uf_ts[k]
+          pfUfRec++
+          if (dd > pfUfRecMax) pfUfRecMax = dd
+          pfUfRecSum += dd
+        }
+      }
+      if (pf_tq[k] != "") pfTailQ++
+      if (pf_tl[k] == "reply") pfTailKR++
+      else if (pf_tl[k] == "query") pfTailKQ++
+      else pfTailKN++
+    }
+    zsN = 0
+    for (st in pf_zs) { zsN++; zsA[zsN] = st }
+    for (a = 1; a <= zsN; a++) {
+      for (b = a + 1; b <= zsN; b++) {
+        if (pf_zs[zsA[b]] > pf_zs[zsA[a]] || (pf_zs[zsA[b]] == pf_zs[zsA[a]] && zsA[b] < zsA[a])) {
+          tmp = zsA[a]; zsA[a] = zsA[b]; zsA[b] = tmp
+        }
+      }
+    }
+    zsStr = ""
+    for (a = 1; a <= zsN; a++) zsStr = (zsStr == "" ? zsA[a] "=" pf_zs[zsA[a]] : zsStr "," zsA[a] "=" pf_zs[zsA[a]])
+    if (zsN == 0) zsStr = "none"
+
+    print ""
+    print "# --- probe-fail summary ---"
+    printf "probe_fail_total=%d\n", pfTotal
+    printf "probe_fail_selected=%d\n", pfSelN
+    printf "probe_fail_test=%d\n", pfTes
+    printf "probe_fail_natural=%d\n", pfNat
+    printf "probe_fail_with_context=%d\n", pfCtxN
+    printf "probe_fail_without_context=%d\n", pfNoCtx
+    printf "probe_fail_recvq_zero=%d\n", pfRZ
+    printf "probe_fail_recvq_zero_context=%d\n", pfRZCtx
+    printf "probe_fail_recvq_zero_states=%s\n", zsStr
+    printf "probe_fail_recvq_zero_tail_reply=%d\n", pfRZReply
+    printf "probe_fail_recvq_zero_tail_query=%d\n", pfRZQuery
+    printf "probe_fail_recvq_zero_restart=%d\n", pfRZRestart
+    printf "probe_fail_recvq_zero_upstream_fallback=%d\n", pfRZUf
+    printf "probe_fail_recvq_zero_recovered=%d\n", pfRZRec
+    printf "probe_fail_recvq_positive=%d\n", pfRZPos
+    printf "probe_fail_recvq_unreadable=%d\n", pfRZUnr
+    printf "probe_fail_recvq_missing=%d\n", pfRZMiss
+    printf "probe_fail_fallback=%d\n", pfHintB
+    printf "probe_fail_fallback_events=%d\n", pfHintE
+    printf "probe_fail_restart=%d\n", pfRstB
+    printf "probe_fail_restart_events=%d\n", pfRstE
+    printf "probe_fail_two_strike=%d\n", pfTwoB
+    printf "probe_fail_upstream_fallback=%d\n", pfUfB
+    printf "probe_fail_upstream_fallback_events=%d\n", pfUfE
+    printf "probe_fail_proxy_start=%d\n", pfPxB
+    printf "probe_fail_proxy_start_events=%d\n", pfPxE
+    printf "probe_fail_recovered=%d\n", pfRec
+    printf "probe_fail_recovery_delay_max=%d\n", pfRecMax
+    printf "probe_fail_recovery_delay_avg=%.1f\n", (pfRec > 0 ? pfRecSum / pfRec : 0)
+    printf "probe_fail_fallback_recovered=%d\n", pfHintRec
+    printf "probe_fail_fallback_recovery_delay_max=%d\n", pfHintRecMax
+    printf "probe_fail_fallback_recovery_delay_avg=%.1f\n", (pfHintRec > 0 ? pfHintRecSum / pfHintRec : 0)
+    printf "probe_fail_upstream_fallback_recovered=%d\n", pfUfRec
+    printf "probe_fail_upstream_fallback_recovery_delay_max=%d\n", pfUfRecMax
+    printf "probe_fail_upstream_fallback_recovery_delay_avg=%.1f\n", (pfUfRec > 0 ? pfUfRecSum / pfUfRec : 0)
+    printf "probe_fail_tail_query=%d\n", pfTailQ
+    printf "probe_fail_tail_last_reply=%d\n", pfTailKR
+    printf "probe_fail_tail_last_query=%d\n", pfTailKQ
+    printf "probe_fail_tail_none=%d\n", pfTailKN
+  }
 
   exit ((eOK && !eErr) ? 0 : 1)
 }

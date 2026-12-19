@@ -9,6 +9,10 @@
 > **只读**：不改/不删/不创建任何文件；不 SSH、不触发重启/force_fb、不改版本、不 commit。
 > 本轮只做离线验证（真机运行建议见 §8）；未修改既有 `dns-rtt.sh` / `dns-rtt-direct.sh` /
 > `dns-report.sh` / `src/**` / `service.sh` / `module.prop`。
+>
+> **1.97 更新**：新增可选 `--probe-fails` 分节（`dns_probe_fail` + `dns_probe_fail_context` / Recv-Q=0 候选 /
+> probe-fail→restart·fallback·恢复 关联）。不传该选项时输出与 1.96 **逐字节一致**；旧 blocks/summary 与旧 337
+> 条断言不变。字段/口径/真机 drill 样例见 **§10**。
 
 ---
 
@@ -52,9 +56,10 @@ events-YYYY-MM-DD.jsonl ──┬─ dns_stopped_watch（S/T）── dns_watch_
 | **`tools/shang-correlate.sh`** | **以 `dns_stopped_watch` 为锚点**的事件级对拍（context/tail + 前 45s 最近样本 + 后 10s） | 回答“这次 S-hang 前有没有尖峰、最后 query 是什么域名、是否随后 force_fb” |
 | `tools/dns-report.sh` | 当前状态/重启计数/告警 | 看当下 DNS 健康与重启风暴 |
 
-> 本工具**只**配对 `dns_stopped_watch` 的 `dns_watch_context`；`dns_probe_fail_context`
-> （1.95 首次探针失败上下文，docs/57）不是本工具的输入事件，不会出现在事件块或汇总里。
-> `Recv-Q=0` 静默挂死仍需按 docs/57 §2.5 单独看 `dns_probe_fail_context`（见 §7）。
+> 本工具默认**只**配对 `dns_stopped_watch` 的 `dns_watch_context`；`dns_probe_fail_context`
+> （1.95 首次探针失败上下文，docs/57）不在旧事件块/旧 summary 里。**1.97 起**可显式加 `--probe-fails`
+> 追加独立的 probe-fail 分节（见 §10；默认输出不变）。`Recv-Q=0` 候选与 probe-fail→restart/fallback/恢复
+> 用该分节看（§10.5 有真机 drill 样例）。
 
 ---
 
@@ -510,9 +515,11 @@ docs/58 lead 后记（22:06，18 个 direct 样本）：`primary msft ge200=6/18
 3. **`dnslog_tail` 提取的边界**：压成 `_` 的 token + 160 字节截断可能从某行中间开始/在域名中间结束；
    只取 `query[...]` 行；只有 reply 时 `tail_last_query=-`；若域名含非标准字符或 `|`（正常不会）会误切；
    多段 query 取最后一条，reply 不参与最后 query。Top 只统计能解析出 query 的自然事件。
-4. **context 只配 `dns_watch_context`**：`dns_probe_fail_context`（含 `recvq=0` 静默挂死候选）**不在**本
-   工具输出里，且壳兜底 `dns_watch_trigger` 不写 context → `context=missing` 是预期现象。若要看首次
-   探针失败 / `Recv-Q=0`，请按 docs/57 §2.5 单独过滤 `dns_probe_fail_context`；后续可增强为合并两路。
+4. **context 只配 `dns_watch_context`**：旧事件块的 `context=` 只认 `dns_watch_context`；`dns_probe_fail_context`
+   （含 `recvq=0` 候选）不会混进旧 `context=`/旧汇总，壳兜底 `dns_watch_trigger` 不写 context →
+   `context=missing` 是预期现象。**1.97 起**用 `--probe-fails` 看 probe-fail 分节（§10）：`dns_probe_fail`
+   配对 `dns_probe_fail_context`（`context=present|missing`，`recvq_zero=1` 仅对有效 `recvq=0`）；
+   不加该选项时仍可用 docs/57 §2.5 的 grep 单看。
 5. **force_fb 归因是时间窗启发式**：`dns_upstream_fallback` 与 `dns_stopped_watch` 按 `[ts, ts+10]` 匹配；
    同 ts 先写出的 `shang_burst` fallback 已覆盖，但相邻/同秒的其它路径 fallback、或 10s 外的重试可能漏/误配。
    `force_fb` 汇总把 probe 驱动 fallback 也算入，用 `force_fb_shang_burst` / `force_fb_other` 区分；
@@ -585,7 +592,7 @@ docs/58 lead 后记（22:06，18 个 direct 样本）：`primary msft ge200=6/18
    ```
    期望两块 `tail_last_query` 分别为 `config.immersivetranslate.com`、`ai.immersivetranslate.com`；
    第 2 块 `follow_force_fb=1 reason=shang_burst`（若该 fallback 与 stopped 同 ts），两块 `follow_proxy_start=1`。
-   同时对照 docs/57 的 `dns-probe_fail_context`（本工具不输出它——见 §7.4）。
+   同时对照 docs/57 的 `dns_probe_fail_context`（1.97 起加 `--probe-fails` 看 §10；默认输出不含）。
 5. **核 docs/58 direct**：先跑 `sh tools/dns-rtt-direct.sh report` 看 18 样本级（primary msft 6/18=33.3%、
    google 1/18=5.6%、base 0、ctrl 0）；再看本工具事件块 `direct_primary`（force_fb 段应为 223.5.5.5）与
    `direct_ge200_events`/`direct_matched`。事件级分母是“前 45s 有 direct 样本的自然事件数”，不要拿它和
@@ -594,7 +601,8 @@ docs/58 lead 后记（22:06，18 个 direct 样本）：`primary msft ge200=6/18
    force_fb 窗口；`--top 10` 看全天 tail Top；`--test-window` 可重复（如把 T drill 时段也标记）。
 7. **仍待真机验证**：设备 `date -d "@ts"` 是否可用（1.94 `dns-report.sh` 已用同款 → 预期可用）；toybox
    `awk` 的 `getline < ENVIRON[...]`/`split`/`match` 行为；大文件（几十 MB）耗时；`dns-rtt-direct.tsv`
-   仍缺/短行时的容错（已 fake 覆盖）；`dns_probe_fail_context` 与 `recvq=0` 静默挂死仍按 docs/57 单独看。
+   仍缺/短行时的容错（已 fake 覆盖）；`dns_probe_fail_context` 与 `recvq=0` 候选用 1.97 的 `--probe-fails`
+   核（§10；本轮未真机跑 `--probe-fails`）。
 8. **回退**：本工具不改变任何运行时行为，直接删 `tools/shang-correlate.sh`、`tests/test_shang_correlate.sh`、
    `docs/61-shang-correlate.md` 即可；数据文件/配置/服务均未触碰。若 lead 集成时更新 `docs/README.md`
    索引，加一行 61 即可（不在本任务写范围）。
@@ -609,6 +617,9 @@ docs/58 lead 后记（22:06，18 个 direct 样本）：`primary msft ge200=6/18
 | `tests/test_shang_correlate.sh` | **新增**：离线夹具 + 337 断言（自然/测试/T、recvq、context 缺失、tail 提取、45/46s 边界、direct/ctrl/ge200、force_fb 同 ts/+10/+11s、汇总、--last/--since/--until/--test-window/--top、缺/空/CRLF、只读、无 grep-q） |
 | `docs/61-shang-correlate.md` | **新增**：本文（用法/字段/口径/对照 docs/56/57/58 的示例/风险/真机建议） |
 
+**1.97 增补**（同一写范围）：`tools/shang-correlate.sh`（新增 `--probe-fails` 分节，默认输出不变）、
+`tests/test_shang_correlate.sh`（+224 断言 → **561/0**）、本文件 §10；未改其它文件。
+
 未改：`tools/dns-rtt.sh`、`tools/dns-rtt-direct.sh`、`tools/dns-report.sh`、`src/**`、`tools/stabilityd.sh`、
 `tools/dnswatch*`、manifest/webui/clients/netctl/diy/dhcpdns/vpnstate/wakewait、`service.sh`、`module.prop`、
 其它 tests、`docs/README.md`。（工作树中 `service.sh`、`src/ahnetd/main.go`、`tools/stabilityd.sh` 等
@@ -621,3 +632,421 @@ docs/58 lead 后记（22:06，18 个 direct 样本）：`primary msft ge200=6/18
 - **tail Top 5（各 1 次，全部是客户端域名，不是 one.one.one.one）**：`ai.immersivetranslate.com`、`config.immersivetranslate.com`、`dc.services.visualstudio.com`、`i.ytimg.com`、`ynuf.alipay.com`。
 - 最新 4 块示例：22:03:21 `tail_last_query=ai.immersivetranslate.com` + `follow_force_fb=1 reason=shang_burst`；22:21:13 `tail_last_query=i.ytimg.com tail_last_reply=yt3.ggpht.com`；22:22:11 `ynuf.alipay.com` + follow force_fb；22:25:40 `dc.services.visualstudio.com` + follow force_fb。**S-hang 触发时 dnsmasq 尾部都是不同客户端域名（msftconnecttest/immersivetranslate/ytimg/alipay/visualstudio）**，支持“特定客户端域名在主上游慢 → 队列堆积”方向。
 - 真实运行未发现 toybox `date -d`/awk 问题；工具从 `/data/local/tmp` 只读运行。注意 5 个 tail 事件只是 1.95 部署后至 23:30 的样本，不能外推为全部 S-hang；`direct_matched=5` 因直连采样 21:57 才启动。
+
+---
+
+## 10. 1.97 扩展：`--probe-fails`（dns_probe_fail_context / Recv-Q=0 候选 / restart·fallback·恢复）
+
+> 1.97 **只扩展只读关联工具**：`tools/shang-correlate.sh` 新增可选 `--probe-fails` 分节，把 1.95 的
+> `dns_probe_fail` + `dns_probe_fail_context`（21 字段）与后续 `dns_probe_fallback` / `dns_probe_restart` /
+> `dns_upstream_fallback` / `dns_proxy_start` / 恢复 `dns_probe_ok` 对成 episode，并汇总 Recv-Q=0 候选、
+> 2-strike/restart/fallback/恢复延迟。**默认输出与 1.96 完全一致**（不传 `--probe-fails` 时无新分节/新字段）。
+> 不改 `src/**`、`tools/stabilityd.sh`、`tools/probe-fail-drill.sh`、版本/`module.prop`；不 SSH、不 commit、不跑全量。
+
+### 10.0 总览（1.97）
+
+| 项 | 结果 | 证据 |
+| :--- | :--- | :--- |
+| **新接口** | `--probe-fails`（无参数，可与其他选项同用）：在旧 summary 之后追加 `# --- probe-fails ---`（每锚点一块）和 `# --- probe-fail summary ---`（39 行 `probe_fail_*` 汇总）。 | `tools/shang-correlate.sh`；§10.1–§10.4 |
+| **旧输出兼容** | 不传 `--probe-fails`：无新分节/新字段（主夹具输出与改前一致；旧 337 断言原样通过）。传了该选项：`# --- probe-fails ---` 之前的旧 blocks/summary 与默认输出**逐行文本一致**（`t_eq` 比对），仅追加新分节。 | §10.6；`tests/test_shang_correlate.sh` |
+| **测试** | `sh tests/test_shang_correlate.sh` **561 通过 / 0 失败**（337 旧 + **224 新**）；`dash` 同 **561/0**；`test_probe_context` 58/0、`test_dnsstate` 430/0（均未改）；`sh -n`/`dash -n` rc0。 | §10.6 |
+| **真机样例** | lead 2026-12-20 00:11:19–00:12:17 受控 probe-fail drill 的 3 次 `recvq=0 state=S wchan=do_sys_poll` 首败上下文、2-strike restart（00:12:03/04）、fail3 fallback（00:12:08/10）、00:12:17 恢复 → 预期读数见 §10.5。 | docs/57/60 lead 补记；§10.5 |
+| **未做** | 未 SSH；**未在真机跑 `--probe-fails`**（只据 lead 补记推演预期）；未改 `probe-fail-drill`/`stabilityd`/`dnswatch`；未跑全量。 | §10.7/§10.8 |
+
+### 10.1 用法与接口
+
+```sh
+# 只读；在既有报告末尾追加 probe-fail 分节（drill 窗口 00:11:19–00:12:17 = 1797696679–1797696737）
+sh tools/shang-correlate.sh --events ./events-2026-12-20.jsonl \
+    --rtt ./dns-rtt.tsv --direct ./dns-rtt-direct.tsv \
+    --test-window 1797696679-1797696737 --probe-fails > probe-2026-12-20.txt
+
+# 设备上（只读；文件可读即可）
+sh /data/adb/modules/auto_hotspot/tools/shang-correlate.sh --date 2026-12-20 \
+    --test-window 1797696679-1797696737 --probe-fails
+
+# 只看某个 probe-fail 窗口（含边界）；follow 到恢复仍扫全文件 episode
+sh tools/shang-correlate.sh --events ./events-2026-12-20.jsonl \
+    --since 1797696719 --until 1797696719 --probe-fails
+```
+
+**新选项**：`--probe-fails` —— 无参数，默认关。开启后判定/输出顺序固定为：
+
+```text
+头部（不变）→ 旧 dns_stopped_watch 块（不变）→ # --- summary ---（不变）
+  → # --- probe-fails --- → 每个选中 dns_probe_fail 锚点一块（空行分隔）
+  → # --- probe-fail summary --- → probe_fail_* 汇总
+```
+
+- **不改旧字段/旧语义**：头部、旧 `event=` 块、`# --- summary ---` 的所有 key/顺序/值都不变；不传 `--probe-fails`
+  时脚本不会进入新分节逻辑（默认输出与 1.96 相同）。
+- **不新增输入文件**：仍只读 `events-*.jsonl` + 两份 TSV；不创建任何文件/目录/临时文件。
+- **过滤对 probe-fail 的语义**（与旧 `stopped_watch` 流独立但同规则）：
+  - `--since/--until`：按锚点 `ts` 含边界过滤；**follow（到恢复）仍扫全文件**，不被 `--until` 截断（同旧 `follow_*` 语义）。
+  - `--last N`：在 `--since/--until` 后，`stopped_watch` 与 `probe_fail` 锚点**各自**只取最后 N 个；
+    `probe_fail_total` 仍是全文件锚点数，`probe_fail_selected` 是 `--since/--until`+`--last` 后选中数。
+  - `--test-window`：给 probe_fail 锚点标 `scope=test|natural`（无 S/T/O 分类）；汇总的 `probe_fail_recvq_zero*` 等
+    仍按**全部选中锚点**计，用 `probe_fail_test` / `probe_fail_natural` 看拆分；drill 要标 test 需显式传窗口。
+  - `--top` 只影响旧 tail Top，不影响新分节；`--date/--events/--rtt/--direct` 照旧。
+- **缺/空 events**：缺失 → 仍打印零汇总、rc=1；空/只有坏行 → 零汇总、rc=0（新分节同样输出零 summary）。
+
+### 10.2 probe-fail 事件块（`# --- probe-fails ---` 下）
+
+示例（离线夹具 A；真实 drill 见 §10.5）：
+
+```text
+probe_fail=1/7 time=2026-12-20T00:11:19 ts=1797696679 probe=one.one.one.one scope=natural fails=1
+probe_fail_detail=one.one.one.one
+context=present recvq_zero=1 recvq_kind=zero state=S wchan=do_sys_poll recvq=0 pid=14205 dns_fails=1
+load1=12.66 load5=12.34 load15=11.60 memavail=3726132 dnslog=883003
+rchar=1026 wchar=883015 syscr=9 syscw=65403
+dns_probe=fail dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797696674
+dnslog_tail=dnsmasq:_query[A]_www.msftconnecttest.com_from_10.119.89.207|dnsmasq:_reply_www.msftconnecttest.com_is_13.107.4.52|dnsmasq:_reply_a39.d.akamai.net_is_23.2.20.202
+tail_last_query=www.msftconnecttest.com tail_last_reply=a39.d.akamai.net tail_lines=3 tail_last_kind=reply
+probe_fail_follow_fallback=1 probe_fail_follow_fallback_ts=1797696679 probe_fail_follow_fallback_delta_s=0 probe_fail_follow_fallback_count=1
+probe_fail_follow_restart=0 probe_fail_follow_restart_ts=- probe_fail_follow_restart_delta_s=- probe_fail_follow_restart_count=0 probe_fail_follow_restart_deltas=-
+probe_fail_follow_upstream_fallback=0 probe_fail_follow_upstream_fallback_ts=- probe_fail_follow_upstream_fallback_delta_s=- probe_fail_follow_upstream_fallback_count=0 probe_fail_follow_upstream_fallback_ttl=- probe_fail_follow_upstream_fallback_reason=-
+probe_fail_follow_proxy_start=0 probe_fail_follow_proxy_start_ts=- probe_fail_follow_proxy_start_delta_s=- probe_fail_follow_proxy_start_count=0 probe_fail_follow_proxy_start_pids=- probe_fail_follow_proxy_start_after_restart_s=-
+probe_fail_follow_ok=1 probe_fail_follow_ok_ts=1797696685 probe_fail_follow_ok_delta_s=6
+two_strike=0 fails_min=1
+```
+
+（`+1s` 的 context 配对、`recvq=-`、context 缺失、T 立即、2-strike 等见 §10.6 夹具 A–G 与汇总表。）
+
+| 字段 | 口径 |
+| :--- | :--- |
+| `probe_fail=k/N` | 第 k 个 / 选中 probe_fail 锚点数 N（events 文件顺序）。`N` 与 `probe_fail_selected` 一致。 |
+| `time=` / `ts=` | 锚点 `dns_probe_fail` 的本地时间 ISO / epoch 秒（与旧块同 `date -d "@ts"` 格式化）。 |
+| `probe=` | 锚点 `detail`（`dns_probe_fail` 的 `$DNS_PROBE_NAME`，一般 `one.one.one.one`）；原样进 `probe_fail_detail=`。 |
+| `scope=` | `test`=锚点 `ts` 落在任一 `--test-window`；否则 `natural`（probe-fail 没有 T/S/O）。 |
+| `fails=1` | 锚点的失败序号：`dns_probe_fail` 只在 `DNS_PROBE_FAILS` 0→1 时写（docs/57 §2.1、docs/60 §1.2），**恒为 1**；不要把它当 episode 的总失败数（看 `fails_min`/`follow_*`）。 |
+| `context=` | `present`=配到紧随锚点、同 `ts` 或 `+1s` 内、未占用的 `dns_probe_fail_context`；`missing`=没有（旧事件/pre-1.95/超窗）。 |
+| `recvq_zero=` | `1` 仅当 `context=present` 且 context 的 `recvq` token **恰好为 `0`**（有效读数）；`-`/正数/缺失都 `0`。 |
+| `recvq_kind=` | `zero`（`recvq=0` 有效）/ `positive`（正整数）/ `unreadable`（`recvq=-` 等，ss 不可用）/ `missing`（context 缺失）。 |
+| `state= wchan= recvq= pid= dns_fails=` | context 原值；缺失/读不到 `-`；context 缺失全 `-`（`dns_fails=1` 来自 context，不是锚点 detail）。 |
+| `load1= load5= load15= memavail= dnslog=` | context 原值（`load5/load15` 也输出；`memavail` 单位 kB；`dnslog` 字节）。 |
+| `rchar= wchar= syscr= syscw=` | context 的 `/proc/<pid>/io` 四个值；缺/不可读 `-`。 |
+| `dns_probe= dns_up= fail_open= dns_failover= vpn= probe_ts=` | context 的 net.json 快照字段；`dns_probe` 是**首败后内存态** `fail`；`dns_failover` 等是上一拍持久化值（docs/57 §2.3，滞后一拍正常）。 |
+| `dnslog_tail=` | context 的 `dnslog_tail` 原文（单 token；最长 160 字节）；缺失 `-`。 |
+| `tail_last_query= tail_last_reply= tail_lines=` | 与旧块同一 `tail_parse`：最后一条 `query[...]` 域名、最后一条 `reply` 域名、`\|` 段数。 |
+| `tail_last_kind=` | **最后一条非空 tail 段**的类型：`query`（含 `query[`）/ `reply`（含 `reply`）/ `other`（都不含）/ `none`（`dnslog_tail=-`、空或 context 缺失）。用于看“最后一条是 query（未见回复）还是 reply（有作答）”。 |
+| `probe_fail_follow_fallback=1\|0` | episode 内是否有 `dns_probe_fallback`（**hint 置位**事件，`DNS_HINT_AFTER` 默认 1 → 首败同秒；**不是 force_fb**）。`_ts`/`_delta_s`=第一条（锚点→它），`_count`=条数。 |
+| `probe_fail_follow_restart=1\|0` | episode 内是否有 `dns_probe_restart`；`_ts`/`_delta_s`=第一条；`_count`=条数；`_deltas`=每条 restart 相对锚点的秒数（如 `4,9`）。 |
+| `probe_fail_follow_upstream_fallback=1\|0` | episode 内是否有 `dns_upstream_fallback`（force_fb）；`_ts`/`_delta_s`=第一条；`_count`；`_ttl`/`_reason`=第一条的 `ttl=`/`reason=`（probe 驱动通常 `ttl=120 reason=-`；S-hang 突发是 `reason=shang_burst`）。 |
+| `probe_fail_follow_proxy_start=1\|0` | **只认** `dns_probe_restart` 后 10s 内（`[restart.ts, restart.ts+10]`，含边界）的第一条未占用 `dns_proxy_start`；每条 restart 最多配一条、按 restart 顺序。`_ts`/`_delta_s`=第一条 proxy（相对锚点）；`_count`=配到的 proxy 数；`_pids`=按匹配顺序的 pid；`_after_restart_s`=每个 proxy 相对其 restart 的秒数。无 restart 前置的 proxy 不配。 |
+| `probe_fail_follow_ok=1\|0` | episode 内首个 `dns_probe_ok`（恢复；`ts>=锚点 ts`，在下一 `dns_probe_fail` 之前）；`_ts`；`_delta_s=ok.ts-锚点 ts`。无恢复 `0` 且 `_ts/_delta_s=-`。 |
+| `two_strike=` | `1`=episode 有 `dns_probe_restart` 且 context `state!=T`（首败后至少再失败一次 → 2-strike）；`0`=无 restart 或 `state=T`（T 首败立即重启，不是 2-strike）；`-`=有 restart 但 context 缺失（无法区分 T 立即）。 |
+| `fails_min=` | 由 episode 事件推断的“已计数失败次数”**下界**（非精确）：锚点=1；非 T 下每个 restart 至少 +1；出现 `dns_upstream_fallback` 至少 3；`state=T` 立即重启=1；context 缺失且有 restart 只记 1。events 没有 fail2/fail3 的计数，精确值需日志 `after N fails`。 |
+
+### 10.3 probe-fail 汇总（`# --- probe-fail summary ---`）
+
+`probe_fail_total=` 是**全文件** `dns_probe_fail` 行数；其余（除 `_events` 是选中 episode 内总条数外）都是**选中锚点**
+（`--since/--until` + `--last`）的块级计数；延迟 max/avg 只在可算的块上统计（无样本 max=0、avg=0.0，同旧比例约定）。
+
+| key | 口径 |
+| :--- | :--- |
+| `probe_fail_total=` / `probe_fail_selected=` | 全文件锚点数 / 过滤后选中锚点数（`selected = test + natural`）。 |
+| `probe_fail_test=` / `probe_fail_natural=` | 选中锚点里落在 / 不落在 `--test-window` 的数量。 |
+| `probe_fail_with_context=` / `probe_fail_without_context=` | 选中锚点配到 / 未配到 `dns_probe_fail_context` 的块数（相加=selected）。 |
+| `probe_fail_recvq_zero=` / `probe_fail_recvq_zero_context=` | `recvq=0` 有效零的块数；其中 `context=present` 的块数（因 recvq 来自 context，二者恒等；保留 `_context` 作显式交叉核对）。**`recvq=-` 不计**。 |
+| `probe_fail_recvq_zero_states=` | `recvq=0` 块的 state 分布：`S=3,T=1`（count 降序、同 count 按 state 升序）；无 → `none`。 |
+| `probe_fail_recvq_zero_tail_reply=` / `probe_fail_recvq_zero_tail_query=` | `recvq=0` 块中 `tail_last_kind=reply` / `=query` 的数量（“最后一行是 reply/query”）。 |
+| `probe_fail_recvq_zero_restart=` / `probe_fail_recvq_zero_upstream_fallback=` / `probe_fail_recvq_zero_recovered=` | `recvq=0` 块中随后有 `dns_probe_restart` / `dns_upstream_fallback` / `dns_probe_ok` 恢复的块数。 |
+| `probe_fail_recvq_positive=` / `probe_fail_recvq_unreadable=` / `probe_fail_recvq_missing=` | `recvq` 分类：正整数 / 不可读（`-`）/ context 缺失。四类相加=selected。 |
+| `probe_fail_fallback=` / `probe_fail_fallback_events=` | 有 `dns_probe_fallback` 的块数 / episode 内 `dns_probe_fallback` 总条数。 |
+| `probe_fail_restart=` / `probe_fail_restart_events=` | 有 `dns_probe_restart` 的块数 / episode 内 `dns_probe_restart` 总条数。 |
+| `probe_fail_two_strike=` | `two_strike=1` 的块数（不含 T 立即）。 |
+| `probe_fail_upstream_fallback=` / `probe_fail_upstream_fallback_events=` | 有 `dns_upstream_fallback` 的块数 / episode 内总条数。 |
+| `probe_fail_proxy_start=` / `probe_fail_proxy_start_events=` | 配到（restart 后 10s 内）proxy 的块数 / 配到的 `dns_proxy_start` 总条数。 |
+| `probe_fail_recovered=` / `probe_fail_recovery_delay_max=` / `probe_fail_recovery_delay_avg=` | 有 `dns_probe_ok` 的块数 / `max(ok.ts-锚点 ts)` / 平均（1 位小数）。 |
+| `probe_fail_fallback_recovered=` / `probe_fail_fallback_recovery_delay_max=` / `probe_fail_fallback_recovery_delay_avg=` | 已恢复且含 `dns_probe_fallback` 的块数 / `max(ok.ts - 首条 dns_probe_fallback.ts)` / 平均。 |
+| `probe_fail_upstream_fallback_recovered=` / `probe_fail_upstream_fallback_recovery_delay_max=` / `probe_fail_upstream_fallback_recovery_delay_avg=` | 已恢复且含 `dns_upstream_fallback` 的块数 / `max(ok.ts - 首条 dns_upstream_fallback.ts)` / 平均（**“真正 force_fb→恢复”延迟**）。 |
+| `probe_fail_tail_query=` | 有可解析 `tail_last_query`（非空）的块数（同旧 `tail_query_natural` 口径）。 |
+| `probe_fail_tail_last_reply=` / `probe_fail_tail_last_query=` / `probe_fail_tail_none=` | `tail_last_kind` 为 reply / query / none（或 other）的块数；三者相加=selected。 |
+
+### 10.4 口径与归因规则（精确）
+
+1. **锚点**：`ev_name == "dns_probe_fail"`。按 docs/57 §2.1 / docs/60 §1.2，它只在 `DNS_PROBE_FAILS` 从 0→1 写一次，
+   detail=`$DNS_PROBE_NAME`（不带 fails）。同一轮持续失败（fail2/fail3…）**不会**再写 `dns_probe_fail`；所以一个锚点 = 一个失败
+   episode 的起点。`probe_fail_total` = 全文件锚点数（不受 `--since/--until/--last` 影响）。
+2. **context 配对**：从锚点下一行向后扫，遇到下一个 `dns_probe_fail` 立即停（不偷下一锚点的 context）；取第一条未被占用、
+   `锚点.ts ≤ ctx.ts ≤ 锚点.ts+1` 的 `dns_probe_fail_context`。docs/57 §2.1：shell 每个事件各自 `date +%s`，通常同秒，抓
+   context 可能跨秒 ≤1s，按相邻顺序更稳；因此允许 +1s。找不到 → `context=missing`（旧版本事件/壳兜底/异常截断）。
+   孤立 context（无锚点）不输出；每个 context 最多配一次。
+3. **episode**：从锚点（含）向后到**首个** `dns_probe_ok`（`ts >= 锚点.ts`）为止（含该 ok）；若先遇到下一个
+   `dns_probe_fail` → 到它前一行结束；否则到 EOF。follow 只看 episode 内且 `ts >= 锚点.ts` 的事件；**不受 `--since/--until`
+   截断**（与旧 `follow_*` 看全文件一致），也不会跨到下一 episode。
+4. **event 角色**（docs/57/60）：
+   - `dns_probe_fallback` = hint 置位（默认 `DNS_HINT_AFTER=1` → 首败）；**不是** force_fb，不要与 `dns_upstream_fallback` 混。
+   - `dns_probe_restart` = 重启事件（普通 2-strike 或 T/冻结立即；每次 restart 一条，一轮可多条）。
+   - `dns_upstream_fallback` = force_fb（`ttl=120`）。probe 驱动没有 `reason`；S-hang 突发是 `reason=shang_burst`。
+     工具只原样显示 `reason`，不自动判定归属；同 episode 内若混入 `shang_burst` fallback，请结合 `reason`/`delta_s` 人工看。
+   - `dns_proxy_start` = netmon 每次成功起/重启 5353 后写（detail 含 `pid=`）。只有 restart 后 10s 内的才配给该 restart：
+     按 `dns_probe_restart` 顺序，每条取 `[restart.ts, restart.ts+10]` 内第一条未占用 proxy（同一 restart 的 proxy 通常 +1~2s）。
+     无 `dns_probe_restart` 前置的 proxy（如看门狗 S-hang 重启的 proxy）**不计**入 probe-fail follow；>10s 的迟到 proxy 也不计。
+   - `dns_probe_ok` = 恢复（`FAILS>0 || HINT=1` 时成功才写）；取 episode 内第一条为恢复，`delta_s=ok.ts-锚点.ts`。
+5. **two_strike / fails_min 是启发式**：events 在 fail2/fail3 不写 fail 计数事件、`dns_probe_ok` detail 也只有
+   `DNS_ANSWER`；因此 `two_strike` 由“有 restart 且 state!=T”推断，`fails_min` 只给下界。T 首败会立即 `dns_probe_restart`
+   （docs/60 §1.2），所以 `state=T` 的 restart 记 `two_strike=0 fails_min=1`；context 缺失且有 restart 时 `two_strike=-`。
+   grace 内失败不计数、`DNS_PROBE_FAILS` 在重启后不清零（docs/60），真实“after N fails”以日志为准；不要把 `fails_min` 当精确值。
+6. **Recv-Q**：`recvq=0` 是有效读数（`recvq_zero=1`）；`recvq=-` 是 ss 不可用/无输出/无匹配（`recvq_kind=unreadable`），
+   **不是 0**；context 缺失是 `missing`；正整数是 `positive`。**`recvq=0` 本身不等于静默挂死**：lead drill 的 3 次
+   `recvq=0` 都是本地 DROP 探针（客户端 DNS 正常、tail 都是 reply、全部恢复）；是否“静默挂死候选”要结合
+   `tail_last_kind`（reply vs query）、`state/wchan`、后续 restart/fallback/恢复以及是否有对应 `dns_stopped_watch` 看。
+7. **tail**：复用旧 `tail_parse`（`|` 分段，最后 query/reply 域名、段数）；新字段 `tail_last_kind` 只看最后一条非空段
+   （`query[`→query；否则含 `reply`→reply；否则 other；空/`-`→none）。旧块的 `tail_*` 输出不变（`tail_last_kind` 只在
+   probe-fail 块输出）。`dns.log` 无时间戳，tail 仍只是线索，不能证明慢查询/发生时刻；截断段可能没有 `query[`。
+8. **时间**：`delta_s` 都是 `event.ts - 锚点.ts`（整数，秒）；`_after_restart_s` 是 `proxy.ts - 所配 restart.ts`；
+   follow 只取 `ts >= 锚点.ts` 的事件（乱序/更早 ts 被跳过）；`--since/--until` 含边界。`time=` 用本机 TZ 的
+   `date -d "@ts"`（失败回退 `date -r ts`，再失败 `-`）；对拍以 `ts` 为准。
+9. **旧 summary 里的 `force_fb=` / `proxy_start_total=` 仍是全文件/旧窗口计数**（与 probe-fail 分节无关，字段名/口径不变）；
+   在“只有 probe-fail、没有 stopped_watch”的 events 文件里它们仍可能非 0（因为旧 summary 按 `dns_upstream_fallback` /
+   `dns_proxy_start` 整文件计数）——这是 1.96 原语义，不要以为是新分节的数据。
+
+### 10.5 真实设备 drill 样例（2026-12-20 00:11:19–00:12:17）
+
+> 数据来源：docs/57 / docs/60 的 lead 1.97 真机补记（受控演练：`iptables -w 8 -I OUTPUT 1 -o lo -p udp --dport 5353
+> -m comment --comment ah-drill-probe-fail -j DROP`，只丢本机出向 lo→5353 探针/RTT 查询，不影响 wlan2 入向客户端；
+> 18s 后清理规则）。**本轮没有 SSH，下文“预期输出”是按 lead 记录推算的示例；精确恢复 ts、pid、tail 第三段以真机
+> `events-2026-12-20.jsonl` 实跑为准**（`time=` 按 Asia/Shanghai：00:11:19=1797696679、00:11:39=1797696699、
+> 00:11:59=1797696719、00:12:03=1797696723、00:12:04=1797696724、00:12:08=1797696728、
+> 00:12:10=1797696730、00:12:17=1797696737）。
+
+| # | 锚点（time / ts） | 首败 context 关键值（lead 记录） | 后续（lead 记录） |
+| :---: | :--- | :--- | :--- |
+| 1 | 00:11:19 / 1797696679 | `recvq=0 state=S wchan=do_sys_poll`；`pid=14205`；`rchar=1026 wchar=883015 syscr=9 syscw=65403 load1=12.66 load5=12.34 load15=11.60 memavail=3726132 dnslog=883003`；`dns_probe=fail dns_fails=1 dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797696674`；tail 为 msft/akamai **reply** | `dns_probe_fallback`；随后恢复（after 1 fail, hint=1, pid=14205；精确恢复 ts 未记录） |
+| 2 | 00:11:39 / 1797696699 | `recvq=0 state=S wchan=do_sys_poll`；tail 为 msft/akamai **reply**（其余字段以实际为准；首败默认 hint_after=1） | fallback；随后恢复（drop ~6s；精确恢复 ts 未记录） |
+| 3 | 00:11:59 / 1797696719 | `recvq=0 state=S wchan=do_sys_poll`；tail 为 azurefd CNAME/**reply** | 00:12:03(+4) `dns_probe_restart` → 00:12:04(+5) `dns_proxy_start pid=20522` → 00:12:08(+9) `dns_probe_restart` + `dns_upstream_fallback ttl=120`（无 `reason=shang_burst`）→ 00:12:10(+11) `dns_proxy_start pid=22504` → 00:12:17(+18) `dns_probe_ok` 恢复（after 5 fails, hint=1, pid=22504） |
+
+第 3 轮（00:11:59 锚点）的块预期如下（`pid` 等 lead 未记录的值以实际 events 为准；`fails` 恒 1、`fails_min` 是下界）：
+
+```text
+probe_fail=3/3 time=2026-12-20T00:11:59 ts=1797696719 probe=one.one.one.one scope=test fails=1
+context=present recvq_zero=1 recvq_kind=zero state=S wchan=do_sys_poll recvq=0 pid=<实际> dns_fails=1
+...
+probe_fail_follow_fallback=1 probe_fail_follow_fallback_ts=1797696719 probe_fail_follow_fallback_delta_s=0 probe_fail_follow_fallback_count=1
+probe_fail_follow_restart=1 probe_fail_follow_restart_ts=1797696723 probe_fail_follow_restart_delta_s=4 probe_fail_follow_restart_count=2 probe_fail_follow_restart_deltas=4,9
+probe_fail_follow_upstream_fallback=1 probe_fail_follow_upstream_fallback_ts=1797696728 probe_fail_follow_upstream_fallback_delta_s=9 probe_fail_follow_upstream_fallback_count=1 probe_fail_follow_upstream_fallback_ttl=120 probe_fail_follow_upstream_fallback_reason=-
+probe_fail_follow_proxy_start=1 probe_fail_follow_proxy_start_ts=1797696724 probe_fail_follow_proxy_start_delta_s=5 probe_fail_follow_proxy_start_count=2 probe_fail_follow_proxy_start_pids=20522,22504 probe_fail_follow_proxy_start_after_restart_s=1,2
+probe_fail_follow_ok=1 probe_fail_follow_ok_ts=1797696737 probe_fail_follow_ok_delta_s=18
+two_strike=1 fails_min=3
+```
+
+（`probe_fail_follow_fallback` 行按 fail1 默认 `DNS_HINT_AFTER=1` 的预期；若实际 events 里该轮 hint 事件缺失/在别秒，以实际为准。）
+
+用 `--test-window 1797696679-1797696737 --probe-fails` 跑这 3 轮，**预期**的关键汇总（若 `events-2026-12-20.jsonl` 里
+00:11:19 之前/之后还有当天其它 `dns_probe_fail`，`probe_fail_total` 会更大；可用 `--since 1797696679 --until 1797696737`
+限定 3 个锚点，`total` 仍是全文件值）：
+
+```text
+probe_fail_total=3
+probe_fail_selected=3
+probe_fail_test=3
+probe_fail_natural=0
+probe_fail_with_context=3
+probe_fail_without_context=0
+probe_fail_recvq_zero=3
+probe_fail_recvq_zero_context=3
+probe_fail_recvq_zero_states=S=3
+probe_fail_recvq_zero_tail_reply=3
+probe_fail_recvq_zero_tail_query=0
+probe_fail_recvq_zero_restart=1
+probe_fail_recvq_zero_upstream_fallback=1
+probe_fail_recvq_zero_recovered=3
+probe_fail_recvq_positive=0
+probe_fail_recvq_unreadable=0
+probe_fail_recvq_missing=0
+probe_fail_fallback=3
+probe_fail_fallback_events=3
+probe_fail_restart=1
+probe_fail_restart_events=2
+probe_fail_two_strike=1
+probe_fail_upstream_fallback=1
+probe_fail_upstream_fallback_events=1
+probe_fail_proxy_start=1
+probe_fail_proxy_start_events=2
+probe_fail_recovered=3
+probe_fail_recovery_delay_max=<以实际为准；预计 18（第 3 轮）>
+probe_fail_recovery_delay_avg=<以实际为准；(d1+d2+18)/3>
+probe_fail_fallback_recovered=3
+probe_fail_fallback_recovery_delay_max=<以实际为准；预计 18>
+probe_fail_fallback_recovery_delay_avg=<以实际为准>
+probe_fail_upstream_fallback_recovered=1
+probe_fail_upstream_fallback_recovery_delay_max=9
+probe_fail_upstream_fallback_recovery_delay_avg=9.0
+probe_fail_tail_query=0
+probe_fail_tail_last_reply=3
+probe_fail_tail_last_query=0
+probe_fail_tail_none=0
+```
+
+（`<...>` 不是工具输出格式，仅表示按实际 events 算；工具只会打印整数/1 位小数。第 1/2 轮 lead 只记“随后恢复”，
+没有精确 ok ts，所以 max/avg 这里不编造；第 3 轮 `dns_upstream_fallback 1797696728 → dns_probe_ok 1797696737 = 9s` 是确定的。
+`probe_fail_fallback=3` 是默认 hint_after=1 的预期，若第 2/3 轮在 events 中未见 `dns_probe_fallback` 则以实际为准。）
+
+**这组真机样本说明什么**：
+
+- **`dns_probe_fail_context` 真机路径首次验证**：3 次首败都有 `recvq=0 state=S wchan=do_sys_poll` 的 context；第 1 次
+  lead 记录了完整 21 字段（`pid=14205 rchar=1026 … memavail=3726132 dnslog=883003 probe_ts=1797696674` 等，其余轮以实际为准）。
+  `recvq=0` 是有效 0（不是 `recvq=-`）→ 工具标 `recvq_zero=1`、`recvq_kind=zero`、汇总 `recvq_zero=3` / `recvq_zero_states=S=3`。
+- **Recv-Q=0 不等于静默挂死**：3 次 `recvq=0` 的 tail 都是 **reply**（`probe_fail_recvq_zero_tail_reply=3`），dnsmasq 仍在给客户端
+  作答；这是本地 DROP 探针演练，客户端正常，随后都恢复（`probe_fail_recovered=3`）。需要结合 `tail_last_kind`、`state/wchan`、
+  后续 restart/fallback/恢复与是否有 `dns_stopped_watch` 综合判断；**不能仅凭 `recvq_zero=1` 做自动快速重启**（docs/57 §4
+  的快速路径仍未落地）。
+- **2-strike + fallback 实机走通**：第 3 轮 `two_strike=1`、`fails_min=3`；`probe_fail_restart=1` 块但 `probe_fail_restart_events=2`
+  （00:12:03、00:12:08 两次 `dns_probe_restart`）；`probe_fail_upstream_fallback=1`（ttl=120、reason=-，probe 驱动非
+  shang_burst）；`probe_fail_proxy_start_events=2`（20522、22504）；`upstream_fallback→恢复=9s`，锚点→恢复=18s。
+  与 `dns-report` 的 `dns_restarts_today=2` 一致（两次重启事件）。
+- **`fails_min` 不是精确失败数**：第 3 轮 lead 日志恢复时 `after 5 fails`，但 events 只能从 2 次 restart + 1 次 upstream_fallback
+  推到下界 3（grace 内不计数又继续失败，events 不记每次 fail 计数）；精确值看 `auto_hotspot.log` 的恢复日志。
+- **`dns_restarts_today`/`dns_alert` 不在本工具**：`dns_restarts_today=2`、`dns_alert=1 reason=force_fb=66s`（force_fb 活动期）
+  来自 `tools/dns-report.sh`/日志，不在 events 关联输出里；本工具用 `probe_fail_restart_events=2` 与
+  `probe_fail_upstream_fallback_recovery_delay=9` 对拍。
+
+### 10.6 测试与验证（本轮实际执行，离线）
+
+| 检查 | 结果 |
+| :--- | :--- |
+| `sh tests/test_shang_correlate.sh`（默认 PATH） | **561 通过 / 0 失败**（旧 337 + 新 **224**；`224 = 194 t_contains + 26 t_eq + 4 t_not_contains`） |
+| `dash tests/test_shang_correlate.sh`（Git `usr/bin` 在 PATH） | **561 通过 / 0 失败** |
+| `sh -n tools/shang-correlate.sh` / `sh -n tests/test_shang_correlate.sh` | rc=0；`dash -n` 两个也 rc=0 |
+| `sh tests/test_probe_context.sh` | **58 通过 / 0 失败**（基线 58/0；未改该文件/`stabilityd`） |
+| `sh tests/test_dnsstate.sh` | **430 通过 / 0 失败**（基线 430/0；未改该文件/Go） |
+| 无 `grep` / 无 `\| head` / 无 `strftime` | 旧静态断言继续通过（新代码未引入 grep 或早退管道；全部 awk 全读） |
+| 全量 shell / SSH / 真机 / probe-fail-drill | **未跑**（按任务约束；`probe-fail-drill` 归并行任务，未触碰） |
+
+**测试夹具**：独立 `probe/events-2026-12-20.jsonl`（**36 行 / 7 个 `dns_probe_fail` 锚点 A–G**；不改主夹具 29 行，
+因此旧 337 断言原样）；另有 `probe/edge-events.jsonl`（4 行 / 1 锚点，+2s context 边界）。主夹具事件时间
+00:11:19–00:14:10（epoch 1797696679–1797696850），含：
+
+- A：`recvq=0 state=S wchan=do_sys_poll` + tail 末尾 reply + `dns_probe_fallback` + 6s 后 ok + 一条**无 restart 的
+  `dns_proxy_start`**（验证不误配）；
+- B：`context` 在锚点 **+1s**（跨秒配对）+ tail 末尾 query（`config.immersivetranslate.com`）+ fallback +1s + ok；
+- C：2-strike 完整链路：`dns_probe_fallback` → +4s `dns_probe_restart` → +5s `dns_proxy_start`(20522) → +9s
+  `dns_probe_restart` + `dns_upstream_fallback`(ttl=120, 无 reason) → +11s `dns_proxy_start`(22504) → +18s `dns_probe_ok`；
+- D：**context 缺失**（旧式事件）：字段全 `-`、`recvq_kind=missing`、`recvq_zero=0`、仍能看 fallback/ok；
+- E：**`recvq=-`（不可读）** + `state=R` + tail query + +4s restart + +6s proxy + +10s ok；`recvq_zero=0`、`recvq_kind=unreadable`；
+- F：`recvq=2304`（positive）+ `state=S` + `dnslog_tail=-` + **无恢复**（episode 在 G 前结束，不误取 G 的 ok）；
+- G：`state=T` + `recvq=0` → 同 ts `dns_probe_restart`（T 立即，非 2-strike）+ +2s proxy + +6s ok。
+- 另 `probe/edge-events.jsonl`（**4 行 / 1 锚点**）：context 在锚点 **+2s**（超出 +1s 窗口→不配对，孤立 context 不计）+
+  restart + 8s ok → `context=missing`、`two_strike=-`（缺 context 无法区分 T 立即）、`fails_min=1`、
+  `probe_fail_with_context=0`/`probe_fail_recvq_zero=0`。
+
+新增断言覆盖：help/静态（`--probe-fails`、`dns_probe_fail_context`、`recvq_zero`、`dns_probe_restart`、
+`dns_upstream_fallback`、`dns_probe_ok`、无 grep 等）；A–G 逐块全字段（header/context/21 字段/io/tail/kinds/follow/deltas/
+pids/two_strike/fails_min）；汇总 39 项（含 recvq 分类、states、tail kinds、restart events、two_strike、proxy、恢复与
+两种 fallback→恢复延迟）；`--test-window`（test=3/natural=4）；`--since/--until`（total=7/selected=1、follow 越 until）；
+`--last 2`（F/G 两块，旧/新流各自 last）；无 probe_fail 主夹具 + `--probe-fails`：旧前缀与默认输出**逐行文本一致**、
+默认输出无 `probe_fail` 字样、新汇总全 0；probe 夹具不带 flag 无新字段/新分节；缺 events rc=1 零汇总、空 events rc=0；
+probe 目录只读（文件集合/内容/大小不变）。
+
+**“无 probe_fail 时旧输出完全不变”的验证方式**：主夹具（无 `dns_probe_fail`）默认运行输出为 `MAIN`；加 `--probe-fails`
+运行后，取 `# --- probe-fails ---` 之前的文本与 `MAIN` 用 `t_eq` 比较（完全一致），且默认输出里 `probe_fail` 出现次数为 0；
+probe 夹具（有 7 个锚点）**不带** `--probe-fails` 时也断言没有任何 `probe_fail` 字段/分节（`events_lines` 仍把 probe 事件
+计入——这是旧口径“所有 event 类型”）。旧 337 条断言未删改（测试文件仅 header 注释 1 行变更 + 追加）。
+
+### 10.7 风险 / 限制（诚实清单）
+
+1. **未在真机跑过 `--probe-fails`**：只离线 fake + 据 lead drill 推演。新 awk 代码只用 POSIX 写法（数组、三元、
+   `%.1f`、`split/index`、`getline`），但 toybox/one-true-awk 的 `pf_zs[pf_state[k]]` 这类动态下标、`printf %.1f`、
+   长行解析未在设备验证；建议先在主机拉回 events 跑（§10.8），再上设备。`--probe-fails` 关闭时新逻辑不执行，旧路径风险为 0。
+2. **episode 归因是时间/顺序启发式**：follow 到首个 `dns_probe_ok` 或下一锚点前/EOF；同 episode 内若混入其它路径的
+   `dns_upstream_fallback`（如 `shang_burst`）、`dns_probe_restart` 或 `dns_proxy_start`，可能被算进该锚点（reason 会显示，
+   但不自动剔除）。`dns_proxy_start` 只在 `dns_probe_restart` 后 10s 内匹配；若 proxy 延迟 >10s、claim skip 未重启、或
+   netmon 重启由看门狗触发（无 `dns_probe_restart`），则不计—**可能少计**；反之重启后 10s 内的无关 proxy 可能被配到。
+3. **`two_strike`/`fails_min` 是推断**：见 §10.4.5。`state=T` 立即重启不计 2-strike；context 缺失且有 restart → `two_strike=-`；
+   `state` 为 `-`（读不到）时按非 T 处理（可能把 T 误判 2-strike）；`fails_min` 只是下界，不能当精确失败次数。
+4. **`recvq=0` 不是静默挂死结论**：真机 drill 3/3 是 reply tail + 本地 DROP + 已恢复；工具只给候选计数
+   （`probe_fail_recvq_zero*`），不替你判定挂死。`probe_fail_recvq_zero_context` 与 `probe_fail_recvq_zero` 恒等（交叉核对用，
+   不是独立测量）；`recvq=-` 是“不可读”不是 0。
+5. **context 配对窗口 `+1s`**：若 `dns_probe_fail` 与 context 的 `date +%s` 相差 >1s（极慢设备/时钟跳变）、或事件行被截断/乱序，
+   可能 `context=missing`（不会误配下一锚点的 context，因为遇到下一个 `dns_probe_fail` 立即停）；isolated context 忽略。
+6. **`--last` 双流语义**：`--probe-fails --last N` 对 stopped_watch 和 probe_fail 各自取最后 N 个，两块数量可能不同；
+   `--test-window` 不排除 test 锚点（只拆 `probe_fail_test/natural`），想看自然样本要自己减/加 `--since/--until`；
+   `probe_fail_total` 始终是全文件值（旧 `stopped_watch_total` 同理）。
+7. **旧 summary 的 force_fb/proxy 总数与 probe 分节不互通**：老 `force_fb=`/`proxy_start_total=` 是整文件（受 since/until）
+   计数，可能包含 probe 驱动的 fallback/proxy；新分节按锚点 episode 归因。两套数不要混用；对拍请看 `probe_fail_*`。
+8. **`fails_min`/恢复延迟的分母**：`probe_fail_recovery_delay_*` 只在 `probe_fail_follow_ok=1` 的块上算；无恢复块（F）
+   不计入、也不当 0。`fallback_recovery_delay` 用 `dns_probe_fallback`（hint）→ok，`upstream_fallback_recovery_delay`
+   用 `dns_upstream_fallback`（force_fb）→ok；两者含义不同，别混。
+9. **tail_last_kind**：只看最后一条非空段；若最后一段是截断残片（无 `query[`/`reply`）→`other`（汇总计入 `tail_none`）；
+   `dnsmasq` 日志无时间戳，tail 只能作线索；`query` 最后一行≠“慢查询就是它”。
+10. **性能**：`--probe-fails` 为每个锚点线性扫 events（O(锚点数×events)）+ 每唯一 ts 一次 `date`；一天几百锚点/几万行
+    通常可接受；极大文件用 `--since/--until`/`--last` 缩窗口。关闭该选项无额外扫描。
+11. **不自动结论/告警**：工具只打印证据；不写 events、不触发重启、不读 `dns.force_fb`/claim 文件、不判断是否静默挂死。
+    `dns_restarts_today`、`dns_alert`、`after N fails` 日志不在本工具（看 `dns-report`/`auto_hotspot.log`）。
+12. **drill ≠ 自然故障**：3 次 `recvq=0` 是本地 `OUTPUT lo:5353 DROP` 探针演练（客户端不受影响、dnsmasq 仍 reply、均恢复）；
+    自然主上游慢/挂死时的 `recvq=0` / tail 分布仍要等自然样本；不要把 drill 的 `recvq_zero` 样本直接当自然静默挂死率。
+
+### 10.8 真机运行建议（lead 做；本轮未 SSH）
+
+1. **先在主机跑**（推荐，避免设备 awk/date 差异）：把 `events-2026-12-20.jsonl` 与 `dns-rtt.tsv`、`dns-rtt-direct.tsv`
+   拉回主机后：
+   ```sh
+   sh tools/shang-correlate.sh --events ./events-2026-12-20.jsonl \
+       --rtt ./dns-rtt.tsv --direct ./dns-rtt-direct.tsv \
+       --test-window 1797696679-1797696737 --probe-fails > probe-2026-12-20.txt
+   awk '/^# --- probe-fail summary ---/{s=1} s' probe-2026-12-20.txt
+   ```
+   重点核：`probe_fail_total`（当天全部锚点；若 >3 用 `--since 1797696679 --until 1797696737` 缩到 drill 3 轮，但 `total` 仍全文件）、
+   `probe_fail_test=3`、`probe_fail_with_context=3`、`probe_fail_recvq_zero=3`、`probe_fail_recvq_zero_states=S=3`、
+   `probe_fail_recvq_zero_tail_reply=3`、`probe_fail_restart=1`/`_events=2`、`probe_fail_two_strike=1`、
+   `probe_fail_upstream_fallback=1`、`probe_fail_proxy_start_events=2`、`probe_fail_recovered=3`、
+   `probe_fail_upstream_fallback_recovery_delay_max=9`（avg=9.0）；第 3 块 `ts=1797696719` 期望
+   `restart_deltas=4,9`、`proxy_start_pids=20522,22504`、`after_restart_s=1,2`、`ok_delta_s=18`、`two_strike=1 fails_min=3`。
+2. **看第 3 块**：
+   ```sh
+   sh tools/shang-correlate.sh --events ./events-2026-12-20.jsonl --rtt ./dns-rtt.tsv --direct ./dns-rtt-direct.tsv \
+       --probe-fails --since 1797696719 --until 1797696719
+   ```
+   应只输出 1 个块（`probe_fail=1/1`），且 follow 仍能看到 00:12:03/04/08/10/17 的 restart/proxy/fallback/ok（不被 until 截断）。
+3. **设备上直接跑**（只读；不需要 root，events 可读即可）：
+   ```sh
+   sh -n /data/adb/modules/auto_hotspot/tools/shang-correlate.sh
+   sh /data/adb/modules/auto_hotspot/tools/shang-correlate.sh --date 2026-12-20 \
+       --test-window 1797696679-1797696737 --probe-fails | sed -n '/^# --- probe-fails ---/,$p'
+   ```
+   若无 `dns_probe_fail` 历史（当天之前），可先只跑默认模式看旧报告不变；或等下一次自然首败/安全 drill 后再跑。
+4. **与其它工具对拍**：
+   - `sh tools/dns-report.sh`（或 status）看 `dns_restarts_today=2`、`dns_alert=1 reason=force_fb=66s`（活动期）→ 与
+     `probe_fail_restart_events=2`、`probe_fail_upstream_fallback=1` 对照；`dns_alert` 时长/today 计数是旧工具口径。
+   - `auto_hotspot.log` 的 `after 5 fails, hint=1, pid=22504` → 对 `fails_min=3`（下界）与恢复 `ok_delta_s=18`。
+   - `dns-rtt`/`dns-rtt-direct`：本次 drill 是探针被 DROP（RTT 可能也受影响/失败），不要用 RTT 尖峰解释；自然样本才做 RTT 关联（§4–§5）。
+   - `dns_probe_fail_context` 原始行可对照 `tools/probe-fail-drill.sh`（并行任务）的产出/清理摘要。
+5. **若数字对不上**先查：① 是否漏传/多传 `--test-window`（只影响 test/natural 拆分，不影响 recvq_zero 总数）；②
+   `--since/--until` 是否漏掉/多选锚点（`selected` 是筛后数、`total` 是全文件）；③ context 是否跨秒 >1s（`context=missing`）；④ 当天是否还有
+   其它 `dns_probe_fail` 或 `shang_burst` fallback 落在同 episode；⑤ 第 1/2 轮恢复 ts 以 events 为准（本文件未记录）。
+6. **建议的后续观察**：积累自然 `dns_probe_fail_context` 样本后，用本分节统计 `probe_fail_recvq_zero` vs
+   `probe_fail_recvq_zero_tail_reply/tail_query`、`probe_fail_recvq_zero_restart/upstream_fallback/recovered` 与延迟分布；
+   只有“`recvq=0` + 非 reply（最后是 query）+ 后续未恢复/需 restart/fallback”比例足够高且误报可控，才考虑 docs/57 §4
+   的快速路径。**本轮未改任何阈值/2-strike/冷却/快速路径**，也不应仅凭本工具改变运行时行为。
+7. **回退**：新分节只在 `--probe-fails` 时输出，不传即 1.96 行为；要完全回退删除 `--probe-fails` 相关代码/测试段落即可；
+   无状态/schema/配置迁移，无数据文件改动。
+
+### 10.9 1.97 变更文件（本次仅这 3 个）
+
+| 文件 | 变更 |
+| :--- | :--- |
+| `tools/shang-correlate.sh` | 新增 `PROBE_FAILS` / `--probe-fails` 开关、help/注释；`tail_parse` 增 `TL`（last kind，仅新块输出）；末尾新增 probe-fail 配对/episode/follow/汇总/打印（约 +310 行）；旧 blocks/summary 未改。 |
+| `tests/test_shang_correlate.sh` | 新增 §7：probe-fail 36 行/7 锚点夹具 A–G + 4 行/1 锚点 edge 夹具、静态/help 断言、逐块/汇总/过滤/只读/旧输出不变断言；**+224 断言**（337→**561/0**）；旧断言未删改。 |
+| `docs/61-shang-correlate.md` | 本文 §10（接口/字段/口径/真机 drill 样例/测试/风险/真机建议）+ 顶部/§7.4/§8/§9 的 1.97 引用更新。 |
+
+未改：`src/**`、`tools/stabilityd.sh`、`src/ahnetd/dnswatch.go`、`tools/probe-fail-drill.sh`、`tests/test_probe_context.sh`、
+`tests/test_dnsstate.sh`、`module.prop`/版本、`bin/`、manifest/webui/clients/netctl/diy/dhcpdns/dns-rtt/dns-report、
+`docs/57`/`docs/60`（lead 已补记，本任务只读引用）、`docs/README.md`。未 SSH、未 commit、未跑全量。
+
+---
+
+## lead 真机补记（1.97，`--probe-fails`）
+
+2026-12-20 00:50 在设备上对受控 probe-fail 演练（00:11:19/00:11:38/00:11:59 三个锚点，events-2026-12-20.jsonl）实际运行 `sh tools/shang-correlate.sh --events ... --probe-fails --test-window 1797696679-1797696737`（只读）：
+
+- 三块均 `context=present recvq_zero=1 recvq_kind=zero state=S wchan=do_sys_poll`、`recvq=0`、`load1 12.25–13.32`、`memavail 3.6–3.96GB`、`dnslog 883–893KB`；`tail_last_query=-`、`tail_last_reply=a39.d.akamai.net` / `mr-b02.tm-azurefd.net`（tail 类型全是 reply，`recvq_zero_tail_reply=3`、`recvq_zero_tail_query=0`）；`probe_fail_follow_fallback=1`（3 个，delta 0/1/0）、`probe_fail_follow_ok=1`（delta 4/5/18）。
+- 第 3 块（00:11:59, ts=1797696719）：`restart=1 delta_s=4`（00:12:03）、`proxy_start=1 pids=20522 after_restart_s=1`（00:12:04）、`upstream_fallback=1 delta_s=9 ttl=120 reason=-`（00:12:08）、`ok delta_s=18`（00:12:17）、`two_strike=1 fails_min=3`。
+- 汇总：`probe_fail_total=3 / selected=3 / test=3 / natural=0`；`with_context=3`、`recvq_zero=3`、`recvq_zero_states=S=3`、`recvq_zero_restart=1`、`recvq_zero_upstream_fallback=1`、`recvq_zero_recovered=3`、`recvq_positive=0`、`recvq_unreadable=0`、`probe_fail_fallback=3`、`probe_fail_restart=1`、`probe_fail_two_strike=1`。
+- 不传 `--probe-fails` 时输出 grep `probe_fail` = 0 命中（默认旧输出不变）。
+- 实跑确认 toybox awk 动态下标/`%.1f`/长 tail 行在设备正常；`--probe-fails` 真机可用。注意 3 个样本是 lead 用本地 OUTPUT lo 丢包制造的受控失败（非自然），`scope=test` 仅因传了 `--test-window`；tail 为 reply 说明 dnsmasq 当时仍在服务客户端，`recvq=0` 不等同静默挂死。
+
+### lead 真机补记：`--probe-fails` 自然样本（01:02:32）
+
+同日 01:02:32 还捕获 1 个**自然** probe_fail（非演练）：`context=present recvq_zero=1 recvq_kind=zero state=S wchan=wait_woken pid=12432 dns_fails=1`，tail 为 `ax-0001.ax-msedge.net` reply + `query[HTTPS] www2.bing.com`；`follow_fallback=1 delta=1`、`follow_ok=1 delta=4`（3s 后 Recv-Q 6912B S-hang 被 watchdog 重启，见 docs/57）；`two_strike=0 fails_min=1`。今天 5 个 probe_fail 全部 `recvq_zero`/state=S（4 演练 + 1 自然），`recvq_zero_tail_reply=4`、`recvq_zero_restart=2`、`recvq_zero_upstream_fallback=2`、`recovered=5`；不传 `--test-window` 时演练也计 natural，需按 `--test-window` 或事件时间区分。工具对真实自然/演练混合事件的 `context/recvq_zero/follow/two_strike` 解析全部正确。

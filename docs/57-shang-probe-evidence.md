@@ -335,3 +335,23 @@ pid=12038 state=S wchan=ep_poll rchar=123456 wchar=7890 syscr=321 syscw=45 load1
   - `dns_probe_fail_context` 截至 22:05 仍为 0（自然 S-hang 由 watchdog 先接管；probe 失败事件今日 16 次但部署后暂无首败）；继续等自然样本或独立故障注入。
 - **1.96 汇总（shang-correlate 真机，23:30）**：1.95 部署后至 23:30 的 5 个带 tail 自然 S-hang 的 `tail_last_query` 分别是 `config.immersivetranslate.com`、`ai.immersivetranslate.com`、`i.ytimg.com`、`ynuf.alipay.com`、`dc.services.visualstudio.com`（Top 各 1 次）；全部是客户端域名，不是 one.one.one.one。`probe_fail_context` 仍为 0（自然 probe 失败未在部署后出现）。
 - 未改阈值/2-strike/冷却（仅取证）；快速路径方案仍未落地。
+
+---
+
+## 1.97 lead 真机补记：受控 probe-fail 演练（首份 `recvq=0` context + 2-strike 实机）
+
+方法：`iptables -w 8 -I OUTPUT 1 -o lo -p udp --dport 5353 -m comment --comment ah-drill-probe-fail -j DROP`，只丢**本机出向 lo→5353** 的探针/RTT 查询；**不影响 wlan2 入向客户端查询**（客户端 DNS 经 INPUT/5353；PC ping/解析正常）。18s 后 detached 清理规则，并确认 `iptables -S OUTPUT | grep -c ah-drill-probe-fail = 0`。
+
+三次（2026-12-20，events-2026-12-20.jsonl）：
+1. 00:11:19（drop ~7s）：`dns_probe_fail` + **`dns_probe_fail_context`**：`dns_probe=fail dns_fails=1 state=S pid=14205 recvq=0 wchan=do_sys_poll rchar=1026 wchar=883015 syscr=9 syscw=65403 load1=12.66 load5=12.34 load15=11.60 memavail=3726132 dnslog=883003 dnslog_tail=dnsmasq:_reply_www.msftconnecttest.com.edgesuite.net_is_<CNAME>|dnsmasq:_reply_a39.d.akamai.net_is_23.2.20.202|..._23.2.20.215 dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797696674`；`dns_probe_fallback`；随后恢复（after 1 fail, hint=1, pid=14205）。
+2. 00:11:39（drop ~6s）：再 1 次首败 context（`recvq=0 state=S wchan=do_sys_poll`，tail 为 msft/akamai reply）；恢复。
+3. 00:11:59–00:12:17（drop 18s）：00:11:59 fail1+context（tail azurefd CNAME/reply）→ 00:12:03 fail2 → `dns_probe_restart` + `dns_proxy_start pid=20522`（00:12:04）→ grace 内不计 → 00:12:08 fail3 → `dns_upstream_fallback ttl=120`（无 reason=shang_burst；probe 驱动）+ `dns_proxy_start pid=22504`（00:12:10）→ grace → 00:12:17 恢复（after 5 fails, hint=1, pid=22504）；`dns_restarts_today=2`、`dns_alert=1 reason=force_fb=66s`（force_fb 期间；TTL 后回落）；`audit in sync`、PC 正常。
+
+→ **`dns_probe_fail_context` 真机路径验证**；`recvq=0` 有效（不是 `-`）。注意：这 3 次 `recvq=0` 时 dnslog_tail 都是 **reply**（dnsmasq 正在给客户端作答），说明 **`recvq=0` 本身不等于静默挂死**；需结合 tail/后续恢复/客户端 query 判断。3 次均为本地探针被丢，不是真实上游/挂死；2-strike/restart/fallback 逻辑在真实环境被完整走通。
+
+### 1.97 自然样本：`dns_probe_fail_context`（recvq=0）→ 3s 后 S-hang（recvq=6912B）
+
+2026-12-20 01:02:32–01:02:36（**非演练**；脚本 drill 已于 00:59:19 结束，TTL 后 01:01 回主、dns pid 12432）：
+- 01:02:32 `dns_probe_fail`（first fail）→ 01:02:33 `dns_probe_fail_context`：`dns_probe=fail dns_fails=1 state=S pid=12432 recvq=0 wchan=wait_woken rchar=2176 wchar=19489 syscr=36 syscw=1379 load1=9.68 load5=11.15 load15=11.37 memavail=5272236 dnslog=18559 dnslog_tail=dnsmasq:_reply_ax-0001.ax-msedge.net_is_150.171.28.10|dnsmasq:_query[A]_one.one.one.one_from_192.168.1.1|dnsmasq:_query[HTTPS]_www2.bing.com_from_10.119.89.207 dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797699746`；`dns_probe_fallback`。
+- **3s 后 01:02:35** `dns_stopped_watch`：`recvq=6912B/4checks pid=12432`；`dns_watch_context`：`state=S wchan=wait_woken ... dns_probe=fail dns_fails=1 ... dns_failover=1 ... dnslog_tail=..._reply_one.one.one.one_is_1.0.0.1|dnsmasq:_query[A]_settings-win.data.microsoft.com_from_10.119.89.207|dnsmasq:_query[HTTPS]_r.bing.com_from_10.119.89.207`；01:02:36 `dns_proxy_start pid=11932`；`dns_probe_ok` 1797699756（follow_ok delta 4s）。
+- → **Recv-Q=0 的首败 probe context 可以是 S-hang 的前奏**：3s 内 Recv-Q 从 0 堆到 6912B（客户端 query tail：www2.bing.com → settings-win.data.microsoft.com/r.bing.com），随后 watchdog 以 Recv-Q 规则重启；因此 `recvq=0` 不能排除挂死，也不能单独当挂死证据（需看后续 tail/Recv-Q）。这也是首份**自然** `dns_probe_fail_context`；`--probe-fails` 汇总如 docs/61（5 次 = 4 演练 + 1 自然，全部 recvq_zero/state=S，tail reply 4 + query 1，restart 2、upstream_fallback 2、recovered 5）。

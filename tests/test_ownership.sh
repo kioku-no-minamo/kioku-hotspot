@@ -9,6 +9,7 @@
 #   - diy.sh                        人工应急 AP：正常路径只写 diy.json（AH_DIY_* 由 netctl 生成）；
 #                                   直写仅限 legacy 降级区块 + 未协议化的 TERMUX_SSHD/local_network
 #   - drill.sh                      故障注入（故意删/改规则后恢复；由 test_drill_static 另行约束）
+#   - probe-fail-drill.sh           受控 probe 失败演练：只加/删 OUTPUT -o lo udp/5353 + 固定 comment（1.97；由 test_probe_fail_drill 约束）
 #   - uninstall.sh                  仅 netctl 缺失时的旧版回退清理（≤3 行）+ netctl.sh flush
 # 这个测试防止以后又冒出新 writer，或 fence 被破坏（比如 netctl 误删 AH_CLIENTS / TERMUX_SSHD）。
 set -u
@@ -44,15 +45,15 @@ t_file "$ROOT/tools/portfwd.sh" "portfwd.sh 存在"
 t_contains "vip.json" "$(cat "$ROOT/tools/vipmap.sh" 2>/dev/null)" "vipmap.sh 写 vip.json 意图"
 t_contains "portfwd.json" "$(cat "$ROOT/tools/portfwd.sh" 2>/dev/null)" "portfwd.sh 写 portfwd.json 意图"
 
-# ---- 2) 剩余 writer 白名单：只允许这 7 个文件（多一个都要先想清楚 ownership）-------
-expected="daemon.sh tools/clients.sh tools/diy.sh tools/drill.sh tools/forceap.sh tools/netctl.sh uninstall.sh"
+# ---- 2) 剩余 writer 白名单：只允许这 8 个文件（多一个都要先想清楚 ownership）-------
+expected="daemon.sh tools/clients.sh tools/diy.sh tools/drill.sh tools/forceap.sh tools/netctl.sh tools/probe-fail-drill.sh uninstall.sh"
 actual=""
 for f in $(cd "$ROOT" && find . -name '*.sh' -not -path './tests/*' -not -path './legacy/*' -not -path './webui/*' -not -path './.git/*' | sed 's#^\./##' | sort); do
   if [ -n "$(write_hits "$ROOT/$f" | head -1)" ]; then actual="$actual $f"; fi
 done
 actual=$(printf '%s\n' $actual | sort | tr '\n' ' ' | sed 's/ *$//')
 expected_s=$(printf '%s\n' $expected | sort | tr '\n' ' ' | sed 's/ *$//')
-t_eq "$actual" "$expected_s" "writer 白名单=7 个（其余脚本均已收口）"
+t_eq "$actual" "$expected_s" "writer 白名单=8 个（其余脚本均已收口）"
 
 # ---- 3) clients.sh 只碰自己的客户端管控链（netctl 的锚点） -------------------------
 cl=$(sed 's/#.*$//' "$ROOT/tools/clients.sh" 2>/dev/null)

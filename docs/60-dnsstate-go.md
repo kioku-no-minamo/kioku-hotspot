@@ -439,3 +439,20 @@ dhcpdns / dns-rtt / dns-report / dnswatch / `dnsprobe.go` / `vpnprobe.go` / `pat
 - `stabilityd` 重启 pid 27137；`VPN health: unknown → up ( generate_204=204)`；`vpn=on`、`probe=ok`、`path_ok=1`、`vip_ok=1`、`audit in sync`、`dns=14205`；`manifest verify ok=1`、`guard rc0`、无 alert、`smoke --live` **168/0**。
 - 真机部署后尚无自然 probe 失败（`dns_probe_fail` 仍 16，`dns_probe_fail_context` 0）→ 新路径在自然首败/2-strike/T 的实机事件尚未现场观察到；离线 `test_dnsstate` 430/0（真实 Linux binary 445/0）、`test_dns_single` 281/0、`test_stability_logic` 142/0（真实 197/0）、`test_netd` 191/0，以及 1152 组旧/新差分 0 差异；`DNS_STATE_GO=0` 真机回落演练未做。
 - 风险：每次 DNS 探针（含成功，1s 节拍）多 1 个 `ah-netd dnsstate` 子进程（真机 CPU 未量；可 `DNS_STATE_GO=0`）；helper 结构校验严格，未来语义改动可能静默回落；`DNS_PROBE_OKS` 死变量 quirk 保留。
+
+---
+
+## 1.97 lead 真机补记：dnsstate 失败路径现场验证（受控 probe-fail）
+
+2026-12-20 00:11:19–00:12:17 用只丢本机 `OUTPUT -o lo -p udp --dport 5353` 的受控演练（PC/客户端不受影响；详见 docs/57）走通 dnsstate 失败路径：
+- fail1（00:11:59）→ `first_fail=1`、`hint=1`、`dns_probe_fallback`、`dns_probe_fail_context`（recvq=0,state=S,wchan=do_sys_poll）；无 restart（fails<2）。
+- fail2（00:12:03）→ `dns_probe_restart`、netmon 重启 5353（pid 20522，00:12:04）；grace 内失败不计数。
+- fail3（00:12:08）→ `dns_upstream_fallback ttl=120` + 再重启（pid 22504，00:12:10）。
+- 00:12:17 恢复（after 5 fails, hint=1）；`dns_restarts_today=2`、`dns_alert=1 reason=force_fb=66s`（force_fb 活动期；TTL 后回落）；`audit in sync`、`vpn=on`、PC 正常。
+- → Go 决策 + 旧 shell 事件/claim/force_fb/pending/grace 接合在真机实际生效；此前只有离线 430 断言/1152 差分。行为符合 2-strike/fallback/cooldown 预期。`DNS_STATE_GO=0` 回落仍未真机演练。
+
+### 1.97 自然样本：dnsstate first-fail + watchdog S-hang 接合（01:02:32–01:02:36）
+
+- 01:02:32 first fail（pid 12432）→ `dns_probe_fail_context`（recvq=0,state=S,wchan=wait_woken）+ `dns_probe_fallback`；dnsstate `first_fail=1,hint=1,restart=0`。
+- 3s 后（01:02:35）Go 看门狗因 `recvq=6912B` 触发 S-hang 重启（`dns_proxy_start pid=11932`，01:02:36）；01:02:36 `dns_probe_ok` 恢复（follow_ok delta 4s）。**未达到 2-strike**（看门狗先接管），故无 `dns_probe_restart`；`dns_watch_context` 当时 `dns_probe=fail dns_fails=1 dns_failover=1`。
+- → 自然场景验证 dnsstate first-fail 路径 + Go watchdog 接合；与受控 18s drill（2-strike/fallback）互补。
