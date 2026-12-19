@@ -713,12 +713,60 @@ dns_failopen_switch() { # $1=new fail_open (0|1) [$2=now]
 # 用真实客户端源地址做一次内核路由查询：
 #   ip route get 1.1.1.1 from <client> iif <iface> → dev ?
 # 这是客户端第一跳实际会走的路由（与 vs_path_ok 同一算法，但状态由决策器记录）。
+# 1.93（阶段 2d）：ip 查询执行 + relay/direct/weak 判定优先 Go `ah-netd pathprobe`
+# （--ifaces/--health/--tun-ready/--latch，输出 path_ok/client_path/client_src/path_why）；
+# 不可执行（126/127）/非 0/输出不合法时回落下面旧 shell 实现（PATH_PROBE_GO=0 强制旧路径）。
+# **状态机仍在 shell**：PATH_TS/PATH_OK/CLIENT_PATH/CLIENT_SRC/PATH_WHY 落值、PATH_FAILS 计数、
+# net.json/日志/事件，以及 IFACES 为空的「no share iface」早退（不改 PATH_FAILS）都留在 probe_path。
+path_probe_go() {
+  # 调 ah-netd pathprobe 并解析 stdout；rc=0 且 KV 合法 → 写 PATH_GO_OK/CLIENT_PATH/CLIENT_SRC/WHY 并返回 0；
+  # 其余（126/127 不可执行、非 0、超时、输出不合法）返回 1 → probe_path 回落旧 shell 实现。
+  local out rc k v ok cp cs why
+  ok=""; cp=""; cs=""; why=""
+  out=$(timeout 10 "$MODDIR/bin/ah-netd" pathprobe --ifaces "$IFACES" \
+    --health "${HEALTH_STATE:-unknown}" --tun-ready "${P_TUN_READY:-0}" --latch "${FAILOPEN_LATCH:-1}" 2>/dev/null); rc=$?
+  # 上面 latch 缺省 1（不是 0）：旧 shell 只在 latch 恰为 "0" 时期望 relay，空值按 direct 处理。
+  case "$rc" in
+    0) ;;
+    126|127) return 1 ;;  # 不可执行/找不到（旧 bin、非 Linux 等）→ 回落旧 shell
+    *) return 1 ;;        # Go 自身失败/超时 → 回落旧 shell
+  esac
+  while IFS='=' read -r k v; do
+    case "$k" in
+      path_ok) ok=$v ;;
+      client_path) cp=$v ;;
+      client_src) cs=$v ;;
+      path_why) why=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  case "$ok" in 0|1) ;; *) return 1 ;; esac
+  case "$cp" in
+    weak) [ "$ok" = 0 ] || return 1 ;;                 # weak ⇔ path_ok=0
+    relay|direct|unknown) [ "$ok" = 1 ] || return 1 ;; # 成功/无客户端源 ⇔ path_ok=1
+    *) return 1 ;;
+  esac
+  [ -n "$why" ] || return 1
+  PATH_GO_OK=$ok; PATH_GO_CLIENT_PATH=$cp; PATH_GO_CLIENT_SRC=$cs; PATH_GO_WHY=$why
+  return 0
+}
+
 probe_path() {
   local now ifc src out dev rules has204 weak=0 any=0 expected path word
   now=$(date +%s)
   PATH_TS=$now
   PATH_OK=1; PATH_WHY=""; CLIENT_PATH=unknown; CLIENT_SRC=""
   [ -n "$IFACES" ] || { PATH_WHY="no share iface"; return 0; }
+  # 1.93（阶段 2d）：Go 优先（ip rule/neigh/addr/route get + relay/direct/weak 判定）。
+  # 旧 shell 实现原样保留在下面作回落；Go 正常完成时以它的结论为准（path_ok=0 也是有效结果）。
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${PATH_PROBE_GO:-1}" = "1" ] && command -v path_probe_go >/dev/null 2>&1; then
+    if path_probe_go; then
+      PATH_OK=$PATH_GO_OK; CLIENT_PATH=$PATH_GO_CLIENT_PATH; CLIENT_SRC=$PATH_GO_CLIENT_SRC; PATH_WHY=$PATH_GO_WHY
+      if [ "$PATH_OK" = 1 ]; then PATH_FAILS=0; else PATH_FAILS=$((PATH_FAILS + 1)); fi
+      return 0
+    fi
+  fi
   rules=$(ip -4 rule show 2>/dev/null)
   # 期望：前一拍的决策 + tunshare ready 都为"该走隧道"时，才要求 20450→sb0。
   expected=direct
@@ -769,10 +817,71 @@ vip_rule_present() {
   esac
   return 1
 }
+
+# 1.93（阶段 2d）：VIP 启用判定 / nat 规则查询 / target 解析 / ping 执行优先 Go `ah-netd vipprobe`
+# （--conf/--vip-state，输出 vip_ok/vip_target/vip_why）；不可执行（126/127）/非 0/输出不合法时
+# 回落下面旧 shell 实现（VIP_PROBE_GO=0 强制旧路径）。**状态机/日志/事件仍在 shell**：
+# VIP_OK/VIP_TARGET/VIP_LAST_OK 更新、vip_ok/vip_degraded 事件与日志都留在 probe_vip。
+vip_probe_go() {
+  # 调 ah-netd vipprobe 并解析 stdout；rc=0 且 KV 合法 → 写 VIP_GO_OK/VIP_GO_TARGET/VIP_GO_WHY 并返回 0；
+  # 其余（126/127 不可执行、非 0、超时、输出不合法）返回 1 → probe_vip 回落旧 shell 实现。
+  local out rc k v ok target why
+  ok=""; target=""; why=""
+  out=$(timeout 10 "$MODDIR/bin/ah-netd" vipprobe --conf "$CONF" --vip-state "$VIP_STATE" 2>/dev/null); rc=$?
+  case "$rc" in
+    0) ;;
+    126|127) return 1 ;;  # 不可执行/找不到（旧 bin、非 Linux 等）→ 回落旧 shell
+    *) return 1 ;;        # Go 自身失败/超时 → 回落旧 shell
+  esac
+  while IFS='=' read -r k v; do
+    case "$k" in
+      vip_ok) ok=$v ;;
+      vip_target) target=$v ;;
+      vip_why) why=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  case "$ok" in 0|1) ;; *) return 1 ;; esac
+  case "$why" in
+    disabled) [ "$ok" = 1 ] || return 1 ;;
+    "rule missing") [ "$ok" = 0 ] || return 1 ;;
+    ok|"ping failed")
+      [ -n "$target" ] || return 1
+      case "$target" in *[!0-9.]*) return 1 ;; esac
+      if [ "$why" = ok ]; then [ "$ok" = 1 ] || return 1; else [ "$ok" = 0 ] || return 1; fi ;;
+    "target invalid") [ "$ok" = 0 ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  VIP_GO_OK=$ok; VIP_GO_TARGET=$target; VIP_GO_WHY=$why
+  return 0
+}
+
 probe_vip() {
   local now enabled=0 rules target
   now=$(date +%s)
   VIP_TS=$now
+  # 1.93（阶段 2d）：Go 优先（enabled / nat 规则 / target / ping）；旧 shell 实现原样保留作回落。
+  if [ -x "$MODDIR/bin/ah-netd" ] && [ "${VIP_PROBE_GO:-1}" = "1" ] && command -v vip_probe_go >/dev/null 2>&1; then
+    if vip_probe_go; then
+      case "$VIP_GO_WHY" in
+        disabled)
+          # 未启用：旧 shell 置 VIP_OK=1、VIP_TARGET=""，不改 VIP_LAST_OK、不记日志/事件。
+          VIP_OK=1; VIP_TARGET=""; return 0 ;;
+        "rule missing")
+          # 旧 shell 此时不更新 VIP_TARGET（保持上一拍值），只置 VIP_OK=0 并记日志/事件。
+          VIP_OK=0; log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0 ;;
+      esac
+      VIP_TARGET=$VIP_GO_TARGET; VIP_OK=$VIP_GO_OK
+      if [ "$VIP_OK" = 1 ] && [ "$VIP_LAST_OK" != 1 ]; then
+        log "· vip probe recovered (target $VIP_TARGET)"; event vip_ok "$VIP_TARGET"
+      elif [ "$VIP_OK" != 1 ] && [ "$VIP_LAST_OK" = 1 ]; then
+        log "⚠ vip probe failed (target ${VIP_TARGET:-?})"; event vip_degraded "target ${VIP_TARGET:-?}"
+      fi
+      VIP_LAST_OK=$VIP_OK
+      return 0
+    fi
+  fi
   case "$(sed -n 's/^VIP_FORWARD=//p' "$CONF" 2>/dev/null | tail -1 | tr -d ' \r\"')" in 1) enabled=1 ;; esac
   [ -f "$VIP_STATE" ] && enabled=1
   if [ "$enabled" != 1 ]; then

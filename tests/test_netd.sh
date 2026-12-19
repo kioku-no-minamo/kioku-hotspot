@@ -29,6 +29,8 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/dnswatch_other.go src/ahnetd/dnswatch_test.go \
          src/ahnetd/decide.go src/ahnetd/decide_test.go \
          src/ahnetd/dnsprobe.go src/ahnetd/dnsprobe_test.go \
+         src/ahnetd/pathprobe.go src/ahnetd/pathprobe_test.go \
+         src/ahnetd/vipprobe.go src/ahnetd/vipprobe_test.go \
          tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
@@ -36,7 +38,8 @@ done
 SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
           "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
-          "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" \
+          "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -114,6 +117,12 @@ t_contains "--tcp" "$SRC" "支持 TCP 重试"
 t_contains "--timeout" "$SRC" "可配单次超时（默认 1s）"
 t_contains "--rtt" "$SRC" "1.88：dnsprobe --rtt 输出上游 RTT（dns-rtt.sh 采样用）"
 t_contains "rtt_ms=" "$SRC" "1.88：rtt_ms=<ms> 写 stderr，不污染 A 记录 stdout"
+t_contains 'case "pathprobe":' "$SRC" "1.93：ah-netd pathprobe 子命令（路径探针入 Go，阶段 2d）"
+t_contains "runPathProbeCLI" "$SRC" "路径探针 CLI 入口"
+t_contains "path_ok=%d" "$SRC" "Go 路径探针输出 path_ok（4 行 KV）"
+t_contains 'case "vipprobe":' "$SRC" "1.93：ah-netd vipprobe 子命令（VIP 探针入 Go，阶段 2d）"
+t_contains "runVIPProbeCLI" "$SRC" "VIP 探针 CLI 入口"
+t_contains "vip_ok=%d" "$SRC" "Go VIP 探针输出 vip_ok（3 行 KV）"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \

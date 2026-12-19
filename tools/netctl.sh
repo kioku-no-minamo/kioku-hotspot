@@ -29,8 +29,12 @@
 # PREROUTING 头部 AH_PORTAL → AHCTL_VIP_PRE → AHCTL_DNS → AHCTL_PFWD。
 # 注意：**clients.json 不存在时** netctl 完全沿用旧行为（不碰 AH_PAUSE/AH_CLIENTS/
 # AH_PORTAL，只把它们当锚点），以便兼容旧版 clients.sh / 滚动升级。
-# daemon/forceap 的 TERMUX_SSHD、local_network 路由与 diy.sh 的 AH_DIY_* 仍是外部
-# owner，netctl 不会碰；详见 docs/28-net-policy-ownership.md 与 docs/48。
+# 1.93 起 diy.sh 的防火墙也协议化：diy.sh 写 diy.json（want/iface/ip/prefix/subnet/
+# upstream），netctl 据此生成 AH_DIY_FWD（filter，AH_DIY_FWD 挂在 AH_PAUSE/AH_CLIENTS
+# 之后、AHCTL_FWD 之前）与 AH_DIY_NAT（nat POSTROUTING，排在 AHCTL_VIP_POST 之前）。
+# **diy.json 不存在时** netctl 仍把 AH_DIY_* 当外部 owner，不生成/不删除/不审计，
+# 兼容旧版 diy.sh。local_network 路由、TERMUX_SSHD 白名单、hostapd/dnsmasq/网卡地址
+# 仍留在 diy.sh，不进 netctl；详见 docs/28-net-policy-ownership.md、docs/48、docs/51。
 #
 # 用法：
 #   netctl.sh reconcile [--force]   # 让内核等于期望状态（幂等；默认 digest 未变且 5s 内验过就跳过）
@@ -158,6 +162,39 @@ nc_load_clients() {
   return 0
 }
 
+# DIY 应急 AP 防火墙意图（diy.json）：协议标记，diy.sh 用它判断 netctl 是否支持意图路径。
+# 缺文件 = 不接管 AH_DIY_FWD/AH_DIY_NAT（旧版 diy.sh 直写 / 外部 owner，行为不变）。
+# 只生成两条链，不动 local_network 路由 / TERMUX_SSHD / 进程与网卡 plumbing（仍归 diy.sh）。
+nc_diy_protocol=1
+
+nc_load_diy() {
+  NC_DIY_FILE=0; NC_DIY_WANT=0; NC_DIY_IFACE=""
+  NC_DIY_IP=""; NC_DIY_PREFIX=""; NC_DIY_SUBNET=""; NC_DIY_UPSTREAM=""
+  NC_DIY_ACTIVE=0
+  [ -f "$AH_STATE_DIR/diy.json" ] || return 0
+  NC_DIY_FILE=1
+  NC_DIY_WANT=$(state_get "$AH_STATE_DIR/diy.json" want 2>/dev/null)
+  NC_DIY_IFACE=$(state_get "$AH_STATE_DIR/diy.json" iface 2>/dev/null)
+  NC_DIY_IP=$(state_get "$AH_STATE_DIR/diy.json" ip 2>/dev/null)
+  NC_DIY_PREFIX=$(state_get "$AH_STATE_DIR/diy.json" prefix 2>/dev/null)
+  NC_DIY_SUBNET=$(state_get "$AH_STATE_DIR/diy.json" subnet 2>/dev/null)
+  NC_DIY_UPSTREAM=$(state_get "$AH_STATE_DIR/diy.json" upstream 2>/dev/null)
+  [ "$NC_DIY_WANT" = "1" ] || NC_DIY_WANT=0
+  case "$NC_DIY_IFACE" in ''|*[!A-Za-z0-9_.-]*) NC_DIY_IFACE="" ;; esac
+  case "$NC_DIY_UPSTREAM" in ''|*[!A-Za-z0-9_.-]*) NC_DIY_UPSTREAM="" ;; esac
+  [ "$NC_DIY_UPSTREAM" = "$NC_DIY_IFACE" ] && NC_DIY_UPSTREAM=""
+  case "$NC_DIY_PREFIX" in ''|*[!0-9]*) NC_DIY_PREFIX="" ;; esac
+  if [ -n "$NC_DIY_PREFIX" ] && { [ "$NC_DIY_PREFIX" -lt 1 ] 2>/dev/null || [ "$NC_DIY_PREFIX" -gt 32 ] 2>/dev/null; }; then
+    NC_DIY_PREFIX=""
+  fi
+  # 只有四元组完整（want=1 + 合法 iface/ipv4/prefix/CIDR）才激活；upstream 可空（旧版空链语义）。
+  if [ "$NC_DIY_WANT" = "1" ] && [ -n "$NC_DIY_IFACE" ] && nc_is_ipv4 "$NC_DIY_IP" \
+     && [ -n "$NC_DIY_PREFIX" ] && nc_is_cidr "$NC_DIY_SUBNET"; then
+    NC_DIY_ACTIVE=1
+  fi
+  return 0
+}
+
 nc_compute() {
   nl_refresh
   nl_load_state
@@ -258,6 +295,8 @@ nc_compute() {
   nc_load_features
   # ---- 客户端管控意图（clients.json；缺文件 = 旧版外部 owner，保持原行为）----
   nc_load_clients
+  # ---- DIY 应急 AP 防火墙意图（diy.json；缺文件 = 旧版外部 owner，保持原行为）----
+  nc_load_diy
 }
 
 # 功能组规则（portfwd + VIP）：只从意图 JSON 生成，注释 ahctl-pfwd / ahctl-vip。
@@ -346,6 +385,26 @@ nc_emit_client_rules() {
   return 0
 }
 
+# DIY 应急 AP 防火墙规则（diy.json 存在且有效时）：只从意图生成，沿用 1.91 旧规则语义。
+#   - AH_DIY_FWD：ap→up ACCEPT、up→ap 的 RELATED,ESTABLISHED ACCEPT、链尾 RETURN；
+#     即使 upstream 为空也保留 RETURN（旧版 on 在无上游时同样建链/钩子）。
+#   - AH_DIY_NAT：-s <subnet> -o <upstream> -j MASQUERADE；upstream 空则不建规则（空链）。
+# 规范形状按真实 `iptables -S`：conntrack 的 state 位序打印为 RELATED 在 ESTABLISHED 之前
+# （libxt_conntrack print_state；旧 diy.sh 写的 ESTABLISHED,RELATED 在 -S 里同样显示为
+#  RELATED,ESTABLISHED），核心字段 -i/-o/-s 在 matches 之前。
+nc_emit_diy_rules() {
+  [ "${NC_DIY_ACTIVE:-0}" = "1" ] || return 0
+  if [ -n "$NC_DIY_UPSTREAM" ]; then
+    echo "CHAIN|4|filter|AH_DIY_FWD|-i $NC_DIY_IFACE -o $NC_DIY_UPSTREAM -j ACCEPT"
+    echo "CHAIN|4|filter|AH_DIY_FWD|-i $NC_DIY_UPSTREAM -o $NC_DIY_IFACE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+  fi
+  echo "CHAIN|4|filter|AH_DIY_FWD|-j RETURN"
+  if [ -n "$NC_DIY_UPSTREAM" ]; then
+    echo "CHAIN|4|nat|AH_DIY_NAT|-s $NC_DIY_SUBNET -o $NC_DIY_UPSTREAM -j MASQUERADE"
+  fi
+  return 0
+}
+
 nc_desired() {
   nc_compute
   local ifc net dohip
@@ -353,6 +412,8 @@ nc_desired() {
 
   # ⓪ 客户端管控（AH_CLIENTS/AH_PAUSE/AH_PORTAL）：clients.json 存在时由 netctl 生成
   nc_emit_client_rules
+  # ⓪b DIY 应急 AP 防火墙（AH_DIY_FWD/AH_DIY_NAT）：diy.json 存在且有效时由 netctl 生成
+  nc_emit_diy_rules
 
   # ① 常驻：蜂窝 DNS 上游（5353 的 5354/223.5.5.5 fallback）走蜂窝表 12550 —— 只在这个表存在时
   if [ -n "$NC_CELL_ID" ]; then
@@ -527,10 +588,13 @@ nc_chains_for() {
       if [ "${NC_CL_FILE:-0}" = "1" ]; then
         [ "${NC_CL_ACL:-0}" = "1" ] && echo "AH_CLIENTS"
         [ "${NC_CL_PAUSE:-0}" = "1" ] && echo "AH_PAUSE"
-      fi ;;
+      fi
+      # diy.json 存在时这两条链归 netctl 管（只列当前应存在的；不活跃的由 prune 清掉）
+      [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "AH_DIY_FWD" ;;
     4:nat)
       echo "$NC_CHAINS_4_NAT"
-      [ "${NC_CL_FILE:-0}" = "1" ] && [ "${NC_CL_PORTAL:-0}" = "1" ] && echo "AH_PORTAL" ;;
+      [ "${NC_CL_FILE:-0}" = "1" ] && [ "${NC_CL_PORTAL:-0}" = "1" ] && echo "AH_PORTAL"
+      [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "AH_DIY_NAT" ;;
     4:mangle) echo "$NC_CHAINS_4_MANGLE" ;;
     6:filter)
       echo "$NC_CHAINS_6_FILTER"
@@ -543,6 +607,13 @@ nc_cl_chain_active() { # fam table chain（clients.json 存在时才可调用）
     6:filter:AH_CLIENTS) [ "${NC_CL_ACL:-0}" = "1" ] ;;
     4:filter:AH_PAUSE)   [ "${NC_CL_PAUSE:-0}" = "1" ] ;;
     4:nat:AH_PORTAL)     [ "${NC_CL_PORTAL:-0}" = "1" ] ;;
+    *) return 1 ;;
+  esac
+}
+nc_diy_chain_active() { # fam table chain（diy.json 存在时才可调用）
+  case "$1:$2:$3" in
+    4:filter:AH_DIY_FWD) [ "${NC_DIY_ACTIVE:-0}" = "1" ] ;;
+    4:nat:AH_DIY_NAT)    [ "${NC_DIY_ACTIVE:-0}" = "1" ] ;;
     *) return 1 ;;
   esac
 }
@@ -577,13 +648,22 @@ nc_chain_desired() { # fam table chain < desired file
 #   nat PREROUTING:  [AH_PORTAL] AHCTL_VIP_PRE AHCTL_DNS AHCTL_PFWD
 #   filter6 FORWARD: [AH_CLIENTS] AHCTL_FWD6
 #   filter6 INPUT:   [AH_CLIENTS]
+# diy.json 存在且 want=1 时，AH_DIY_FWD / AH_DIY_NAT 也归 netctl 管（diy 是人工应急模式）：
+#   filter FORWARD:  [AH_PAUSE] [AH_CLIENTS] AH_DIY_FWD AHCTL_FWD
+#   nat POSTROUTING: AH_DIY_NAT AHCTL_VIP_POST
+# 即 diy 转发仍受客户端管控（AH_PAUSE/AH_CLIENTS）约束，且排在 AHCTL_FWD 之前；
+# AH_DIY_NAT 保持 1.91 的 POSTROUTING 第 1 条（在 VIP_POST 之前）。钩子沿用旧 diy 的裸 -j。
 nc_hook_defs() {
+  local diy_after="" diy_nat_after=""
+  [ "${NC_DIY_ACTIVE:-0}" = "1" ] && diy_after="@AH_DIY_FWD"
+  [ "${NC_DIY_ACTIVE:-0}" = "1" ] && diy_nat_after="@AH_DIY_NAT"
   if [ "${NC_CL_FILE:-0}" = "1" ]; then
     # 只输出“当前意图需要存在”的客户端钩子；不再需要的由 nc_clients_prune_stale 清掉。
     [ "${NC_CL_ACL:-0}" = "1" ] && echo "4|filter|INPUT|AH_CLIENTS||"
     [ "${NC_CL_PAUSE:-0}" = "1" ] && echo "4|filter|FORWARD|AH_PAUSE||"
     [ "${NC_CL_ACL:-0}" = "1" ] && echo "4|filter|FORWARD|AH_CLIENTS||"
-    echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
+    [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "4|filter|FORWARD|AH_DIY_FWD|AH_PAUSE AH_CLIENTS|"
+    echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|$diy_after"
     if [ "${NC_HAVE_IP6:-0}" = "1" ]; then
       [ "${NC_CL_ACL:-0}" = "1" ] && echo "6|filter|INPUT|AH_CLIENTS||"
       [ "${NC_CL_ACL:-0}" = "1" ] && echo "6|filter|FORWARD|AH_CLIENTS||"
@@ -594,16 +674,21 @@ nc_hook_defs() {
     echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_VIP_PRE"
     echo "4|nat|PREROUTING|AHCTL_PFWD||@AHCTL_DNS"
     echo "4|nat|OUTPUT|AHCTL_VIP_OUT||"
-    echo "4|nat|POSTROUTING|AHCTL_VIP_POST||"
+    [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "4|nat|POSTROUTING|AH_DIY_NAT||"
+    echo "4|nat|POSTROUTING|AHCTL_VIP_POST||$diy_nat_after"
     echo "4|mangle|FORWARD|AHCTL_MANGLE||"
     return 0
   fi
-  echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|"
+  # 仅 diy（无 clients.json）：AH_DIY_FWD 用 anchors 排在外部头部锚点之后；
+  # AHCTL_FWD 用 after=@AH_DIY_FWD 保证排在它之后（与之同时 anchors 仍保留兼容）。
+  [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "4|filter|FORWARD|AH_DIY_FWD|AH_PAUSE AH_CLIENTS|"
+  echo "4|filter|FORWARD|AHCTL_FWD|AH_PAUSE AH_CLIENTS|$diy_after"
   echo "4|nat|PREROUTING|AHCTL_VIP_PRE||"
   echo "4|nat|PREROUTING|AHCTL_DNS||@AHCTL_VIP_PRE"
   echo "4|nat|PREROUTING|AHCTL_PFWD||@AHCTL_DNS"
   echo "4|nat|OUTPUT|AHCTL_VIP_OUT||"
-  echo "4|nat|POSTROUTING|AHCTL_VIP_POST||"
+  [ "${NC_DIY_ACTIVE:-0}" = "1" ] && echo "4|nat|POSTROUTING|AH_DIY_NAT||"
+  echo "4|nat|POSTROUTING|AHCTL_VIP_POST||$diy_nat_after"
   echo "4|mangle|FORWARD|AHCTL_MANGLE||"
   if [ "${NC_HAVE_IP6:-0}" = "1" ]; then
     echo "6|filter|FORWARD|AHCTL_FWD6|AH_PAUSE AH_CLIENTS|"
@@ -611,6 +696,7 @@ nc_hook_defs() {
 }
 
 # clients.json 模式下的头部顺序（空格分隔；缺省/未激活的链不出现）。
+# diy.json 激活时 AH_DIY_FWD 插在客户端管控链之后、AHCTL_FWD 之前。
 # 返回 1 表示该 builtin 没有 netctl 管理的头部顺序约束（走旧版 anchors/after 逻辑）。
 nc_hook_order() { # fam table builtin
   local o=""
@@ -619,6 +705,7 @@ nc_hook_order() { # fam table builtin
     4:filter:FORWARD)
       [ "${NC_CL_PAUSE:-0}" = "1" ] && o="$o AH_PAUSE"
       [ "${NC_CL_ACL:-0}" = "1" ] && o="$o AH_CLIENTS"
+      [ "${NC_DIY_ACTIVE:-0}" = "1" ] && o="$o AH_DIY_FWD"
       echo $o AHCTL_FWD; return 0 ;;
     4:filter:INPUT)
       [ "${NC_CL_ACL:-0}" = "1" ] || return 1
@@ -1039,6 +1126,55 @@ nc_clients_stale_audit() {
   return 0
 }
 
+# diy.json 存在时，netctl 拥有 AH_DIY_FWD（filter FORWARD）与 AH_DIY_NAT（nat POSTROUTING）。
+# 清掉“意图里已不需要”的链/钩子；参数 all 用于 flush（不管意图，全清）。
+nc_diy_prune_stale() { # [all]
+  local mode="${1:-stale}" spec fam table chain bs b ipt changed=0
+  NC_DIY_PRUNE_CHANGED=0
+  [ "${NC_DIY_FILE:-0}" = "1" ] || return 0
+  for spec in "4:filter:AH_DIY_FWD:FORWARD" "4:nat:AH_DIY_NAT:POSTROUTING"; do
+    fam=${spec%%:*}; spec=${spec#*:}
+    table=${spec%%:*}; spec=${spec#*:}
+    chain=${spec%%:*}; bs=${spec#*:}
+    if [ "$mode" != "all" ] && nc_diy_chain_active "$fam" "$table" "$chain"; then continue; fi
+    for b in $bs; do
+      if nc_delete_hook_target "$fam" "$table" "$b" "$chain"; then changed=1; fi
+    done
+    case "$fam" in 6) ipt="$IPT6" ;; *) ipt="$IPT" ;; esac
+    if $ipt -t "$table" -F "$chain" 2>/dev/null; then
+      changed=1
+      $ipt -t "$table" -X "$chain" 2>/dev/null
+    fi
+  done
+  NC_DIY_PRUNE_CHANGED=$changed
+  return 0
+}
+
+# 只读审计：意图里未激活的 DIY 链/钩子若还在 → 报漂移（reconcile 会 prune）。
+nc_diy_stale_audit() {
+  local spec fam table chain bs b f line
+  [ "${NC_DIY_FILE:-0}" = "1" ] || return 0
+  for spec in "4:filter:AH_DIY_FWD:FORWARD" "4:nat:AH_DIY_NAT:POSTROUTING"; do
+    fam=${spec%%:*}; spec=${spec#*:}
+    table=${spec%%:*}; spec=${spec#*:}
+    chain=${spec%%:*}; bs=${spec#*:}
+    nc_diy_chain_active "$fam" "$table" "$chain" && continue
+    f=$(nc_dump_file "$fam" "$table")
+    for b in $bs; do
+      line=$(awk -v b="$b" -v c="$chain" '
+        $1 == "-A" && $2 == b {
+          t = ""; for (i = 1; i <= NF; i++) if (($i == "-j" || $i == "-g") && i < NF) { t = $(i + 1); break }
+          if (t == c && !done) { done = 1; print $0 }
+        }' "$f" 2>/dev/null)
+      [ -n "$line" ] && echo "DRIFT diy stale hook $fam/$table $b -> $chain: $line"
+    done
+    if [ -f "$f" ] && grep -Eq "^-N $chain\$" "$f" 2>/dev/null; then
+      echo "DRIFT diy stale chain $fam/$table $chain"
+    fi
+  done
+  return 0
+}
+
 # 写 netctl.json（单一 writer）；状态 schema 见 conf/schema/netctl.schema
 nc_write_state() { # status changed digest mode ip4 ipt dns_target failopen
   local status="$1" changed="$2" digest="$3" mode="$4" ip4="$5" ipt="$6" dnst="$7" fo="$8"
@@ -1057,7 +1193,7 @@ nc_write_state() { # status changed digest mode ip4 ipt dns_target failopen
 # reconcile：比较期望 vs 现状，必要时原子应用
 nc_reconcile() {
   local force="${1:-0}" old_digest old_verify now age
-  local d prefs changed=0 tbl fam cl_pruned=0
+  local d prefs changed=0 tbl fam cl_pruned=0 diy_pruned=0
   mkdir -p "$AH_STATE_DIR" 2>/dev/null
   [ -n "${NC_TMP:-}" ] || NC_TMP="$AH_STATE_DIR/tmp.netctl.$$"
   mkdir -p "$NC_TMP" 2>/dev/null || { nc_log "✗ cannot create temp dir"; return 1; }
@@ -1090,6 +1226,16 @@ nc_reconcile() {
       nc_snapshot_now || { nc_log "✗ snapshot failed after clients prune"; nc_cleanup_tmp; return 1; }
     fi
   fi
+  # diy.json 接管后：意图里已不需要的 DIY 链/钩子先清掉（diy off / want=0 / 非法意图）。
+  if [ "${NC_DIY_FILE:-0}" = "1" ]; then
+    nc_diy_prune_stale
+    if [ "${NC_DIY_PRUNE_CHANGED:-0}" = "1" ]; then
+      diy_pruned=1
+      nc_log "· diy: stale chain(s)/hook(s) pruned"
+      nc_snapshot_now || { nc_log "✗ snapshot failed after diy prune"; nc_cleanup_tmp; return 1; }
+    fi
+  fi
+  [ "$diy_pruned" = "1" ] && cl_pruned=1
 
   # ---- 计算是否需要变更 ----
   local table_changed=0 hooks_need=1 hook_st
@@ -1189,6 +1335,13 @@ nc_audit() {
     nc_clients_stale_audit > "$NC_TMP/clstale"
     if [ -s "$NC_TMP/clstale" ]; then
       cat "$NC_TMP/clstale"
+      drift=$((drift + 1))
+    fi
+  fi
+  if [ "${NC_DIY_FILE:-0}" = "1" ]; then
+    nc_diy_stale_audit > "$NC_TMP/diystale"
+    if [ -s "$NC_TMP/diystale" ]; then
+      cat "$NC_TMP/diystale"
       drift=$((drift + 1))
     fi
   fi
@@ -1350,6 +1503,7 @@ nc_cleanup_legacy() {
 nc_flush() {
   local tbl chain line fam defs ipt
   nc_load_clients
+  nc_load_diy
   nc_cleanup_legacy
   NC_HAVE_IP6=0
   $IPT6 -t filter -S FORWARD >/dev/null 2>&1 && NC_HAVE_IP6=1
@@ -1357,6 +1511,10 @@ nc_flush() {
   # 缺 clients.json 时保持旧行为：AH_PAUSE/AH_CLIENTS/AH_PORTAL 是外部 owner，不动。
   if [ "${NC_CL_FILE:-0}" = "1" ]; then
     nc_clients_prune_stale all
+  fi
+  # diy.json 存在时 DIY 防火墙链也归 netctl；缺 diy.json 时 AH_DIY_* 是外部 owner，不动。
+  if [ "${NC_DIY_FILE:-0}" = "1" ]; then
+    nc_diy_prune_stale all
   fi
   defs=$(nc_hook_defs 2>/dev/null)
   printf '%s\n' "$defs" | while IFS='|' read -r fam tbl builtin chain anchors after; do

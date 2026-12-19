@@ -6,6 +6,8 @@
 #   - flush 只清 netctl 自己的链/钩子，保留外部 AH_PAUSE
 #     （本文件不写 clients.json：模拟旧版/未启用客户端管控的外部 owner 语义；
 #       clients.json 存在时 AH_PAUSE 由 netctl 接管并在 flush 时一并撤掉，见 test_clients.sh）
+#   - 本文件也不写 diy.json：AH_DIY_* 属于外部 owner，netctl 不生成/不撤销/不审计（见 §7）；
+#     diy.json 存在时的接管/顺序/prune/降级见 test_diy.sh
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -228,5 +230,30 @@ t_not_contains "AHCTL_" "$allfil" "flush 后 filter 无 AHCTL 链/钩子"
 t_not_contains "ahctl-" "$allnat" "flush 后 nat 无 ahctl 规则"
 t_contains "-N AH_PAUSE" "$allfil" "flush 保留外部 AH_PAUSE"
 t_contains "-A FORWARD -i wlan2 -j AH_PAUSE" "$allfil" "flush 保留 AH_PAUSE 钩子"
+
+# ============================================================ 7. 无 diy.json：AH_DIY_* 仍是外部 owner
+echo "== 7. 无 diy.json：外部 AH_DIY_* 不被 netctl 生成 / 撤销 / 审计 =="
+cat >> "$FILF" <<'EOF'
+-N AH_DIY_FWD
+-A AH_DIY_FWD -i wlan2 -o rmnet_data1 -j ACCEPT
+-A AH_DIY_FWD -j RETURN
+-A FORWARD -j AH_DIY_FWD
+EOF
+cat >> "$NATF" <<'EOF'
+-N AH_DIY_NAT
+-A AH_DIY_NAT -s 192.168.1.0/24 -o rmnet_data1 -j MASQUERADE
+-A POSTROUTING -j AH_DIY_NAT
+EOF
+P=$(plan)
+t_not_contains "AH_DIY" "$P" "无 diy.json：netctl plan 不生成 AH_DIY_* 规则"
+$NETCTL reconcile --force >/dev/null 2>&1
+audit; t_zero $? "无 diy.json：外部 AH_DIY_* 存在时 audit 仍 in sync（不接管）"
+t_contains "-A FORWARD -j AH_DIY_FWD" "$(cat "$FILF")" "无 diy.json：reconcile 不动外部 AH_DIY_FWD 钩子"
+t_contains "-A POSTROUTING -j AH_DIY_NAT" "$(cat "$NATF")" "无 diy.json：reconcile 不动外部 AH_DIY_NAT 钩子"
+$NETCTL flush >/dev/null 2>&1
+t_contains "-N AH_DIY_FWD" "$(cat "$FILF")" "无 diy.json：flush 保留外部 AH_DIY_FWD 链"
+t_contains "-A FORWARD -j AH_DIY_FWD" "$(cat "$FILF")" "无 diy.json：flush 保留外部 AH_DIY_FWD 钩子"
+t_contains "-N AH_DIY_NAT" "$(cat "$NATF")" "无 diy.json：flush 保留外部 AH_DIY_NAT 链"
+t_contains "-A POSTROUTING -j AH_DIY_NAT" "$(cat "$NATF")" "无 diy.json：flush 保留外部 AH_DIY_NAT 钩子"
 
 t_summary

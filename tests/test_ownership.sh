@@ -6,7 +6,8 @@
 #   - netctl.sh                     唯一核心策略 writer（AHCTL_* / 受管 pref / table 2001 / 功能组）
 #   - clients.sh                    客户端访问控制（正常路径只写 clients.json；直写仅限 legacy 降级区块）
 #   - daemon.sh / forceap.sh        LAN plumbing：local_network 路由 + TERMUX_SSHD 白名单
-#   - diy.sh                        人工应急 AP 模式（独立 AH_DIY_* 链；不接 daemon；自己一套）
+#   - diy.sh                        人工应急 AP：正常路径只写 diy.json（AH_DIY_* 由 netctl 生成）；
+#                                   直写仅限 legacy 降级区块 + 未协议化的 TERMUX_SSHD/local_network
 #   - drill.sh                      故障注入（故意删/改规则后恢复；由 test_drill_static 另行约束）
 #   - uninstall.sh                  仅 netctl 缺失时的旧版回退清理（≤3 行）+ netctl.sh flush
 # 这个测试防止以后又冒出新 writer，或 fence 被破坏（比如 netctl 误删 AH_CLIENTS / TERMUX_SSHD）。
@@ -99,19 +100,40 @@ for f in daemon.sh tools/forceap.sh; do
   t_eq "$rt_bad" "" "$f 的 ip route 写入只限 local_network 表"
 done
 
-# ---- 5) diy.sh：只写自己的 AH_DIY_* 链 / local_network / TERMUX_SSHD ----------------
-diy=$(sed 's/#.*$//' "$ROOT/tools/diy.sh" 2>/dev/null)
+# ---- 5) diy.sh：正常路径写 diy.json + netctl；直接写只限 legacy 区块 / TERMUX_SSHD / local_network ----
+diy_raw="$ROOT/tools/diy.sh"
+diy=$(sed 's/#.*$//' "$diy_raw" 2>/dev/null)
 t_not_contains "AHCTL_" "$diy" "diy.sh 不引用 netctl 的 AHCTL 链"
 t_not_contains "table 2001" "$diy" "diy.sh 不碰 table 2001"
 t_not_contains "ip rule" "$diy" "diy.sh 不写 ip rule"
-diy_bad=$(printf '%s\n' "$diy" | awk '
-  { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
-    if (seg ~ /(^|[[:space:]])iptables[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/) {
-      if (seg !~ /\$FWD|\$NAT|TERMUX_SSHD|AH_DIY/) print FNR
-    }
-    if (seg ~ /ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/ && seg !~ /local_network/) print FNR
+diy_ls=$(grep -n '^# >>> diy legacy direct-write fallback' "$diy_raw" 2>/dev/null | head -1 | cut -d: -f1)
+diy_le=$(grep -n '^# <<< diy legacy direct-write fallback' "$diy_raw" 2>/dev/null | head -1 | cut -d: -f1)
+if [ -n "$diy_ls" ] && [ -n "$diy_le" ] && [ "$diy_ls" -lt "$diy_le" ]; then
+  t_ok "diy.sh 有 legacy 直写区块标记（$diy_ls..$diy_le）"
+else
+  t_bad "diy.sh 缺 legacy 直写区块标记"
+fi
+diy_fb=$(sed -n '/^# >>> diy legacy direct-write fallback/,/^# <<< diy legacy direct-write fallback/p' "$diy_raw" 2>/dev/null \
+  | sed 's/#.*$//' | awk "$WH_AWK" | wc -l | tr -d ' ')
+if [ "${diy_fb:-0}" -gt 0 ]; then
+  t_ok "diy.sh legacy 区块保留旧直写（$diy_fb 行，降级路径）"
+else
+  t_bad "diy.sh legacy 区块没有直写（降级失效）"
+fi
+diy_bad=$(sed 's/#.*$//' "$diy_raw" | awk -v s="${diy_ls:-0}" -v e="${diy_le:-0}" '
+  { if (FNR > s && FNR < e) next
+    seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg); sub(/&&.*/, "", seg); sub(/\|\|.*/, "", seg)
+    if (seg ~ /(^|[[:space:]])iptables[[:space:]]/ && seg ~ /[[:space:]]-(A|I|D|F|N|X)([[:space:]]|$)/ && seg !~ /TERMUX_SSHD/) print FNR ": " $0
+    if (seg ~ /ip([[:space:]]+-[46])?[[:space:]]+route[[:space:]]+(replace|flush|add|del)([[:space:]]|$)/ && seg !~ /local_network/) print FNR ": " $0
   }' | head -3)
-t_eq "$diy_bad" "" "diy.sh 只写 AH_DIY_* / local_network / TERMUX_SSHD"
+t_eq "$diy_bad" "" "diy.sh 直接写只在 legacy 区块或 TERMUX_SSHD/local_network"
+t_contains "TERMUX_SSHD" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 仍直接写 TERMUX_SSHD 白名单"
+t_contains "table local_network" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 仍直接写 local_network 路由"
+t_contains "diy.json" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 写 diy.json 意图"
+t_contains "netctl.sh" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 调用 netctl"
+t_contains "reconcile" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 调 netctl reconcile"
+t_contains "AH_DIY_LEGACY" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 保留 legacy 降级开关"
+t_contains "nc_diy_protocol" "$(cat "$diy_raw" 2>/dev/null)" "diy.sh 探测 netctl 的 diy 协议标记"
 
 # ---- 6) uninstall.sh：优先 netctl flush；直接写只允许旧版回退的 3 行（缺 netctl 时）---
 un=$(sed 's/#.*$//' "$ROOT/uninstall.sh" 2>/dev/null)
@@ -121,7 +143,7 @@ if [ "${un_n:-0}" -le 3 ]; then t_ok "uninstall 直接写 ≤3 行（仅 netctl 
 un_bad=$(write_hits "$ROOT/uninstall.sh" | grep -vE 'pref 20450|table 2001|pref 12550|^[0-9]+: *done' | head -2)
 t_eq "$un_bad" "" "uninstall 的残留直接写仅限旧 20450/2001/12550 回退"
 
-# ---- 7) netctl 接管客户端管控链；仍不碰外部 owner（TERMUX_SSHD / AH_DIY / local_network） ----
+# ---- 7) netctl 接管客户端 + diy 防火墙链；仍不碰外部 owner（TERMUX_SSHD / local_network） ----
 nw=$(sed 's/#.*$//' "$ROOT/tools/netctl.sh" 2>/dev/null | awk '
   { seg = $0; sub(/\|.*/, "", seg); sub(/;.*/, "", seg)
     w = 0
@@ -130,7 +152,6 @@ nw=$(sed 's/#.*$//' "$ROOT/tools/netctl.sh" 2>/dev/null | awk '
     if (w) print seg
   }')
 t_not_contains "TERMUX_SSHD" "$nw" "netctl 写入段不碰 TERMUX_SSHD"
-t_not_contains "AH_DIY" "$nw" "netctl 写入段不碰 diy 的链"
 t_not_contains "local_network" "$nw" "netctl 写入段不碰 local_network 表路由（只读/规则引用不算）"
 t_contains "clients.json" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 读取 clients.json 意图"
 t_contains "nc_clients_protocol" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 声明 clients 协议标记（供 clients.sh 检测降级）"
@@ -138,9 +159,14 @@ t_contains "nc_emit_client_rules" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "
 t_contains "AH_CLIENTS" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_CLIENTS（v4+v6）"
 t_contains "AH_PAUSE" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_PAUSE"
 t_contains "AH_PORTAL" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_PORTAL"
+t_contains "diy.json" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 读取 diy.json 意图"
+t_contains "nc_diy_protocol" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 声明 diy 协议标记（供 diy.sh 检测降级）"
+t_contains "nc_emit_diy_rules" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 有 DIY 规则 builder"
+t_contains "AH_DIY_FWD" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_DIY_FWD"
+t_contains "AH_DIY_NAT" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 AH_DIY_NAT"
 
 # ---- 8) 功能组意图 + schema 齐备（netctl 只从 JSON 生成 VIP/portfwd 规则）----------
-for s in portfwd vip clients; do
+for s in portfwd vip clients diy; do
   t_file "$ROOT/conf/schema/$s.schema" "conf/schema/$s.schema 存在"
 done
 t_contains "ahctl-vip" "$(cat "$ROOT/tools/netctl.sh" 2>/dev/null)" "netctl 生成 ahctl-vip 规则"

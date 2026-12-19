@@ -1,0 +1,14 @@
+# diy.json —— writer: tools/diy.sh（人工应急 AP 防火墙意图，docs/51）
+# 由 tools/netctl.sh 按意图生成 AH_DIY_FWD（filter FORWARD）/ AH_DIY_NAT（nat POSTROUTING）；
+# 缺文件 = netctl 不接管这些链（兼容旧版 diy.sh 直写 / 外部 owner）。
+# want: 1 = 生成两条链与钩子（upstream 空时旧语义：FWD 只有 RETURN、NAT 空链）；
+#       0 = 不激活，reconcile 会 prune 掉残留的 AH_DIY_* 钩子/链。
+# iface/ip/prefix/subnet: 全部字段必填；want=1 时要求 iface 合法、ip 为 IPv4、
+#   prefix 为 1..32、subnet 为合法 CIDR（diy.sh 固定写 a.b.c.0/24，沿用旧 net24 语义）。
+# upstream: MASQUERADE/ACCEPT 的上游接口（可空；与 iface 相同或非法字符时按空处理）。
+want bool
+iface str
+ip ipv4
+prefix uint
+subnet str
+upstream str

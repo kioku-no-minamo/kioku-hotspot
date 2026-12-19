@@ -18,19 +18,34 @@
 # will not try to bring up a second one, and the client allow-list, the captive
 # portal and the fixed-alias logic all apply to it for free.
 #
+# 1.93 协议化（docs/51）：AH_DIY_FWD / AH_DIY_NAT 改由 diy.json 意图 +
+# tools/netctl.sh reconcile 生成；本脚本只写意图并调 reconcile。local_network
+# 路由、TERMUX_SSHD、hostapd/dnsmasq、ip addr/link、sysctl 等 plumbing 仍留在这里
+#（docs/48 §7 边界）。降级：AH_DIY_LEGACY=1，或旧 netctl/缺 diy.schema 时回退旧版直写。
 # Additive, not shared: log lines are prefixed [diy]; no module file is read
 # except config.conf; the daemon's state files are never written to.
 # ============================================================================
 MODDIR=$(cd "${0%/*}/.." && pwd)
-. "$MODDIR/config.conf"
+CONF=${AH_CONFIG:-$MODDIR/config.conf}
+[ -f "$CONF" ] && . "$CONF" 2>/dev/null
 
-LOG=/data/local/tmp/auto_hotspot.log
-STATE=/data/local/tmp/auto_hotspot.diy      # exists => DIY AP up (owner lock)
-W=/data/local/tmp/auto_hotspot.diy.d        # conf / pid files / ctrl sockets
+# 状态/意图目录：默认 /data/local/tmp/ah_state；离线测试用 AH_STATE_DIR / STATE_SCHEMA_DIR 覆盖。
+. "$MODDIR/tools/state.sh"
+
+LOG=${AH_LOG:-/data/local/tmp/auto_hotspot.log}
+NETCTL=${AH_DIY_NETCTL:-$MODDIR/tools/netctl.sh}
+DIY_JSON=$AH_STATE_DIR/diy.json
+STATE=${AH_DIY_STATE:-/data/local/tmp/auto_hotspot.diy}      # exists => DIY AP up (owner lock)
+W=${AH_DIY_DIR:-/data/local/tmp/auto_hotspot.diy.d}          # conf / pid files / ctrl sockets
 IFC=${DIY_IFC:-ap0}
 PHY=${DIY_PHY:-phy0}
-HAPD=/vendor/bin/hw/hostapd
-DNSMASQ=/system/bin/dnsmasq
+HAPD=${AH_DIY_HOSTAPD:-/vendor/bin/hw/hostapd}
+DNSMASQ=${AH_DIY_DNSMASQ:-/system/bin/dnsmasq}
+SYS_IEEE=${AH_DIY_SYS_IEEE80211:-/sys/class/ieee80211}
+IP_FORWARD_FILE=${AH_DIY_IP_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}
+BOOT_SLEEP=${AH_DIY_BOOT_SLEEP:-3}
+DHCP_SLEEP=${AH_DIY_DHCP_SLEEP:-1}
+OFF_SLEEP=${AH_DIY_OFF_SLEEP:-1}
 HAP_PID=$W/hostapd.pid
 DNS_PID=$W/dnsmasq.pid
 HAP_CONF=$W/hapd.conf
@@ -109,6 +124,100 @@ upstream() {
   echo "$d"
 }
 
+# ---------------- 防火墙意图 / legacy 降级 ----------------
+diy_protocol_supported() {
+  [ "${AH_DIY_LEGACY:-0}" = "1" ] && return 1
+  [ -f "$NETCTL" ] || return 1
+  [ -f "$STATE_SCHEMA_DIR/diy.schema" ] || return 1
+  grep -F 'nc_diy_protocol' "$NETCTL" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+# >>> diy legacy direct-write fallback
+# 仅当 netctl 不支持 diy 意图（旧版 netctl / 缺 schema）或 AH_DIY_LEGACY=1 时使用。
+# 行为与 1.91 完全一致：直接写 AH_DIY_FWD / AH_DIY_NAT。test_ownership.sh 把本文件的
+# AH_DIY_* 直接写限定在这两个标记之间（TERMUX_SSHD 白名单与 local_network 路由不在内）。
+legacy_rules_on() { # ifc ip4 up
+  local ifc="$1" ip4="$2" up="$3"
+  iptables -N $FWD 2>/dev/null
+  iptables -F $FWD 2>/dev/null
+  if [ -n "$up" ]; then
+    iptables -A $FWD -i "$ifc" -o "$up" -j ACCEPT 2>/dev/null
+    iptables -A $FWD -i "$up" -o "$ifc" -m conntrack \
+      --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null
+  fi
+  iptables -A $FWD -j RETURN 2>/dev/null
+  iptables -C FORWARD -j $FWD 2>/dev/null || iptables -I FORWARD 1 -j $FWD 2>/dev/null
+  iptables -t nat -N $NAT 2>/dev/null
+  iptables -t nat -F $NAT 2>/dev/null
+  if [ -n "$up" ]; then
+    iptables -t nat -A $NAT -s "$(net24 "$ip4")" -o "$up" -j MASQUERADE 2>/dev/null
+  fi
+  iptables -t nat -C POSTROUTING -j $NAT 2>/dev/null \
+    || iptables -t nat -I POSTROUTING 1 -j $NAT 2>/dev/null
+  return 0
+}
+
+legacy_rules_off() {
+  while iptables -C FORWARD -j $FWD 2>/dev/null; do
+    iptables -D FORWARD -j $FWD 2>/dev/null || break
+  done
+  iptables -F $FWD 2>/dev/null; iptables -X $FWD 2>/dev/null
+  while iptables -t nat -C POSTROUTING -j $NAT 2>/dev/null; do
+    iptables -t nat -D POSTROUTING -j $NAT 2>/dev/null || break
+  done
+  iptables -t nat -F $NAT 2>/dev/null; iptables -t nat -X $NAT 2>/dev/null
+  return 0
+}
+# <<< diy legacy direct-write fallback
+
+# 意图路径：写 diy.json → netctl reconcile --force。写/对账失败时回退旧直写，并删掉意图
+# 避免与 netctl 双重 ownership（成功时 diy.json 是 AH_DIY_* 的唯一意图来源）。
+protocol_rules_on() { # ifc ip4 pfx up
+  local ifc="$1" ip4="$2" pfx="$3" up="$4"
+  if ! state_write diy want=1 iface="$ifc" ip="$ip4" prefix="$pfx" \
+       subnet="$(net24 "$ip4")" upstream="$up" >/dev/null 2>&1; then
+    log "✗ diy.json write failed; falling back to legacy direct rules"
+    rm -f "$DIY_JSON" 2>/dev/null
+    legacy_rules_on "$ifc" "$ip4" "$up"
+    return 0
+  fi
+  if ! sh "$NETCTL" reconcile --force >/dev/null 2>&1; then
+    log "✗ netctl reconcile failed; falling back to legacy direct rules"
+    rm -f "$DIY_JSON" 2>/dev/null
+    legacy_rules_on "$ifc" "$ip4" "$up"
+    return 0
+  fi
+  return 0
+}
+
+protocol_rules_off() { # fallback-ip4 fallback-pfx fallback-up
+  local ip4="$1" pfx="$2" up="$3" old_ifc old_ip old_pfx old_sub old_up
+  old_ifc=$(state_get "$DIY_JSON" iface 2>/dev/null)
+  old_ip=$(state_get "$DIY_JSON" ip 2>/dev/null)
+  old_pfx=$(state_get "$DIY_JSON" prefix 2>/dev/null)
+  old_sub=$(state_get "$DIY_JSON" subnet 2>/dev/null)
+  old_up=$(state_get "$DIY_JSON" upstream 2>/dev/null)
+  [ -n "$old_ifc" ] || old_ifc=$IFC
+  [ -n "$old_ip" ] || old_ip=$ip4
+  [ -n "$old_pfx" ] || old_pfx=$pfx
+  [ -n "$old_sub" ] || old_sub=$(net24 "$old_ip")
+  [ -n "$old_up" ] || old_up=$up
+  if state_write diy want=0 iface="$old_ifc" ip="$old_ip" prefix="$old_pfx" \
+       subnet="$old_sub" upstream="$old_up" >/dev/null 2>&1; then
+    if sh "$NETCTL" reconcile --force >/dev/null 2>&1; then
+      return 0
+    fi
+    log "✗ netctl reconcile failed during diy off; falling back to legacy direct cleanup"
+    legacy_rules_off
+    return 0
+  fi
+  log "✗ diy.json write failed during diy off; falling back to legacy direct cleanup"
+  rm -f "$DIY_JSON" 2>/dev/null
+  legacy_rules_off
+  return 0
+}
+
 # ------------------------------------------------------------------ status
 do_status() {
   local ip ch up n p
@@ -156,7 +265,7 @@ do_status() {
 
 # ---------------------------------------------------------------------- on
 do_on() {
-  local force=0 ip4 pfx ch ssid_hex up n p
+  local force=0 ip4 pfx ch ssid_hex up n p proto=0
   [ "$1" = "--force" ] && force=1
 
   if [ -f "$STATE" ]; then
@@ -181,7 +290,7 @@ do_on() {
 
   [ -x "$HAPD" ] || { say "✗ $HAPD not found"; return 1; }
   [ -x "$DNSMASQ" ] || { say "✗ $DNSMASQ not found"; return 1; }
-  [ -d "/sys/class/ieee80211/$PHY" ] || { say "✗ $PHY not found"; return 1; }
+  [ -d "$SYS_IEEE/$PHY" ] || { say "✗ $PHY not found"; return 1; }
 
   if [ "$force" = 1 ]; then
     ip4=10.42.0.1; pfx=24
@@ -189,6 +298,7 @@ do_on() {
     ip4=${DIY_IP:-${PHONE_ALIAS_IP:-192.168.1.1}}
     pfx=${DIY_PREFIX:-${PHONE_ALIAS_PREFIX:-24}}
   fi
+  diy_protocol_supported && proto=1
 
   # --- interface -----------------------------------------------------------
   ip link show "$IFC" >/dev/null 2>&1 && { iw dev "$IFC" del 2>/dev/null; sleep 0.3; }
@@ -229,7 +339,7 @@ do_on() {
   # --- start hostapd -------------------------------------------------------
   rm -f "$HAP_PID"
   "$HAPD" -B -g "$W/global" -P "$HAP_PID" "$HAP_CONF" >/dev/null 2>&1
-  sleep 3
+  sleep "$BOOT_SLEEP"
   if ! case "$(iw dev "$IFC" info 2>/dev/null)" in *'ssid'*) true;; *) false;; esac; then
     say "✗ hostapd did not bring the AP up (channel $ch may be taken)"
     log "✗ hostapd failed on channel $ch"
@@ -246,27 +356,17 @@ do_on() {
   ip route replace "$(net24 "$ip4")" dev "$IFC" table local_network 2>/dev/null
 
   # --- forwarding ----------------------------------------------------------
-  [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" = "1" ] \
-    || echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
+  [ "$(cat "$IP_FORWARD_FILE" 2>/dev/null)" = "1" ] \
+    || echo 1 > "$IP_FORWARD_FILE" 2>/dev/null
   up=$(upstream)
-  iptables -N $FWD 2>/dev/null
-  iptables -F $FWD 2>/dev/null
-  if [ -n "$up" ]; then
-    iptables -A $FWD -i "$IFC" -o "$up" -j ACCEPT 2>/dev/null
-    iptables -A $FWD -i "$up" -o "$IFC" -m conntrack \
-      --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null
-  fi
-  iptables -A $FWD -j RETURN 2>/dev/null
-  iptables -C FORWARD -j $FWD 2>/dev/null || iptables -I FORWARD 1 -j $FWD 2>/dev/null
-
-  iptables -t nat -N $NAT 2>/dev/null
-  iptables -t nat -F $NAT 2>/dev/null
-  if [ -n "$up" ]; then
-    iptables -t nat -A $NAT -s "$(net24 "$ip4")" -o "$up" -j MASQUERADE 2>/dev/null
-  fi
-  iptables -t nat -C POSTROUTING -j $NAT 2>/dev/null \
-    || iptables -t nat -I POSTROUTING 1 -j $NAT 2>/dev/null
   [ -z "$up" ] && log "⚠ no upstream route yet, NAT left empty"
+  if [ "$proto" = 1 ]; then
+    protocol_rules_on "$IFC" "$ip4" "$pfx" "$up"
+  else
+    # 旧 netctl/缺 schema/AH_DIY_LEGACY=1：回到 1.91 直写；删旧意图，避免双重 ownership。
+    rm -f "$DIY_JSON" 2>/dev/null
+    legacy_rules_on "$IFC" "$ip4" "$up"
+  fi
 
   # --- DHCP / DNS ----------------------------------------------------------
   n=$(echo "$ip4" | cut -d. -f1-3)
@@ -277,7 +377,7 @@ do_on() {
     --server="${VPN_SHARE_DNS:-223.5.5.5}" \
     --dhcp-leasefile="$W/leases" --pid-file="$DNS_PID" --user=root \
     >>"$W/dnsmasq.log" 2>&1 &
-  sleep 1
+  sleep "$DHCP_SLEEP"
   if [ -f "$DNS_PID" ] && [ -d "/proc/$(cat "$DNS_PID" 2>/dev/null)" ]; then
     log "✓ dnsmasq up on $IFC ($n.10-$n.200)"
   else
@@ -319,8 +419,13 @@ do_on() {
 
 # --------------------------------------------------------------------- off
 do_off() {
-  local ip4 p n
-  ip4=$(st_get ip); [ -z "$ip4" ] && ip4=${PHONE_ALIAS_IP:-192.168.1.1}
+  local ip4 pfx up p n proto=0
+  ip4=$(st_get ip); [ -z "$ip4" ] && ip4=$(state_get "$DIY_JSON" ip 2>/dev/null)
+  [ -z "$ip4" ] && ip4=${PHONE_ALIAS_IP:-192.168.1.1}
+  pfx=$(st_get prefix); [ -z "$pfx" ] && pfx=$(state_get "$DIY_JSON" prefix 2>/dev/null)
+  case "$pfx" in ''|*[!0-9]*) pfx=24 ;; esac
+  up=$(st_get up); [ -z "$up" ] && up=$(state_get "$DIY_JSON" upstream 2>/dev/null)
+  diy_protocol_supported && proto=1
 
   # 1. hostapd: by pidfile, then by any process carrying our conf
   p=$(cat "$HAP_PID" 2>/dev/null)
@@ -330,17 +435,16 @@ do_off() {
   p=$(cat "$DNS_PID" 2>/dev/null)
   [ -n "$p" ] && kill "$p" 2>/dev/null
   for p in $(pgrep -f "dnsmasq.*--interface=$IFC" 2>/dev/null); do kill "$p" 2>/dev/null; done
-  sleep 1
+  sleep "$OFF_SLEEP"
 
   # 3. rules - removed by feature, so a half-finished start still cleans up
-  while iptables -C FORWARD -j $FWD 2>/dev/null; do
-    iptables -D FORWARD -j $FWD 2>/dev/null || break
-  done
-  iptables -F $FWD 2>/dev/null; iptables -X $FWD 2>/dev/null
-  while iptables -t nat -C POSTROUTING -j $NAT 2>/dev/null; do
-    iptables -t nat -D POSTROUTING -j $NAT 2>/dev/null || break
-  done
-  iptables -t nat -F $NAT 2>/dev/null; iptables -t nat -X $NAT 2>/dev/null
+  if [ "$proto" = 1 ]; then
+    # 意图 want=0 → netctl prune 掉 AH_DIY_FWD/AH_DIY_NAT（即使 STATE 已丢/半启动）。
+    protocol_rules_off "$ip4" "$pfx" "$up"
+  else
+    rm -f "$DIY_JSON" 2>/dev/null
+    legacy_rules_off
+  fi
 
   # 4. ssh allow-list entry
   if iptables -S TERMUX_SSHD >/dev/null 2>&1; then

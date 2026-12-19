@@ -87,6 +87,7 @@
   - 18:38:39 单次；
   - 19:02:21 + 19:05:56（215s，300s 窗内）→ 19:05:56 `shang_burst` → 223.5.5.5；19:08:14 TTL 到期回主。
   今日 `dns_stopped_watch` 共 21 条（8 压测 + 1 T drill + 11–12 自然；force_fb `shang_burst` 共 6 条，其中 4 条自然）。
+- 19:46:07、19:53:21、19:53:24 又出现自然 S-hang（context 均 `state=S wchan=wait_woken`；19:53:24 触发 force_fb→223.5.5.5 120s，19:55:45 TTL 回主；20:00 `dns_restarts_today=68 / 1h=27 / alert=1`；每次 2–3s 恢复）。
 - **context（19:02:21 / 19:05:56，均由 Go 看门狗在同一秒写 `dns_watch_context`）**：
   - `pid=16122 state=S wchan=wait_woken rchar=67519 wchar=462046 syscr=1935 syscw=31922 load1=9.42 load5=9.91 load15=10.00 memavail=5464208 dnslog=410980 dns_probe=ok dns_fails=0 dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797678132`
   - `pid=2640 state=S wchan=wait_woken rchar=18508 wchar=84987 syscr=541 syscw=5629 load1=9.12 load5=9.50 load15=9.81 memavail=6087212 dnslog=71546 dns_probe=ok dns_fails=0 dns_up=1 fail_open=0 dns_failover=0 vpn=up probe_ts=1797678352`
