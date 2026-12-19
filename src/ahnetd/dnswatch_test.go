@@ -466,3 +466,30 @@ func TestRunDNSWatchHeartbeatAndExit(t *testing.T) {
 		t.Fatalf("dnswatch logs missing: %q", string(b))
 	}
 }
+
+// 1.91：实时 config 的 NETMON/NETMON_DNS 开关（NETMON_DNS=0 时 Go 看门狗不得把 5353 拉回）。
+func TestDNSWatchConfigActive(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.conf")
+	write := func(s string) { _ = os.WriteFile(p, []byte(s), 0o644) }
+	write("NETMON=1\nNETMON_DNS=1\n")
+	if !dnsWatchConfigActive(p, false) {
+		t.Fatal("NETMON=1 NETMON_DNS=1 should be active")
+	}
+	write("NETMON=1\nNETMON_DNS=0\n")
+	if dnsWatchConfigActive(p, true) {
+		t.Fatal("NETMON_DNS=0 must disable watchdog (even if fallback true)")
+	}
+	write("NETMON=0\nNETMON_DNS=1\n")
+	if dnsWatchConfigActive(p, true) {
+		t.Fatal("NETMON=0 must disable watchdog")
+	}
+	write("NETMON=1\n")
+	if !dnsWatchConfigActive(p, false) {
+		t.Fatal("missing NETMON_DNS defaults on")
+	}
+	if dnsWatchConfigActive(filepath.Join(dir, "missing.conf"), true) != true ||
+		dnsWatchConfigActive(filepath.Join(dir, "missing.conf"), false) != false {
+		t.Fatal("missing config should fall back to cfg.netmonDNS")
+	}
+}

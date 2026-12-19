@@ -244,6 +244,11 @@ lacks "$STAB_CODE" 'sh "$NETMON"' "不再有 sh \"\$NETMON\" 调用（注释除�
 has "$STAB_SRC" 'local NETMON NETMON_DIR NETMON_SH NETCTL DECIDE LOG PIDF' "read_cfg 用 local 影子保护内部变量"
 has "$STAB_SRC" 'dns_ctl_async restart' "主循环经 dns_ctl_async 请求 restart"
 has "$STAB_SRC" 'dns_ctl_async on' "DNS 死掉时经 dns_ctl_async 请求 on"
+has "$STAB_SRC" 'DNS_ON=0' "1.91：主循环按 NETMON_DNS 计算 DNS_ON"
+has "$STAB_SRC" '[ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ] && DNS_ON=1' "1.91：只有 NETMON=1 且 NETMON_DNS=1 才 DNS_ON=1"
+has "$STAB_SRC" 'if [ "$DNS_ON" != 1 ]; then' "1.91：NETMON_DNS=0 时 DNS 探针直接 unknown/跳过"
+has "$STAB_SRC" '[ "$DNS_ON" = 1 ] && [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]' "1.91：NETMON_DNS=0 时不再 dns_ctl_async on 拉回 5353"
+has "$STAB_SRC" 'if [ "$_dn" = "0" ] || [ "$_nm" = "0" ]' "1.91：shell 看门狗每拍读实时 config，DNS 关闭时不触发 T/S-hang"
 
 # ============================================================ 3. stabilityd：探针失败/恢复/冷却
 echo "== 3. stabilityd DNS 探针失败处理 =="

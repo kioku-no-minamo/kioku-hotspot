@@ -858,6 +858,11 @@ dns_stop_watch_loop() {
       i=0; hi=0
       continue
     fi
+    # 1.91（docs/44）：后台循环只启动时读过 config；这里每拍读实时 NETMON/NETMON_DNS，
+    # 模块 DNS 关闭时不触发 T/S-hang 重启/不碰 tether（否则 shell 兜底会把 5353 又拉回）。
+    _dn=$(sed -n 's/^NETMON_DNS=//p' "$CONF" 2>/dev/null | tail -n 1 | tr -d ' \r"')
+    _nm=$(sed -n 's/^NETMON=//p' "$CONF" 2>/dev/null | tail -n 1 | tr -d ' \r"')
+    if [ "$_dn" = "0" ] || [ "$_nm" = "0" ]; then i=0; hi=0; continue; fi
     i=$((i + 1))
     if dns5353_stopped; then
       # SIGSTOP/T 冻结：立即（2s 内最多一次）
@@ -918,6 +923,10 @@ DNS_WATCH_PID=$!
 while true; do
   read_cfg
   now=$(date +%s)
+  # 1.91（docs/44）：NETMON_DNS=0 时模块 5353 是关的——不能按“5353 挂了”再把它拉起来；
+  # 探针/hint/看门狗也全部跳过（否则 stabilityd 每轮 dns_ctl_async on 会无视 NETMON_DNS=0）。
+  DNS_ON=0
+  [ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ] && DNS_ON=1
   # netwatch/netd（netlink 事件）或 netmon（5353 重启完成）写 wake：消费掉并把
   # DNS/路径/对账定时器清零，立即复探 + reconcile。
   # 1.79：**不立刻重跑 VPN 探针**——把 PROBE_TS 设为 now（最多推迟 2s），否则一次 curl
@@ -955,7 +964,7 @@ while true; do
   # 1.79：发现 5353 被冻结（T/t）→ 在跑 VPN curl 之前就判失败并排重启，并把本轮 VPN 探针
   # 推迟 2s（PROBE_TS=now）。否则「freeze 恰好撞上 VPN 探针」时，curl 的 0.2~2s 会把
   # 「立即重启」拖成 4~6s（13:58 run2 实测 5.5s → 移到此处后 ≤~3s）。
-  if [ "$DNS_PROC_STOPPED" = 1 ]; then
+  if [ "$DNS_ON" = 1 ] && [ "$DNS_PROC_STOPPED" = 1 ]; then
     case "$LAST_DNS_RESTART" in ''|*[!0-9]*) LAST_DNS_RESTART=0 ;; esac
     _wr=$(cat "$DNS_WATCH_RESTART" 2>/dev/null | tr -d ' \r\n')
     case "$_wr" in ''|*[!0-9]*) _wr=0 ;; esac
@@ -989,14 +998,16 @@ while true; do
   down_for=0; [ "$DOWN_SINCE" -gt 0 ] && down_for=$((now - DOWN_SINCE))
 
   # ---- DNS 代理：挂了就请 netmon 拉起来（唯一 owner）----
-  if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then
+  if [ "$DNS_ON" = 1 ] && [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then
     if [ $((now - LAST_DNS_ON)) -ge 3 ]; then
       LAST_DNS_ON=$now
       dns_ctl_async on
     fi
   fi
   # ---- DNS 主动探针：客户端实际用的 5353 能不能答对 ----
-  if [ "$ALIAS_UP" = 0 ]; then
+  if [ "$DNS_ON" != 1 ]; then
+    DNS_PROBE_STATE=unknown; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
+  elif [ "$ALIAS_UP" = 0 ]; then
     DNS_PROBE_STATE=unknown; DNS_PROBE_FAILS=0; DNS_PROBE_HINT=0
   elif [ "$DNS_PROC_STOPPED" = 1 ]; then
     # 1.79：5353 被 SIGSTOP 冻结（/proc state T）——不等 dig +time=1 的 1s 超时，立即判失败；
@@ -1030,7 +1041,7 @@ while true; do
     fi
   fi
   # dns_hint 也覆盖"5353 进程/端口不活"的情况（不用等 dig 失败）
-  if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then DNS_PROBE_HINT=1; fi
+  if [ "$DNS_ON" = 1 ] && [ "$ALIAS_UP" = 1 ] && [ "$d53" = 0 ]; then DNS_PROBE_HINT=1; fi
   if [ "$ALIAS_UP" = 1 ] && [ "$d53" = 1 ] && [ "$DNS_PROBE_STATE" = "ok" ]; then :; fi
 
   # ---- 客户端路径探针 ----

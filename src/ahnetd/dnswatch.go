@@ -183,6 +183,20 @@ func loadDNSWatchConfig(base *config) dnsWatchConfig {
 	return cfg
 }
 
+// dnsWatchConfigActive 读实时 config：NETMON=1 且 NETMON_DNS=1 才允许看门狗触发重启。
+// 1.91：NETMON_DNS=0（模块 DNS 关闭）时，Go 看门狗不能把 5353 再拉回来（stabilityd 同理）；
+// 文件缺失/未配置该键时回落启动时的 cfg.netmonDNS，保持旧测试行为。
+func dnsWatchConfigActive(configPath string, fallback bool) bool {
+	if configPath == "" {
+		return fallback
+	}
+	if _, err := os.Stat(configPath); err != nil {
+		return fallback
+	}
+	kv := readConfigKV(configPath)
+	return cfgBoolOn(kv, "NETMON", true) && cfgBoolOn(kv, "NETMON_DNS", true)
+}
+
 // readDNSWatchPID 读 $NETMON_DIR/dns.pid；缺失/非法返回 0。
 func readDNSWatchPID(netDir string) int {
 	b, err := os.ReadFile(filepath.Join(netDir, "dns.pid"))
@@ -571,7 +585,11 @@ func runDNSWatch(ctx context.Context, cfg dnsWatchConfig, log *logger) {
 			return
 		case <-ticker.C:
 			now := w.now()
-			w.step(rt, now)
+			// 1.91：每次 tick 重读 config 的 NETMON/NETMON_DNS；模块 DNS 被关闭时只维持心跳、不触发重启
+			// （心跳保新鲜 → shell 兜底也退避；重新打开后自动恢复 step，无需重启 netwatch）。
+			if dnsWatchConfigActive(cfg.configPath, cfg.netmonDNS) {
+				w.step(rt, now)
+			}
 			w.writeHeartbeat(now)
 		}
 	}

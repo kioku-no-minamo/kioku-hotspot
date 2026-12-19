@@ -167,6 +167,7 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.91 | **NETMON_DNS=0 实测 + gating 修复（stabilityd / Go 看门狗）+ 首次自然 force_fb**：此前设 0 会被 `stabilityd` 的 `dns_ctl_async on`（不看 NETMON_DNS）与 Go 看门狗拉回 5353；1.91 主循环 `DNS_ON` gate（探针/early-T/on 全跳过）、shell 看门狗每拍读实时 config、Go `dnsWatchConfigActive` 每 tick 重读（关闭只续心跳、恢复自动生效）；实测 0：5353 停、netctl DNAT 隧道 DNS 198.19.255.254:53，**PC 通过 192.168.1.1/默认/223.5.5.5 均解析、gstatic 204**；还原 1 后 ~4s 回 5353；**native `dns_tether` 重启后 `StartTether` ERR 18 / ndc 400 仍失败**（native/DHCP option6 未通；daemon 每轮被 20s 超时阻塞）；期间 **16:36:50、17:10:25、17:11:08 自然 S-hang**（RTT 正常）→ 17:10+17:11 对（43s）首次自然触发 1.89 阈值 2 → force_fb 223.5.5.5 120s → TTL 后回主；Go 27/0，全量 28 文件/2092；docs/44 |
 | 1.90 | **15:08 自然 S-hang 取证 + VIP 周期 `ip addr replace` 修复 + 重启自启验证**：RTT 采样显示该次 S-hang 时主 15–21ms/备 49–66ms（正常）→ 否定 slow-primary；`ip monitor` 发现 `vipmap.add_addr` 每轮对已存在的 `192.168.1.2/32` 无条件 `ip addr replace` → `ah-netd` 每 ~30s reconcile（600–900ms + 锁竞争）；1.90：地址已在即跳过 replace（缺失仍补挂；用变量+case，不用 grep -q 管道）；真机 75s 内 netd addr trigger 5 次/60s → **0**，VIP 地址/规则/状态/audit 正常；**15:57 真实 reboot 验证** soak/dns-rtt 自启、VIP 跟随新 PC IP、VPN/DNS/audit 恢复；`test_vipmap_idem` 19/0；docs/43 |
 | 1.89 | **strict-order 慢主上游实验室 + S-hang 突发阈值下调**：lab（`tests/lab/dnslab`，不打包）证实 `--strict-order` + 慢主 2s → 5s 查询 2002ms 答慢主、**1s 探针 rc=1**；`--fast-dns-retry=500/1000` 仍只重试慢主（无效）；`--all-servers`/默认 1–2ms 答快备（投毒面，不采用）；24 并发 Recv-Q 仍 0B → strict-order 不解释真实 Recv-Q 1–17KB（另有事件循环阻塞）；Go 看门狗突发升级阈值 **3→2 次/5min**（真实首对 23:10:25/23:13:40 即 force_fb，早 ~3.5 分钟）；Go 26/0，test_netd 142/0；docs/42 |
 | 1.88 | **上游 RTT 采样 + soak CPU 逐区间修正 + 1.87 后自然观察**：新 `tools/dns-rtt.sh`（30s 用 `ah-netd dnsprobe --rtt` 测主 `dns.up`/备 `VPN_SHARE_DNS_FALLBACK` RTT，写 `ah_net/dns-rtt.tsv`；start/stop/report；service.sh 自启；已启动 pid 9040；约 20ms/50ms）；`soak report` CPU 改为**同一进程相邻区间累加**（修正首尾法跨重启低估/负值：24h 重算 dns **0.03%**、stabilityd **1.08%**；38h 0.03%/1.36%）；1.87 后约 14h **无自然 S-hang**（12-19 的 8 次全是低阈值压测），升级路径自然效果仍待观察；`dnsmasq 2.93` 无 `--log-time`；docs/41 |
@@ -276,4 +277,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-19 (v1.90)*
+*Last updated: 2026-12-19 (v1.91)*

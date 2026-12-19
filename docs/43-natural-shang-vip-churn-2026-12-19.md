@@ -87,6 +87,6 @@ add_addr() { # iface vip
 ## 5. 仍未做 / 下一步
 
 1. **Recv-Q 成因**：下次 S-hang 抓 `/proc/<dns.pid>/wchan`、`stat` 状态、`/proc/<pid>/io`、dns.log 写时间、netctl reconcile 时间线；或加事件上下文（Go 看门狗触发时 dump 这些到 event）。本轮的 vip churn 修复先减少一个干扰源。
-2. 1.89 阈值 2 只对 slow-primary 类突发有用；本次 RTT 正常单次事件不会触发 force_fb（也无需）。观察 churn 修复后自然 S-hang 是否减少/消失。
+2. 1.89 阈值 2 的首个自然触发见 docs/44 §3.1（17:10:25 + 17:11:08 → force_fb 223.5.5.5 120s；RTT 仍正常）。**churn 修复后 16:36:50、17:10:25、17:11:08 仍出现自然 S-hang** → churn 不是唯一/主因（RTT one.one.one.one 正常 → 仍需查其它域名/事件循环/查询突发）。
 3. 1.87 后仅 2 次自然 S-hang（15:08 一次；其余为测试）；任何“减少”结论都需更长时间。
 4. Go 阶段 2 剩余（探针状态机/主循环/wake、VPN/路径/VIP 探针、daemon）；native / `NETMON_DNS=0` / 热点 toggle；soak 自启未实际重启验证；VPN 假死/投毒；`clients.sh`/`diy.sh` 协议化、witness、CI Ubuntu、dnsmasq 缓存/TTL、Recv-Q=0 静默挂死。

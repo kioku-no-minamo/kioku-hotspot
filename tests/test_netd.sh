@@ -96,6 +96,8 @@ t_contains "dns.force_fb" "$SRC" "1.87：突发升级写 dns.force_fb（复用�
 t_contains "reason=shang_burst" "$SRC" "1.87：突发升级事件 detail 标记"
 t_contains "dnsWatchSHangBurstCount" "$SRC" "1.87：突发计数常量"
 t_contains "dnsWatchSHangBurstCount  = 2" "$SRC" "1.89：突发阈值下调 2 次/5min（docs/42 strict-order lab）"
+t_contains "dnsWatchConfigActive" "$SRC" "1.91：Go 看门狗实时 config gate（NETMON_DNS=0 不触发）"
+t_contains 'if dnsWatchConfigActive(cfg.configPath, cfg.netmonDNS)' "$SRC" "1.91：每次 tick 重读 config 的 NETMON/NETMON_DNS"
 t_contains 'case "decide":' "$SRC" "1.85：ah-netd decide 子命令（决策表入 Go，阶段 2a）"
 t_contains "runDecideCLI" "$SRC" "决策表 CLI 入口"
 t_contains '"fail_open=%d' "$SRC" "Go 决策表输出 fail_open（与 decide.sh 同格式）"
