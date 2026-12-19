@@ -768,10 +768,11 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
+	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
 	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
 	fmt.Fprintln(w, "  dnsprobe   one A query to 5353 (UDP/TCP) for stabilityd probe; prints A records")
+	fmt.Fprintln(w, "  dnsstate   DNS probe fail/ok state machine (2-strike/cooldown/grace/force_fb/T) for stabilityd; prints 18 KV lines")
 	fmt.Fprintln(w, "  vpnprobe   HTTP 2-URL probe (gstatic/ipinfo) for stabilityd; prints ok=/code=/why= KV")
 	fmt.Fprintln(w, "  vpnstate   VPN health state machine after HTTP probe (FAILS/OKS/EDGE_OKS) for stabilityd; prints health_state=/fails=/oks= KV")
 	fmt.Fprintln(w, "  pathprobe  client-view path probe (ip rule/neigh/route) for stabilityd; prints path_ok=/client_path=/client_src=/path_why= KV")
@@ -941,6 +942,10 @@ func realMain(args []string) int {
 		case "dnsprobe":
 			// 1.86：DNS 探测执行（UDP/TCP + A 记录）；stabilityd dns_probe_once 优先用它，失败回落 dig。
 			return runDNSProbeCLI(args[1:])
+		case "dnsstate":
+			// 1.96（阶段 2g）：DNS 探针失败/成功状态机（计数/阈值/grace/force_fb/T 决策）；stabilityd dns_probe_failed/
+			// dns_probe_succeeded 优先用它，失败/坏 KV 回落旧 shell 逻辑。
+			return runDNSStateCLI(args[1:])
 		case "vpnprobe":
 			// 1.92（阶段 2c）：VPN HTTP 2-URL 探测执行；stabilityd probe_vpn 优先用它，失败回落旧 curl 循环。
 			return runVPNProbeCLI(args[1:])

@@ -113,11 +113,12 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 [ -f "$MODDIR/tools/soak.sh" ] && sh "$MODDIR/tools/soak.sh" start 60 >/dev/null 2>&1 &
 
 # 1.88：上游 DNS RTT 采样（主/备，30s 一行，写 ah_net/dns-rtt.tsv；用于与 S-hang 事件对齐，见 docs/40 §5）
-[ -f "$MODDIR/tools/dns-rtt.sh" ] && sh "$MODDIR/tools/dns-rtt.sh" start 30 >/dev/null 2>&1 &
+# 1.96：默认额外域名加客户端 query tail 实际出现的 config/ai.immersivetranslate.com（docs/57/58）。
+[ -f "$MODDIR/tools/dns-rtt.sh" ] && DNS_RTT_NAMES="${DNS_RTT_NAMES:-www.msftconnecttest.com www.google.com www.youtube.com config.immersivetranslate.com ai.immersivetranslate.com}" sh "$MODDIR/tools/dns-rtt.sh" start 30 >/dev/null 2>&1 &
 
 # 1.95：直连主上游 RTT 采样（绕过 5353 缓存，223 对照，30s 一行，写 ah_net/dns-rtt-direct.tsv；
 # 与 dns-rtt 并行，量化“上游慢查询率”，见 docs/58）。同样后台启动，不阻塞 boot。
-[ -f "$MODDIR/tools/dns-rtt-direct.sh" ] && sh "$MODDIR/tools/dns-rtt-direct.sh" start 30 >/dev/null 2>&1 &
+[ -f "$MODDIR/tools/dns-rtt-direct.sh" ] && DNS_RTT_NAMES="${DNS_RTT_NAMES:-www.msftconnecttest.com www.google.com www.youtube.com config.immersivetranslate.com ai.immersivetranslate.com}" sh "$MODDIR/tools/dns-rtt-direct.sh" start 30 >/dev/null 2>&1 &
 
 # 唯一监督层：service.sh 直接把 PID 交给 supervisor（exec 不换 PID）。
 # supervisor 负责 daemon/tunshare/stabilityd/netwatch/connlog/proxy_keepalive/cpuwatch

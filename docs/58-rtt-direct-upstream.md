@@ -390,3 +390,9 @@ sh tools/dns-rtt-direct.sh --help
   **primary msft avg=204.4 max=1000 failures=1 ge200=6 (33.3%)**、google avg=42.6 max=310 ge200=1 (5.6%)、youtube avg=26.1 max=60 ge200=0、base avg=26.8 max=61 ge200=0；
   ctrl 全部 0 ge200（avg 53–56ms）。最后样本 `ts=1797689148 primary=198.19.255.254 base=21 msft=659 google=310 youtube=20 ctrl=223.5.5.5 base=51 msft=58 google=43 youtube=46`。
   → **主上游 198.19.255.254 对 msft/google 选择性慢（最高 1s），base 与 223 对照正常**；与 docs/57 的客户端 query tail（msftconnecttest/immersivetranslate）互相印证。采样含 force_fb 片段，但对比 ctrl 同刻正常仍清楚。
+- **1.96：tail 里出现的客户端域名直接对拍（23:03，手动 5 次/域名）**：
+  - `config.immersivetranslate.com`：primary198 **331** / 21 / 21 / 20 / 6 ms；ctrl223 54/65/61/45/46；
+  - `ai.immersivetranslate.com`：primary198 **351** / 7 / 10 / 12 / 2 ms；ctrl223 98/54/88/50/85；
+  - `www.msftconnecttest.com`：primary198 1/18/14/1/10；ctrl223 56/56/54/48/61。
+  → 客户端 query tail 的 **immersivetranslate 两个域名在主上游冷查询 331/351ms**（随后 7–21ms，上游缓存/已解析），223 对照 45–98ms。**S-hang 时出现的客户端查询确实对应主上游冷查询慢**，与 docs/57/61 对齐。
+- **1.96 sampler 扩充**：`service.sh` 给 `dns-rtt` / `dns-rtt-direct` 的默认 `DNS_RTT_NAMES` 追加 `config.immersivetranslate.com ai.immersivetranslate.com`（共 5 域名；可用环境变量覆盖）；设备 23:06 以 5 域名重启（`dns-rtt` pid 11859、`dns-rtt-direct` pid 12316），TSV extras 5 项。

@@ -29,6 +29,7 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/dnswatch_other.go src/ahnetd/dnswatch_test.go \
          src/ahnetd/decide.go src/ahnetd/decide_test.go \
          src/ahnetd/dnsprobe.go src/ahnetd/dnsprobe_test.go \
+         src/ahnetd/dnsstate.go src/ahnetd/dnsstate_test.go \
          src/ahnetd/pathprobe.go src/ahnetd/pathprobe_test.go \
          src/ahnetd/vipprobe.go src/ahnetd/vipprobe_test.go \
          src/ahnetd/vpnstate.go src/ahnetd/vpnstate_test.go \
@@ -41,6 +42,7 @@ SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
           "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
           "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" \
+          "$ROOT/src/ahnetd/dnsstate.go" \
           "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" \
           "$ROOT/src/ahnetd/vpnstate.go" "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null)
 
@@ -141,11 +143,28 @@ t_contains 'case "wakewait":' "$SRC" "1.95：ah-netd wakewait 子命令（wake �
 t_contains "runWakeWaitCLI" "$SRC" "wake 等待 CLI 入口"
 t_contains "woke=%d" "$SRC" "Go wakewait 输出 woke KV"
 t_contains "wakewait   wait for wake file" "$SRC" "usage 说明 wakewait"
+t_contains 'case "dnsstate":' "$SRC" "1.96：ah-netd dnsstate 子命令（DNS 探针状态机入 Go，阶段 2g）"
+t_contains "runDNSStateCLI" "$SRC" "DNS 状态机 CLI 入口"
+t_contains "decideDNSState" "$SRC" "DNS 探针状态机纯函数"
+t_contains "dnsStateDecision" "$SRC" "DNS 状态机决策结构"
+t_contains "dnsActionGrace" "$SRC" "Go DNS 状态机 grace 动作"
+t_contains "dnsActionWatchRestart" "$SRC" "Go DNS 状态机看门狗忽略动作"
+t_contains "dnsRestartStopped" "$SRC" "Go DNS 状态机 T 立即重启类型"
+t_contains "defaultDNSRestartAfter" "$SRC" "Go DNS 状态机 2-strike 默认阈值"
+t_contains "defaultDNSFallbackAfter" "$SRC" "Go DNS 状态机 fallback 默认阈值"
+t_contains "dnsWatchIgnoreWindow" "$SRC" "Go DNS 状态机看门狗 <4s 忽略常量"
+t_contains "action=%s" "$SRC" "Go DNS 状态机输出 action KV"
+t_contains "new_fails=%d" "$SRC" "Go DNS 状态机输出 new_fails KV"
+t_contains "restart_kind=%s" "$SRC" "Go DNS 状态机输出 restart_kind KV"
+t_contains "need_claim=%d" "$SRC" "Go DNS 状态机输出 need_claim KV"
+t_contains "force_fb_exp=%d" "$SRC" "Go DNS 状态机输出 force_fb_exp KV"
+t_contains "dnsstate   DNS probe fail/ok state machine" "$SRC" "usage 说明 dnsstate"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
               "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
               "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/vpnstate.go" \
+              "$ROOT/src/ahnetd/dnsstate.go" \
               "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null | sed 's#//.*$##')
 for pat in iptables ip6tables "ip rule add" "ip route replace" "ip route add" "ip route del"; do
   t_not_contains "$pat" "$GOCODE" "ah-netd 不直接写内核策略（无 '$pat'）"

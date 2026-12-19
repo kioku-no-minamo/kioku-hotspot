@@ -837,6 +837,200 @@ dns_probe_fail_context() {
   return 0
 }
 
+# 1.96（阶段 2g）：DNS 探针失败/成功状态机优先 Go `ah-netd dnsstate`。
+# 纯计数/阈值/grace/看门狗<4s/T 立即/2-strike+冷却/force_fb expiry/claim 需求全部由 Go 决策；
+# 本 helper 只做：读 dns.watch_restart / dns.force_fb（数值）→ 传 flags → 严格校验 18 行 KV →
+# 写 DNS_STATE_GO_* 临时变量。**不写**全局状态、**不发**事件/日志、**不碰** claim 文件/force_fb/重启。
+# 返回 0 时 DNS_STATE_GO_ACTION ∈ grace|watch_restart|fail|ok；其余字段见 docs/60 §1.4。
+# 126/127（不可执行）、非 0、超时、缺 key、坏值、自相矛盾 → 返回 1 → 调用方走下面旧 shell 逻辑（原样保留）。
+dns_state_go() { # $1=fail|ok $2=now [$3=stopped 0|1]
+  local out rc k v result now stopped act ign nstate nfails noks hint hchg first rest rkind claim fb forc fexp nlast lok okev oklog
+  local oldstate oldfails oldoks oldhint oldlast oldoklog grace wr ff rafter hafter cool fafter fttl
+  local _needc _nlast _okev _oklog _lok
+  result="${1:-}"; now="${2:-0}"; stopped="${3:-0}"
+  act=""; ign=""; nstate=""; nfails=""; noks=""; hint=""; hchg=""; first=""; rest=""; rkind=""
+  claim=""; fb=""; forc=""; fexp=""; nlast=""; lok=""; okev=""; oklog=""
+  oldstate="${DNS_PROBE_STATE:-unknown}"
+  oldfails="${DNS_PROBE_FAILS:-0}"
+  oldoks="${DNS_PROBE_OKS:-0}"
+  oldhint="${DNS_PROBE_HINT:-0}"
+  oldlast="${LAST_DNS_RESTART:-0}"
+  oldoklog="${LAST_DNS_OK_LOG:-0}"
+  grace="${DNS_GRACE_UNTIL:-0}"
+  rafter="${DNS_RESTART_AFTER:-2}"
+  hafter="${DNS_HINT_AFTER:-1}"
+  cool="${DNS_RESTART_COOLDOWN:-30}"
+  fafter="${DNS_FALLBACK_AFTER:-3}"
+  fttl="${DNS_FALLBACK_TTL:-120}"
+  case "$result" in fail|ok) ;; *) return 1 ;; esac
+  case "$now" in ''|*[!0-9]*) return 1 ;; esac
+  case "$stopped" in 0|1) ;; *) return 1 ;; esac
+  case "$grace" in ''|*[!0-9]*) grace=0 ;; esac
+  # 状态/计数/阈值要求规范非负十进制/枚举；任何异常（如 config 写坏）都回落旧逻辑，由旧行为兜底。
+  case "$oldstate" in unknown|ok|fail) ;; *) return 1 ;; esac
+  case "$oldfails" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$oldoks" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$oldhint" in 0|1) ;; *) return 1 ;; esac
+  case "$oldlast" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$oldoklog" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$rafter" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$hafter" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$cool" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$fafter" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$fttl" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  if [ "$result" = "ok" ]; then
+    # 成功路径旧 shell 不读 watch_restart/force_fb：只传实际用到的状态。
+    out=$(timeout 10 "${MODDIR:-}/bin/ah-netd" dnsstate --result ok --now "$now" \
+      --state "$oldstate" --fails "$oldfails" --oks "$oldoks" --hint "$oldhint" \
+      --last-ok-log "$oldoklog" 2>/dev/null); rc=$?
+  else
+    wr=$(cat "${DNS_WATCH_RESTART:-}" 2>/dev/null | tr -d ' \r\n')
+    case "$wr" in ''|*[!0-9]*) wr=0 ;; esac
+    ff=$(cat "${DNS_FORCE_FB:-}" 2>/dev/null | tr -d ' \r\n')
+    case "$ff" in ''|*[!0-9]*) ff=0 ;; esac
+    out=$(timeout 10 "${MODDIR:-}/bin/ah-netd" dnsstate --result fail --now "$now" \
+      --state "$oldstate" --fails "$oldfails" --oks "$oldoks" --hint "$oldhint" \
+      --grace-until "$grace" --watch-restart "$wr" --stopped "$stopped" --last-restart "$oldlast" \
+      --restart-after "$rafter" --hint-after "$hafter" --cooldown "$cool" \
+      --fallback-after "$fafter" --fallback-ttl "$fttl" --force-fb "$ff" \
+      --last-ok-log "$oldoklog" 2>/dev/null); rc=$?
+  fi
+  case "$rc" in
+    0) ;;
+    126|127) return 1 ;; # 不可执行/找不到（旧 bin、非 Linux 等）→ 回落旧 shell
+    *) return 1 ;;        # Go 自身失败/超时/坏参数 → 回落旧 shell
+  esac
+  while IFS='=' read -r k v; do
+    case "$k" in
+      action) act=$v ;;
+      ignore) ign=$v ;;
+      new_state) nstate=$v ;;
+      new_fails) nfails=$v ;;
+      new_oks) noks=$v ;;
+      hint) hint=$v ;;
+      hint_changed) hchg=$v ;;
+      first_fail) first=$v ;;
+      restart) rest=$v ;;
+      restart_kind) rkind=$v ;;
+      need_claim) claim=$v ;;
+      fallback) fb=$v ;;
+      force_fb) forc=$v ;;
+      force_fb_exp) fexp=$v ;;
+      new_last_restart) nlast=$v ;;
+      last_ok_log) lok=$v ;;
+      ok_event) okev=$v ;;
+      ok_log) oklog=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  # ---- KV 类型/枚举/规范十进制校验（任一失败 → 回落旧逻辑）----
+  case "$act" in ok|fail|grace|watch_restart) ;; *) return 1 ;; esac
+  case "$ign" in 0|1) ;; *) return 1 ;; esac
+  case "$nstate" in unknown|ok|fail) ;; *) return 1 ;; esac
+  case "$hint" in 0|1) ;; *) return 1 ;; esac
+  case "$hchg" in 0|1) ;; *) return 1 ;; esac
+  case "$first" in 0|1) ;; *) return 1 ;; esac
+  case "$rest" in 0|1) ;; *) return 1 ;; esac
+  case "$rkind" in none|normal|stopped) ;; *) return 1 ;; esac
+  case "$claim" in 0|1) ;; *) return 1 ;; esac
+  case "$fb" in 0|1) ;; *) return 1 ;; esac
+  case "$forc" in 0|1) ;; *) return 1 ;; esac
+  case "$okev" in 0|1) ;; *) return 1 ;; esac
+  case "$oklog" in 0|1) ;; *) return 1 ;; esac
+  case "$nfails" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$noks" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$fexp" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$nlast" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$lok" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  # action 必须与调用方请求的 result 一致（fail 调用只接受 fail/grace/watch_restart；ok 调用只接受 ok）。
+  if [ "$result" = "ok" ]; then
+    [ "$act" = ok ] || return 1
+  else
+    case "$act" in fail|grace|watch_restart) ;; *) return 1 ;; esac
+  fi
+  if [ "$ign" = 1 ]; then
+    case "$act" in grace|watch_restart) ;; *) return 1 ;; esac
+  else
+    case "$act" in fail|ok) ;; *) return 1 ;; esac
+  fi
+  # ---- 忽略（grace/watch_restart）：不得改状态、不得有动作/事件标志 ----
+  if [ "$act" = grace ] || [ "$act" = watch_restart ]; then
+    [ "$nstate" = "$oldstate" ] && [ "$nfails" = "$oldfails" ] && [ "$noks" = "$oldoks" ] && [ "$hint" = "$oldhint" ] || return 1
+    if [ "$hchg" != 0 ] || [ "$first" != 0 ] || [ "$rest" != 0 ] || [ "$rkind" != none ] || [ "$claim" != 0 ] || \
+       [ "$fb" != 0 ] || [ "$forc" != 0 ] || [ "$fexp" != 0 ] || [ "$nlast" != "$oldlast" ] || \
+       [ "$lok" != "$oldoklog" ] || [ "$okev" != 0 ] || [ "$oklog" != 0 ]; then
+      return 1
+    fi
+    DNS_STATE_GO_ACTION=$act; DNS_STATE_GO_IGNORE=$ign; DNS_STATE_GO_NEW_STATE=$nstate
+    DNS_STATE_GO_NEW_FAILS=$nfails; DNS_STATE_GO_NEW_OKS=$noks; DNS_STATE_GO_HINT=$hint
+    DNS_STATE_GO_HINT_CHANGED=$hchg; DNS_STATE_GO_FIRST_FAIL=$first; DNS_STATE_GO_RESTART=$rest
+    DNS_STATE_GO_RESTART_KIND=$rkind; DNS_STATE_GO_NEED_CLAIM=$claim; DNS_STATE_GO_FALLBACK=$fb
+    DNS_STATE_GO_FORCE_FB=$forc; DNS_STATE_GO_FORCE_FB_EXP=$fexp; DNS_STATE_GO_NEW_LAST_RESTART=$nlast
+    DNS_STATE_GO_LAST_OK_LOG=$lok; DNS_STATE_GO_OK_EVENT=$okev; DNS_STATE_GO_OK_LOG=$oklog
+    return 0
+  fi
+  # ---- 成功路径：重置 fail/hint、ok 事件/60s 日志与旧 shell 一致；OKS/LAST_DNS_RESTART 不动 ----
+  if [ "$act" = ok ]; then
+    [ "$nstate" = ok ] && [ "$nfails" = 0 ] && [ "$noks" = "$oldoks" ] && [ "$hint" = 0 ] || return 1
+    if [ "$hchg" != 0 ] || [ "$first" != 0 ] || [ "$rest" != 0 ] || [ "$rkind" != none ] || [ "$claim" != 0 ] || \
+       [ "$fb" != 0 ] || [ "$forc" != 0 ] || [ "$fexp" != 0 ] || [ "$nlast" != "$oldlast" ]; then
+      return 1
+    fi
+    _okev=0
+    if [ "$oldfails" -gt 0 ] || [ "$oldhint" = 1 ]; then _okev=1; fi
+    [ "$okev" = "$_okev" ] || return 1
+    _oklog=0; _lok=$oldoklog
+    if [ $((now - oldoklog)) -ge 60 ]; then _oklog=1; _lok=$now; fi
+    [ "$oklog" = "$_oklog" ] && [ "$lok" = "$_lok" ] || return 1
+    DNS_STATE_GO_ACTION=$act; DNS_STATE_GO_IGNORE=$ign; DNS_STATE_GO_NEW_STATE=$nstate
+    DNS_STATE_GO_NEW_FAILS=$nfails; DNS_STATE_GO_NEW_OKS=$noks; DNS_STATE_GO_HINT=$hint
+    DNS_STATE_GO_HINT_CHANGED=$hchg; DNS_STATE_GO_FIRST_FAIL=$first; DNS_STATE_GO_RESTART=$rest
+    DNS_STATE_GO_RESTART_KIND=$rkind; DNS_STATE_GO_NEED_CLAIM=$claim; DNS_STATE_GO_FALLBACK=$fb
+    DNS_STATE_GO_FORCE_FB=$forc; DNS_STATE_GO_FORCE_FB_EXP=$fexp; DNS_STATE_GO_NEW_LAST_RESTART=$nlast
+    DNS_STATE_GO_LAST_OK_LOG=$lok; DNS_STATE_GO_OK_EVENT=$okev; DNS_STATE_GO_OK_LOG=$oklog
+    return 0
+  fi
+  # ---- 失败路径：与旧 dns_probe_failed 的计数/阈值/claim 需求/预测 LAST 对照 ----
+  [ "$nstate" = fail ] && [ "$noks" = 0 ] || return 1
+  [ "$nfails" -eq $((oldfails + 1)) ] || return 1
+  if [ "$nfails" = 1 ]; then [ "$first" = 1 ] || return 1; else [ "$first" = 0 ] || return 1; fi
+  if [ "$hchg" = 1 ]; then
+    [ "$oldhint" = 0 ] && [ "$hint" = 1 ] || return 1
+  else
+    [ "$hint" = "$oldhint" ] || return 1
+  fi
+  if [ "$stopped" = 1 ]; then
+    [ "$rest" = 1 ] && [ "$rkind" = stopped ] || return 1
+  else
+    [ "$rkind" != stopped ] || return 1
+    if [ "$rest" = 1 ]; then [ "$rkind" = normal ] || return 1; else [ "$rkind" = none ] || return 1; fi
+  fi
+  # 结构关系（不重算 2-strike/冷却/fallback 阈值——阈值决策归 Go；这里只拦自相矛盾的坏 KV）：
+  # force_fb ⇒ fallback 且非 T；force_fb ⇒ need_claim；exp 必须 >= now；不写 force_fb 时 exp=0。
+  if [ "$stopped" = 1 ] && { [ "$fb" != 0 ] || [ "$forc" != 0 ]; }; then return 1; fi
+  if [ "$forc" = 1 ]; then
+    [ "$fb" = 1 ] && [ "$fexp" -ge "$now" ] || return 1
+  else
+    [ "$fexp" = 0 ] || return 1
+  fi
+  _needc=0
+  [ "$rest" = 1 ] && _needc=1
+  [ "$forc" = 1 ] && _needc=1
+  [ "$claim" = "$_needc" ] || return 1
+  _nlast=$oldlast
+  if [ "$rest" = 1 ] || [ "$forc" = 1 ]; then _nlast=$now; fi
+  [ "$nlast" = "$_nlast" ] || return 1
+  [ "$okev" = 0 ] && [ "$oklog" = 0 ] && [ "$lok" = "$oldoklog" ] || return 1
+  DNS_STATE_GO_ACTION=$act; DNS_STATE_GO_IGNORE=$ign; DNS_STATE_GO_NEW_STATE=$nstate
+  DNS_STATE_GO_NEW_FAILS=$nfails; DNS_STATE_GO_NEW_OKS=$noks; DNS_STATE_GO_HINT=$hint
+  DNS_STATE_GO_HINT_CHANGED=$hchg; DNS_STATE_GO_FIRST_FAIL=$first; DNS_STATE_GO_RESTART=$rest
+  DNS_STATE_GO_RESTART_KIND=$rkind; DNS_STATE_GO_NEED_CLAIM=$claim; DNS_STATE_GO_FALLBACK=$fb
+  DNS_STATE_GO_FORCE_FB=$forc; DNS_STATE_GO_FORCE_FB_EXP=$fexp; DNS_STATE_GO_NEW_LAST_RESTART=$nlast
+  DNS_STATE_GO_LAST_OK_LOG=$lok; DNS_STATE_GO_OK_EVENT=$okev; DNS_STATE_GO_OK_LOG=$oklog
+  return 0
+}
+
 # 一次"彻底失败"（UDP+TCP 都不对）的 DNS 探针结果：
 #   - x DNS_HINT_AFTER 次：置 dns_hint=1（decide → dns_failover=1，仅诊断/UI；不再切客户端 DNAT）
 #   - x DNS_RESTART_AFTER 次且过了冷却：置 DNS_RESTART_PENDING=1，由主循环在 net.json 写完后
@@ -847,6 +1041,65 @@ dns_probe_failed() { # $1=now
   case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
   dns5353_stopped && _stopped=1
   case "${DNS_GRACE_UNTIL:-0}" in ''|*[!0-9]*) DNS_GRACE_UNTIL=0 ;; esac
+  # 1.96（阶段 2g）：纯计数/阈值/决策优先 Go `ah-netd dnsstate`（DNS_STATE_GO=1 默认；=0/不可执行/坏 KV 回落旧逻辑）。
+  # Go 只算下一状态 + 本轮动作；事件/日志/claim 文件/force_fb 写入/上下文采集仍在本函数，顺序与旧逐行一致。
+  if [ "${DNS_STATE_GO:-1}" = 1 ] && command -v dns_state_go >/dev/null 2>&1 && [ -x "${MODDIR:-}/bin/ah-netd" ]; then
+    if dns_state_go fail "$now" "$_stopped"; then
+      case "$DNS_STATE_GO_ACTION" in
+        grace)
+          log "DNS probe failed inside post-restart grace (${DNS_RESTART_GRACE}s) → retry next loop, not counted (pid $(cat "$NETMON_DIR/dns.pid" 2>/dev/null))"
+          return 0 ;;
+        watch_restart)
+          log "DNS probe failed while watchdog restart in progress (${DNS_WATCH_RESTART##*/}) → ignore"
+          return 0 ;;
+      esac
+      DNS_PROBE_STATE=$DNS_STATE_GO_NEW_STATE
+      DNS_PROBE_FAILS=$DNS_STATE_GO_NEW_FAILS
+      DNS_PROBE_OKS=$DNS_STATE_GO_NEW_OKS
+      if [ "$DNS_STATE_GO_FIRST_FAIL" = 1 ]; then
+        event dns_probe_fail "$DNS_PROBE_NAME"
+        dns_probe_fail_context
+      fi
+      DNS_PROBE_HINT=$DNS_STATE_GO_HINT
+      if [ "$DNS_STATE_GO_HINT_CHANGED" = 1 ]; then
+        log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → dns_hint=1 (diagnostic only; client DNS stays on 5353, upstream failover handles it)"
+        event dns_probe_fallback "$DNS_PROBE_NAME"
+      fi
+      case "$LAST_DNS_RESTART" in ''|*[!0-9]*) LAST_DNS_RESTART=0 ;; esac
+      if [ "$DNS_STATE_GO_NEED_CLAIM" = 1 ] && ! dns_restart_claim "$now"; then
+        log "DNS probe failed x$DNS_PROBE_FAILS ($DNS_PROBE_NAME) → restart already requested within ${DNS_RESTART_CLAIM_WINDOW}s; skip duplicate"
+        return 0
+      fi
+      if [ "$DNS_STATE_GO_RESTART" = 1 ]; then
+        LAST_DNS_RESTART=$now
+        DNS_RESTART_PENDING=1
+        if [ "$DNS_STATE_GO_RESTART_KIND" = stopped ]; then
+          log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 process stopped/T) → immediate restart (cooldown bypass; owner: netmon)"
+        else
+          log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → restart netmon dnsmasq (owner: netmon)"
+        fi
+        event dns_probe_restart "$DNS_PROBE_NAME"
+      fi
+      if [ "$DNS_STATE_GO_FORCE_FB" = 1 ]; then
+        # 写前再读一次 dns.force_fb（旧 shell 在 claim 之后也重读）：并发期间已有未过期值 → 不覆盖/不重复事件。
+        local _ff _need=0 _exp
+        _ff=$(cat "$DNS_FORCE_FB" 2>/dev/null | tr -d ' \r\n')
+        case "$_ff" in ''|*[!0-9]*) _need=1 ;; *) [ "$_ff" -le "$now" ] && _need=1 ;; esac
+        if [ "$_need" = 1 ]; then
+          _exp=$DNS_STATE_GO_FORCE_FB_EXP
+          if printf '%s\n' "$_exp" > "$DNS_FORCE_FB.$$" 2>/dev/null && mv -f "$DNS_FORCE_FB.$$" "$DNS_FORCE_FB" 2>/dev/null; then
+            log "⚠ DNS probe failed x$DNS_PROBE_FAILS → upstream failover to ${DNS_FALLBACK} for ${DNS_FALLBACK_TTL}s; restart 5353 (owner: netmon)"
+            event dns_upstream_fallback "ttl=$DNS_FALLBACK_TTL"
+            DNS_RESTART_PENDING=1
+            LAST_DNS_RESTART=$now
+          else
+            rm -f "$DNS_FORCE_FB.$$" 2>/dev/null
+          fi
+        fi
+      fi
+      return 0
+    fi
+  fi
   if [ "$now" -lt "$DNS_GRACE_UNTIL" ]; then
     log "DNS probe failed inside post-restart grace (${DNS_RESTART_GRACE}s) → retry next loop, not counted (pid $(cat "$NETMON_DIR/dns.pid" 2>/dev/null))"
     return 0
@@ -923,6 +1176,23 @@ dns_probe_failed() { # $1=now
 dns_probe_succeeded() { # $1=now
   local now="${1:-0}"
   case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  # 1.96（阶段 2g）：成功重置/ok 事件/60s 日志决策优先 Go `ah-netd dnsstate`；=0/不可执行/坏 KV 回落旧逻辑。
+  if [ "${DNS_STATE_GO:-1}" = 1 ] && command -v dns_state_go >/dev/null 2>&1 && [ -x "${MODDIR:-}/bin/ah-netd" ]; then
+    if dns_state_go ok "$now"; then
+      DNS_PROBE_STATE=$DNS_STATE_GO_NEW_STATE
+      if [ "$DNS_STATE_GO_OK_EVENT" = 1 ]; then
+        log "DNS probe: 5353 answers correctly again ($DNS_ANSWER; after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT, pid=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null))"
+        event dns_probe_ok "$DNS_ANSWER"
+      fi
+      DNS_PROBE_FAILS=$DNS_STATE_GO_NEW_FAILS
+      DNS_PROBE_HINT=$DNS_STATE_GO_HINT
+      if [ "$DNS_STATE_GO_OK_LOG" = 1 ]; then
+        LAST_DNS_OK_LOG=$now
+        log "DNS probe ok (5353 answered $DNS_PROBE_NAME → $DNS_ANSWER)"
+      fi
+      return 0
+    fi
+  fi
   DNS_PROBE_STATE=ok
   if [ "$DNS_PROBE_FAILS" -gt 0 ] || [ "$DNS_PROBE_HINT" = 1 ]; then
     log "DNS probe: 5353 answers correctly again ($DNS_ANSWER; after $DNS_PROBE_FAILS fails, hint=$DNS_PROBE_HINT, pid=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null))"

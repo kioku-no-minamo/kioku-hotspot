@@ -333,4 +333,5 @@ pid=12038 state=S wchan=ep_poll rchar=123456 wchar=7890 syscr=321 syscw=45 load1
   - `ts=1797689001`（22:03:21）`recvq=1024B/4checks pid=11221`，tail = `…akamai.net_is_23.214.168.115 | dnsmasq:_query[A]_www.msftconnecttest.com_from_10.119.89.207 | dnsmasq:_query[A]_ai.immersivetranslate.com_from_10.119.89.207`
   - → S-hang 触发时 dnsmasq 最后处理的**客户端查询**是 `www.msftconnecttest.com` / `config.immersivetranslate.com` / `ai.immersivetranslate.com`（PC 10.119.89.207），与 docs/56 的“其它域名/特定查询慢”方向一致；one.one.one.one 探针查询夹在其间仍正常。两次相隔 164s（<300s）→ force_fb 223.5.5.5；22:05:42 回主。
   - `dns_probe_fail_context` 截至 22:05 仍为 0（自然 S-hang 由 watchdog 先接管；probe 失败事件今日 16 次但部署后暂无首败）；继续等自然样本或独立故障注入。
+- **1.96 汇总（shang-correlate 真机，23:30）**：1.95 部署后至 23:30 的 5 个带 tail 自然 S-hang 的 `tail_last_query` 分别是 `config.immersivetranslate.com`、`ai.immersivetranslate.com`、`i.ytimg.com`、`ynuf.alipay.com`、`dc.services.visualstudio.com`（Top 各 1 次）；全部是客户端域名，不是 one.one.one.one。`probe_fail_context` 仍为 0（自然 probe 失败未在部署后出现）。
 - 未改阈值/2-strike/冷却（仅取证）；快速路径方案仍未落地。

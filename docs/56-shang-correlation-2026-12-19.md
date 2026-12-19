@@ -93,3 +93,10 @@ grep '"event":"dns_stopped_watch"' $E | grep 'recvq=' | sed -n 's/.*"ts":\([0-9]
   awk -F'\t' -v t="$ts" 'NR>1 && $1<=t && $1>=t-45 {last=$0} END{print last}' $R
 done
 ```
+
+## 6. 1.95/1.96 更新：直接上游 + 客户端 query tail（见 docs/57/58/61）
+
+- `dns_watch_context` 1.95 起带 `dnslog_tail`：22:00:37/22:03:21 自然 S-hang 的最后 query 为 `config.immersivetranslate.com`、`ai.immersivetranslate.com`；23:30 汇总 5 个 tail 域名：前两者 + `i.ytimg.com`、`ynuf.alipay.com`、`dc.services.visualstudio.com`。
+- 直连主上游（绕过 5353）18 样本：base>=200ms=0；msft ge200 6/18 (33.3%)、max 1000ms；google 1/18；youtube 0；ctrl 223 全 0；手动直接查 `config/ai.immersivetranslate.com` 冷查询 331/351ms（223=45–98ms）。
+- shang-correlate（45 watch，test window 排除 8 压测）：natural_with_context=28；`rtt_extras_ge200=13/28 (46.4%)`、base=0；direct_ge200=3/5、ctrl=0；force_fb=18 全 shang_burst。
+- → 结论由“其它域名慢的迹象”升级为：**主上游 198.19.255.254 对若干客户端域名冷查询选择性慢（数百 ms–1s），one.one.one.one 与 223 对照正常；S-hang 尾部正是这些客户端查询**。仍缺查询级时间戳以证明队列堆积因果；Recv-Q=0 仍待样本。

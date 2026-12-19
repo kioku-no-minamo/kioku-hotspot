@@ -6,6 +6,8 @@
 #   4) VIP 规则注释：新 ahctl-vip 与旧 ah-vip 都识别
 #   5) probe_vpn 旧 shell 状态机（vpn_state_go 未 eval → Go 助手 command -v 守卫走 fallback）
 #   6) 可选：AH_VPNSTATE_REAL_BIN=<host ah-netd> 时用真实 Go 二进制跑同一套 VPN 状态机用例
+#   7) dns_probe_failed/dns_probe_succeeded 旧 shell 状态机（dns_state_go 未 eval → fallback）
+#   8) 可选：AH_DNSSTATE_REAL_BIN=<host ah-netd> 时用真实 Go 二进制跑同一套 DNS 状态机用例
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -436,6 +438,248 @@ EOF
     t_eq "$(sed -n '10p' "$VPN_MOD_ALL")" "vpnstate --state down --fails 0 --oks 0 --ok 1 --edge-oks 3 --fail-threshold 2" "Go 路径：EDGE_OKS=3 用例参数（第 10 次调用）"
   else
     t_ok "跳过 Go vpnstate 对齐（宿主机无 GNU timeout；可用 WSL/dash 跑）"
+  fi
+fi
+
+# ---------- 7. DNS 探针旧 shell 状态机（dns_state_go 未 eval → fallback 路径）----------
+# 真实 stabilityd 在 dns_probe_failed/dns_probe_succeeded 里优先 Go `ah-netd dnsstate`；本文件只 eval
+# 这两个函数与 dns_restart_claim，不 eval dns_state_go → command -v 守卫命中不到 → 走旧 shell 逻辑
+#（与 DNS_STATE_GO=0 / 坏输出同一 fallback 路径）。Go 路径见第 8 节可选真实 host binary 与 tests/test_dnsstate.sh。
+mkdir -p "$WORK/dnsmod/bin" "$WORK/dnsnet"
+cat > "$WORK/dnsmod/bin/ah-netd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$DNS_MOD_CALLS"
+exit 0
+EOF
+chmod +x "$WORK/dnsmod/bin/ah-netd" 2>/dev/null || :
+DNS_MOD_CALLS="$WORK/dnsmod.calls"; : > "$DNS_MOD_CALLS"; export DNS_MOD_CALLS
+DNS_MOD_ALL="$WORK/dnsmod.all"; : > "$DNS_MOD_ALL"; export DNS_MOD_ALL
+MODDIR="$WORK/dnsmod"
+NETMON_DIR="$WORK/dnsnet"
+DNS_FORCE_FB="$NETMON_DIR/dns.force_fb"
+DNS_WATCH_RESTART="$NETMON_DIR/dns.watch_restart"
+DNS_RESTART_REQ="$NETMON_DIR/dns.restart_req"
+DNS_RESTART_CLAIM_WINDOW=3
+DNS_PROBE_NAME=one.one.one.one
+ALIAS=192.168.1.1
+DNS_FALLBACK=223.5.5.5
+DNS_RESTART_GRACE=5
+DNS_STATE_GO=1
+LOG="$WORK/dns_stab.log"
+EVENTS="$WORK/dns_stab.events"
+: > "$LOG"; : > "$EVENTS"
+
+eval "$(sed -n '/^dns_restart_claim()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+eval "$(sed -n '/^dns_probe_failed()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+eval "$(sed -n '/^dns_probe_succeeded()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+DNS_FAKE_STOPPED=0
+DNS_CTX_CALLS=0
+dns5353_stopped() { [ "${DNS_FAKE_STOPPED:-0}" = 1 ]; }
+dns_probe_fail_context() { DNS_CTX_CALLS=$((DNS_CTX_CALLS + 1)); printf 'dns_probe_fail_context|stub\n' >> "$EVENTS"; }
+dns_ev_names() { sed 's/|.*//' "$EVENTS" | awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
+dns_ev_count() { grep -c "^$1|" "$EVENTS" 2>/dev/null; }
+dns_seed() { # $1=state $2=fails $3=oks $4=hint $5=last_restart $6=last_ok_log
+  DNS_PROBE_STATE="$1"; DNS_PROBE_FAILS="$2"; DNS_PROBE_OKS="$3"; DNS_PROBE_HINT="$4"
+  LAST_DNS_RESTART="$5"; LAST_DNS_OK_LOG="$6"
+  DNS_RESTART_PENDING=0; DNS_GRACE_UNTIL=0; DNS_ANSWER="1.1.1.1 1.0.0.1"
+  DNS_RESTART_AFTER=2; DNS_HINT_AFTER=1; DNS_RESTART_COOLDOWN=30
+  DNS_FALLBACK_AFTER=3; DNS_FALLBACK_TTL=120; DNS_RESTART_GRACE=5; DNS_RESTART_CLAIM_WINDOW=3
+  DNS_FALLBACK=223.5.5.5; DNS_STATE_GO=1
+  DNS_FAKE_STOPPED=0; DNS_CTX_CALLS=0
+  : > "$LOG"; : > "$EVENTS"; : > "$DNS_MOD_CALLS"
+  rm -f "$NETMON_DIR"/dns.force_fb "$NETMON_DIR"/dns.force_fb.* "$NETMON_DIR"/dns.watch_restart "$NETMON_DIR"/dns.restart_req
+  printf '7777\n' > "$NETMON_DIR/dns.pid"
+}
+
+dns_state_cases() { # $1=标签前缀；旧 shell fallback 与真实 Go 状态机共用同一套断言
+  _p=$1
+  # 1) 首败：fail/1/hint=1 + fail→context→fallback 事件；不重启、不写 force_fb
+  dns_seed unknown 0 0 0 0 0
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_OKS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|1|0|1|0|0" "$_p：首败 fail/1/hint=1/不重启"
+  t_eq "$(dns_ev_names)|$DNS_CTX_CALLS" "dns_probe_fail, dns_probe_fail_context, dns_probe_fallback|1" "$_p：首败事件顺序 + context"
+  t_eq "$(test -e "$DNS_RESTART_REQ" && echo yes || echo no)|$(test -e "$DNS_FORCE_FB" && echo yes || echo no)" "no|no" "$_p：首败不写 claim/force_fb"
+  t_contains "dns_hint=1 (diagnostic only" "$(cat "$LOG")" "$_p：hint 日志文案保留"
+
+  # 2) 第二败：2-strike + 冷却 → claim + pending + 事件
+  dns_seed fail 1 0 1 0 0
+  dns_probe_failed 1002
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1002" "$_p：fail2 过冷却 → pending + LAST=now"
+  t_eq "$(dns_ev_names)|$(cat "$DNS_RESTART_REQ" 2>/dev/null)" "dns_probe_restart|1002" "$_p：fail2 事件 + claim=1002"
+  t_eq "$(dns_ev_count dns_probe_fail)|$DNS_CTX_CALLS" "0|0" "$_p：非首败不发 fail/context"
+  t_contains "restart netmon dnsmasq (owner: netmon)" "$(cat "$LOG")" "$_p：普通重启日志保留"
+
+  # 3) 第三败：重启 + force_fb(now+TTL) + 事件顺序
+  dns_seed fail 2 0 1 1002 0
+  dns_probe_failed 1032
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART|$(cat "$DNS_FORCE_FB" 2>/dev/null)" "3|1|1032|1152" "$_p：fail3 → pending + force_fb=1152"
+  t_eq "$(dns_ev_names)|$(grep '^dns_upstream_fallback|' "$EVENTS")" "dns_probe_restart, dns_upstream_fallback|dns_upstream_fallback|ttl=120" "$_p：restart→upstream_fallback + detail 未改"
+  t_contains "upstream failover to 223.5.5.5 for 120s; restart 5353 (owner: netmon)" "$(cat "$LOG")" "$_p：failover 日志保留"
+
+  # 4) 冷却内 + force_fb 未过期：不重启、不重写、不 claim
+  dns_seed fail 2 0 1 990 0
+  printf '2000\n' > "$DNS_FORCE_FB"
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART|$(cat "$DNS_FORCE_FB" 2>/dev/null)" "3|0|990|2000" "$_p：冷却内 + ff 未过期 → 不动"
+  t_eq "$(dns_ev_names)|$(test -e "$DNS_RESTART_REQ" && echo yes || echo no)" "|no" "$_p：冷却内 + ff 未过期 → 无事件/不 claim"
+
+  # 5) 冷却内 + force_fb 过期：仅 force_fb（claim + pending + upstream_fallback，无 restart 事件）
+  dns_seed fail 2 0 1 990 0
+  printf '900\n' > "$DNS_FORCE_FB"
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART|$(cat "$DNS_FORCE_FB" 2>/dev/null)" "3|1|1000|1120" "$_p：冷却内 + ff 过期 → 仅 force_fb"
+  t_eq "$(dns_ev_names)|$(cat "$DNS_RESTART_REQ" 2>/dev/null)" "dns_upstream_fallback|1000" "$_p：仅 force_fb 事件 + claim"
+
+  # 6) T 冻结：绕过冷却立即重启，首败事件齐全，不写 force_fb
+  dns_seed ok 0 0 0 999999 0
+  DNS_FAKE_STOPPED=1
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|1|1|1|1000" "$_p：T 首败 → 立即 pending（冷却绕过）"
+  t_eq "$(dns_ev_names)|$(test -e "$DNS_FORCE_FB" && echo yes || echo no)" "dns_probe_fail, dns_probe_fail_context, dns_probe_fallback, dns_probe_restart|no" "$_p：T 首败事件顺序 + 不写 ff"
+  t_contains "process stopped/T) → immediate restart (cooldown bypass; owner: netmon)" "$(cat "$LOG")" "$_p：T 立即日志"
+
+  # 7) T + fails>=fallback：仍不写 force_fb、不发 upstream_fallback
+  dns_seed fail 2 0 1 999999 0
+  DNS_FAKE_STOPPED=1
+  printf '900\n' > "$DNS_FORCE_FB"
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART|$(cat "$DNS_FORCE_FB" 2>/dev/null)" "3|1|1000|900" "$_p：T+fails3 → 立即重启且不重写 ff"
+  t_eq "$(dns_ev_names)|$(dns_ev_count dns_upstream_fallback)" "dns_probe_restart|0" "$_p：T+fails3 仅 restart 事件"
+
+  # 8) grace：不计数、不改状态、无事件（含 T 也不生效）
+  dns_seed ok 2 5 1 900 0
+  DNS_GRACE_UNTIL=1001
+  DNS_FAKE_STOPPED=1
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_OKS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "ok|2|5|1|0|900" "$_p：grace 内全状态不变"
+  t_eq "$(dns_ev_names)|$DNS_CTX_CALLS" "|0" "$_p：grace 无事件/无 context"
+  t_contains "post-restart grace (5s) → retry next loop, not counted (pid 7777)" "$(cat "$LOG")" "$_p：grace 日志"
+
+  # 9) 看门狗标记 <4s：忽略
+  dns_seed ok 0 0 0 0 0
+  printf '997\n' > "$DNS_WATCH_RESTART"
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING" "ok|0|0|0" "$_p：watch now-3<4 → 忽略"
+  t_eq "$(dns_ev_names)|$DNS_CTX_CALLS" "|0" "$_p：watch 忽略无事件/无 context"
+  t_contains "watchdog restart in progress (dns.watch_restart) → ignore" "$(cat "$LOG")" "$_p：watch 忽略日志"
+
+  # 10) 看门狗边界 now-4==4：开始计数
+  dns_seed unknown 0 0 0 0 0
+  printf '996\n' > "$DNS_WATCH_RESTART"
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING" "fail|1|1|0" "$_p：watch 边界 4s → 正常首败"
+  t_eq "$(dns_ev_names)" "dns_probe_fail, dns_probe_fail_context, dns_probe_fallback" "$_p：watch 边界事件"
+
+  # 11) claim skip duplicate：状态/计数/hint 已生效，但不排重启
+  dns_seed fail 1 0 1 0 0
+  printf '1001\n' > "$DNS_RESTART_REQ"
+  dns_probe_failed 1002
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "fail|2|1|0|0" "$_p：claim 跳过 → 不重启/LAST 不变"
+  t_eq "$(dns_ev_names)|$(cat "$DNS_RESTART_REQ" 2>/dev/null)" "|1001" "$_p：claim 跳过无事件/保留占位"
+  t_contains "skip duplicate" "$(cat "$LOG")" "$_p：claim 跳过日志"
+
+  # 12) 成功：重置 + dns_probe_ok + 60s 日志；OKS/LAST 不动
+  dns_seed fail 2 4 1 900 900
+  dns_probe_succeeded 960
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_OKS|$DNS_PROBE_HINT|$LAST_DNS_RESTART|$LAST_DNS_OK_LOG" "ok|0|4|0|900|960" "$_p：成功重置；OKS/LAST 保持；oklog 更新"
+  t_eq "$(dns_ev_names)|$(grep '^dns_probe_ok|' "$EVENTS")" "dns_probe_ok|dns_probe_ok|1.1.1.1 1.0.0.1" "$_p：dns_probe_ok + detail"
+  t_contains "after 2 fails, hint=1, pid=7777" "$(cat "$LOG")" "$_p：恢复日志用旧 fails/hint/pid"
+  t_contains "DNS probe ok (5353 answered one.one.one.one → 1.1.1.1 1.0.0.1)" "$(cat "$LOG")" "$_p：60s 周期日志"
+
+  # 13) 干净成功：不发事件、不更新 LAST_DNS_OK_LOG
+  dns_seed ok 0 3 0 0 950
+  dns_probe_succeeded 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_PROBE_OKS|$LAST_DNS_OK_LOG" "ok|0|0|3|950" "$_p：干净成功（diff50<60）不更新 oklog/保持 OKS"
+  t_eq "$(dns_ev_names)|$(grep -c 'DNS probe ok (5353' "$LOG")" "|0" "$_p：干净成功无事件/无周期日志"
+
+  # 14) hint_after=2：首败不 hint，第二败才 hint 且 2-strike 重启
+  dns_seed unknown 0 0 0 0 0
+  DNS_HINT_AFTER=2
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING" "1|0|0" "$_p：hint_after=2 首败不 hint/不重启"
+  t_eq "$(dns_ev_names)" "dns_probe_fail, dns_probe_fail_context" "$_p：hint_after=2 首败无 fallback 事件"
+  dns_probe_failed 1002
+  t_eq "$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1|1002" "$_p：hint_after=2 第二败 hint+restart"
+  t_eq "$(dns_ev_names)" "dns_probe_fail, dns_probe_fail_context, dns_probe_fallback, dns_probe_restart" "$_p：hint_after=2 第二败 fallback→restart"
+
+  # 15) restart_after=3：前两败不重启，第三败重启且 force_fb=now+120
+  dns_seed unknown 0 0 0 0 0
+  DNS_RESTART_AFTER=3
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "1|0" "$_p：restart_after=3 首败不重启"
+  dns_probe_failed 1001
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING" "2|0" "$_p：restart_after=3 第二败不重启"
+  t_eq "$(test -e "$DNS_RESTART_REQ" && echo yes || echo no)" "no" "$_p：restart_after=3 第二败不 claim"
+  dns_probe_failed 1002
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART|$(cat "$DNS_FORCE_FB" 2>/dev/null)" "3|1|1002|1122" "$_p：restart_after=3 第三败重启 + ff"
+
+  # 16) fallback_after=2：第二败即 force_fb
+  dns_seed fail 1 0 1 0 0
+  DNS_FALLBACK_AFTER=2
+  dns_probe_failed 1002
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$(cat "$DNS_FORCE_FB" 2>/dev/null)|$(dns_ev_names)" "2|1|1122|dns_probe_restart, dns_upstream_fallback" "$_p：fallback_after=2 第二败 ff"
+
+  # 17) TTL=60：force_fb=now+60，事件 detail ttl=60
+  dns_seed fail 2 0 1 900 0
+  DNS_FALLBACK_TTL=60
+  dns_probe_failed 1000
+  t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null)|$(grep '^dns_upstream_fallback|' "$EVENTS")" "1060|dns_upstream_fallback|ttl=60" "$_p：TTL=60 force_fb/事件"
+  t_contains "for 60s; restart 5353 (owner: netmon)" "$(cat "$LOG")" "$_p：TTL=60 日志"
+
+  # 18) 冷却边界 29s：不重启；19) 30s：重启
+  dns_seed fail 1 0 1 971 0
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|0|971" "$_p：cool=30 diff=29 不重启"
+  dns_seed fail 1 0 1 970 0
+  dns_probe_failed 1000
+  t_eq "$DNS_PROBE_FAILS|$DNS_RESTART_PENDING|$LAST_DNS_RESTART" "2|1|1000" "$_p：cool=30 diff=30 重启"
+
+  # 20) fails=0 但旧 hint=1：成功仍发 dns_probe_ok 并清 hint
+  dns_seed ok 0 1 1 0 1000
+  dns_probe_succeeded 1000
+  t_eq "$DNS_PROBE_STATE|$DNS_PROBE_FAILS|$DNS_PROBE_HINT|$(dns_ev_names)" "ok|0|0|dns_probe_ok" "$_p：fails=0/hint=1 → 仍发 dp_ok"
+  t_contains "after 0 fails, hint=1, pid=7777" "$(cat "$LOG")" "$_p：hint=1 恢复日志"
+}
+
+t_eq "$(command -v dns_state_go 2>/dev/null)" "" "旧 shell fallback：dns_state_go 未定义（command -v 守卫命中不到）"
+dns_state_cases "旧 shell fallback"
+t_eq "$(wc -l < "$DNS_MOD_CALLS" | tr -d ' ')|$(wc -l < "$DNS_MOD_ALL" | tr -d ' ')" "0|0" "旧 shell fallback：dns_state_go 未 eval → 不调用 ah-netd 状态机"
+
+# ---------- 8. 可选：真实 host ah-netd 的 Go dnsstate 路径（与第 7 节同一套用例对齐）----------
+# 用法（WSL/dash 或本机 Git sh；先在仓库外构建 host 二进制）：
+#   AH_DNSSTATE_REAL_BIN=/path/to/ah-netd-linux sh tests/test_stability_logic.sh
+# 默认不设置 → 只跑第 7 节旧 shell fallback（设备/CI 不依赖 Go）。
+if [ -n "${AH_DNSSTATE_REAL_BIN:-}" ] && [ -x "${AH_DNSSTATE_REAL_BIN:-}" ]; then
+  if ! timeout 1 true >/dev/null 2>&1; then
+    for _t in "/c/Program Files/Git/usr/bin/timeout" "/usr/bin/timeout"; do
+      if [ -x "$_t" ]; then
+        mkdir -p "$WORK/gintools"
+        ln -s "$_t" "$WORK/gintools/timeout" 2>/dev/null || cp "$_t" "$WORK/gintools/timeout" 2>/dev/null
+        if [ -x "$WORK/gintools/timeout" ]; then PATH="$WORK/gintools:$PATH"; export PATH; fi
+        break
+      fi
+    done
+  fi
+  if timeout 1 true >/dev/null 2>&1; then
+    mkdir -p "$WORK/dnsmod_go/bin"
+    cp "$AH_DNSSTATE_REAL_BIN" "$WORK/dnsmod_go/bin/ah-netd.real" 2>/dev/null
+    chmod +x "$WORK/dnsmod_go/bin/ah-netd.real" 2>/dev/null || :
+    cat > "$WORK/dnsmod_go/bin/ah-netd" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$DNS_MOD_CALLS"
+printf '%s\n' "$*" >> "$DNS_MOD_ALL"
+exec "$(dirname "$0")/ah-netd.real" "$@"
+EOF
+    chmod +x "$WORK/dnsmod_go/bin/ah-netd" 2>/dev/null || :
+    eval "$(sed -n '/^dns_state_go()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+    MODDIR="$WORK/dnsmod_go"
+    : > "$DNS_MOD_ALL"
+    dns_state_cases "Go dnsstate（真实 host binary）"
+    t_eq "$(wc -l < "$DNS_MOD_ALL" | tr -d ' ')" "23" "Go 路径：dnsstate 调用次数 = 用例中的 23 次探针结果（无重试）"
+    t_eq "$(sed -n '1p' "$DNS_MOD_ALL")" "dnsstate --result fail --now 1000 --state unknown --fails 0 --oks 0 --hint 0 --grace-until 0 --watch-restart 0 --stopped 0 --last-restart 0 --restart-after 2 --hint-after 1 --cooldown 30 --fallback-after 3 --fallback-ttl 120 --force-fb 0 --last-ok-log 0" "Go 路径：首调参数（首败）"
+    t_eq "$(tail -n 1 "$DNS_MOD_ALL")" "dnsstate --result ok --now 1000 --state ok --fails 0 --oks 1 --hint 1 --last-ok-log 1000" "Go 路径：末调参数（成功路径）"
+  else
+    t_ok "跳过 Go dnsstate 对齐（宿主机无 GNU timeout；可用 WSL/dash 跑）"
   fi
 fi
 
