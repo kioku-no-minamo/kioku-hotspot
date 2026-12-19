@@ -167,8 +167,9 @@ Sources kept in this repository but **not** installed under `/data/adb/modules/a
 
 | Version | Changes |
 | :--- | :--- |
+| 1.88 | **上游 RTT 采样 + soak CPU 逐区间修正 + 1.87 后自然观察**：新 `tools/dns-rtt.sh`（30s 用 `ah-netd dnsprobe --rtt` 测主 `dns.up`/备 `VPN_SHARE_DNS_FALLBACK` RTT，写 `ah_net/dns-rtt.tsv`；start/stop/report；service.sh 自启；已启动 pid 9040；约 20ms/50ms）；`soak report` CPU 改为**同一进程相邻区间累加**（修正首尾法跨重启低估/负值：24h 重算 dns **0.03%**、stabilityd **1.08%**；38h 0.03%/1.36%）；1.87 后约 14h **无自然 S-hang**（12-19 的 8 次全是低阈值压测），升级路径自然效果仍待观察；`dnsmasq 2.93` 无 `--log-time`；docs/41 |
 | 1.87 | **S-hang 突发调查 + 突发升级缓解 + 时间线更正**：用事件/soak/dns.log/延迟基线取证 23:10–23:33 的 12 次 S-hang（约 22 分钟；非 CPU/内存/fd/查询洪水；假设=主 VPN DNS 慢 + strict-order 阻塞 → Recv-Q 堆积）；**更正 docs/39 的 23:45–23:52 错写**；Go 看门狗新增：5 分钟内 3 次 S-hang → 写 `dns.force_fb`（120s，切 223.5.5.5 直连）再重启（复用既有 failover；Go 26/0；真机待触发验证）；docs/40 |
-| 1.86 | **DNS 探测执行入 Go（阶段 2b）+ manifest/soak 卫生 + 24h 观测**：`ah-netd dnsprobe`（手写 DNS A 查询、UDP/TCP、A 记录解析/压缩指针/CNAME 跳过；stabilityd `dns_probe_once` 优先 Go、失败/非 Linux 回落 dig；`DNS_PROBE_GO=0` 强制 dig；0.3s 复检/2-strike/force_fb/T 仍 shell）；`manifest` 排除 `config.conf.bak.*`（WebUI 保存备份不再污染 extra/不被打包）；soak report 跨午夜不再负 delta（reset 标记）；**24h 观测**：1030 样本/24h、dns CPU 0.00%、stabilityd 0.11%、tunshare restarts 0；但 S-hang 18 次/24h（23:10–23:33 约 22 分钟 12 次 → alert=1），看门狗自愈、根因待查；docs/39 |
+| 1.86 | **DNS 探测执行入 Go（阶段 2b）+ manifest/soak 卫生 + 24h 观测**：`ah-netd dnsprobe`（手写 DNS A 查询、UDP/TCP、A 记录解析/压缩指针/CNAME 跳过；stabilityd `dns_probe_once` 优先 Go、失败/非 Linux 回落 dig；`DNS_PROBE_GO=0` 强制 dig；0.3s 复检/2-strike/force_fb/T 仍 shell）；`manifest` 排除 `config.conf.bak.*`（WebUI 保存备份不再污染 extra/不被打包）；soak report 跨午夜不再负 delta（reset 标记）；**24h 观测**：1030 样本/24h、dns CPU **0.03%**、stabilityd **1.08%**（1.88 修正）、tunshare restarts 0；但 S-hang 18 次/24h（23:10–23:33 约 22 分钟 12 次 → alert=1），看门狗自愈、根因待查；docs/39 |
 | 1.85 | **保存后端校验 + 决策表入 Go（阶段 2a）+ native DHCP 深测 + soak 自启**：`do_save` 在备份/写入前调 `config-validate --file NEW --quiet`（error 拒绝、warning 放行；设备越界 `POLL_INTERVAL` 被拒且原 config 不变）；`ah-netd decide` 纯决策表（与 `decide.sh` 逐条一致；stabilityd `decide_run` 优先 Go、失败回落 shell；`DECIDE_GO=0` 可强制 shell）；`native` 深测：二次 tether 重建后 DHCP option6 仍模块 DNS（系统缓存，需热点 toggle），日志已注明；`service.sh` 开机自动续跑 soak；docs/38 |
 | 1.84 | **Go 看门狗阶段 1 + WebUI 收尾 + 迁移落地 + VPN 保活**：5353 DNS 看门狗（T/t、Recv-Q S-hang、tether guard）迁入 `ah-netd`（`src/ahnetd/dnswatch.go`，直接读 `/proc/net/udp`/stat，无 fork），写 `ah_net/dns.watch_go` 心跳；stabilityd shell 看门狗保留兜底（心跳 ≤3s 退避，过期接管）；日志归档浏览器（`api.sh logarchives/logarchive` + WebUI chips）；48 个 int/num 键范围校验（RANGES↔TSV 由 check-schema 校验）；S.cfg 陈旧修复；设备 config 66→113（47 键）；VPN 保活/重拉启用 + 通知“VPN 未连接”；docs/37 |
 | 1.83 | **可观测性 / 配置迁移 / native DNS / 24h 采样**：`dns_proxy_start`/`dns_restart_storm` 事件 + `tools/dns-report.sh`（21 KV：引擎/重启今日与1h/最近原因/force_fb/tether/告警）+ `api.sh dnshealth` + `status.sh` DNS/监督段 + WebUI 稳定性卡 DNS 块与告警；`config-validate --missing` + `tools/config-migrate.sh`；`dhcpdns.sh native`（抑制文件 + detached tether stop→start 重建，`NETMON_DNS=0` 自动拉回 tether）；`tools/soak.sh` 24h 采样（设备已启动）；清旧备份 122MB；docs/02、README 版本表、新 docs/36 |
@@ -273,4 +274,4 @@ You may use, modify and redistribute it freely; if you distribute a modified ver
 
 ---
 
-*Last updated: 2026-12-19 (v1.87)*
+*Last updated: 2026-12-19 (v1.88)*

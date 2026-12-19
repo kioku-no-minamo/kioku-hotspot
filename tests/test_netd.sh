@@ -109,6 +109,8 @@ t_contains "probeDNS" "$SRC" "Go UDP/TCP 探测"
 t_contains '"udp"' "$SRC" "支持 UDP 探测"
 t_contains "--tcp" "$SRC" "支持 TCP 重试"
 t_contains "--timeout" "$SRC" "可配单次超时（默认 1s）"
+t_contains "--rtt" "$SRC" "1.88：dnsprobe --rtt 输出上游 RTT（dns-rtt.sh 采样用）"
+t_contains "rtt_ms=" "$SRC" "1.88：rtt_ms=<ms> 写 stderr，不污染 A 记录 stdout"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \

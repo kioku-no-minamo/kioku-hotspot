@@ -122,7 +122,17 @@ report() {
       n++
       if (n==1) { ts0=$1; up0=$2; s_cpu0=$13; rt0=$18; log0=$19; tsv0=$20; tun0=$17; fd0=$12; rss0=$11; s_rss0=$14 }
       ts1=$1; up1=$2; s_cpu1=$13; rt1=$18; log1=$19; tsv1=$20; tun1=$17
-      if ($8+0 > 0) { if (dn==0) { d_up0=$2; d_cpu0=$10 }; d_up1=$2; d_cpu1=$10; dn++ }
+      if ($8+0 > 0) dn++
+      # 1.88：CPU 平均按“同一进程的相邻样本区间”累加——进程重启（pid/uptime 变化或 ticks 回退）的区间跳过，
+      # 否则长跑后首尾是不同进程（或 last tick 更小）会得到负值/虚假均值（1.87 的 38h 报告 dns_cpu=-0.00）。
+      if (n>1) {
+        dt=$2-p_up
+        if (dt>0) {
+          if ($8+0>0 && $8+0==p_dpid && $9+0>=p_dup && $10+0>=p_dcpu) { dtk+=$10-p_dcpu; dsec+=dt; dint++ }
+          if ($13+0>=p_scpu) { stk+=$13-p_scpu; ssec+=dt; sint++ }
+        }
+      }
+      p_up=$2; p_dpid=$8+0; p_dup=$9+0; p_dcpu=$10+0; p_scpu=$13+0
       if ($9+0 > max_dns_age) max_dns_age=$9+0
       if ($12+0 > max_fd) max_fd=$12+0
       if ($11+0 > max_rss) max_rss=$11+0
@@ -140,12 +150,10 @@ report() {
       span=ts1-ts0
       rt_delta=rt1-rt0; rt_reset=0
       if (rt_delta < 0) { rt_delta=0; rt_reset=1 }
-      dspan=d_up1-d_up0
-      dcpu=(d_cpu1-d_cpu0); scpu=(s_cpu1-s_cpu0)
-      dpct=(dspan>0) ? dcpu/(hz*dspan)*100 : 0
-      spct=(span>0) ? scpu/(hz*span)*100 : 0
+      dpct=(dsec>0) ? dtk/(hz*dsec)*100 : 0
+      spct=(ssec>0) ? stk/(hz*ssec)*100 : 0
       printf "samples=%d span_s=%d\n", n, span
-      printf "dns_cpu_avg_pct=%.2f (over %ds, %d up samples) stabilityd_cpu_avg_pct=%.2f\n", dpct, dspan, dn, spct
+      printf "dns_cpu_avg_pct=%.2f (over %ds, %d intervals) stabilityd_cpu_avg_pct=%.2f (over %ds, %d intervals) up_samples=%d\n", dpct, dsec, dint, spct, ssec, sint, dn+0
       printf "dns_rss_kb_first=%d dns_rss_kb_max=%d stabilityd_rss_kb_max=%d\n", rss0, max_rss, max_srss
       printf "dns_fds_first=%d dns_fds_max=%d min_memavail_kb=%d max_load1=%.2f max_recvq=%d\n", fd0, max_fd, min_mem, max_load, max_q
       printf "dns_restarts_delta=%d tunshare_restarts_delta=%d dns_log_bytes_first=%d last=%d max=%d dns_tsv_delta=%d dns_restarts_today_first=%d last=%d reset=%d\n", rt_delta, tun1-tun0, log0, log1, max_log, tsv1-tsv0, rt0, rt1, rt_reset

@@ -36,11 +36,11 @@ func TestParseDNSProbeArgs(t *testing.T) {
 	if o.server != "192.168.1.1" || o.port != 5353 || o.name != "one.one.one.one" || o.timeout != time.Second || o.tcp {
 		t.Fatalf("defaults = %+v", o)
 	}
-	o, err = parseDNSProbeArgs([]string{"--server", "127.0.0.1", "--port=5354", "--name", "example.com", "--timeout", "0.3s", "--tcp"})
+	o, err = parseDNSProbeArgs([]string{"--server", "127.0.0.1", "--port=5354", "--name", "example.com", "--timeout", "0.3s", "--tcp", "--rtt"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.server != "127.0.0.1" || o.port != 5354 || o.name != "example.com" || o.timeout != 300*time.Millisecond || !o.tcp {
+	if o.server != "127.0.0.1" || o.port != 5354 || o.name != "example.com" || o.timeout != 300*time.Millisecond || !o.tcp || !o.rtt {
 		t.Fatalf("overrides = %+v", o)
 	}
 	if o, err = parseDNSProbeArgs([]string{"--timeout", "2"}); err != nil || o.timeout != 2*time.Second {

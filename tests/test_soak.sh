@@ -70,4 +70,12 @@ t_contains "dns_restarts_delta=0" "$R" "跨午夜（5→1）不输出负 delta"
 t_contains "dns_restarts_today_first=5 last=1 reset=1" "$R" "report 标出今日计数跨日重置（reset=1）"
 t_not_contains "dns_restarts_delta=-4" "$R" "不再输出 -4 误导"
 
+echo "== 6. 进程重启：CPU 平均只算同进程有效区间（1.88 修负值/虚假均值） =="
+awk -F'\t' 'BEGIN{OFS="\t"} NR==1{print;next} NR==3{$8=999;$9=5;$10=10; print; next} {print}' "$WORK/soak-test.tsv" > "$WORK/soak-restart.tsv"
+R=$(sh "$S" report "$WORK/soak-restart.tsv" 2>&1)
+t_contains "dns_cpu_avg_pct=0.00 (over 0s, 0 intervals)" "$R" "dns 进程切换区间被跳过（0 个有效区间 → 0.00%，不是 -8.33 等负均值）"
+t_not_contains "dns_cpu_avg_pct=-" "$R" "dns CPU 平均不再为负"
+t_contains "stabilityd_cpu_avg_pct=8.33 (over 120s, 2 intervals)" "$R" "stabilityd 无回退区间照常累加（2 区间/120s）"
+t_contains "up_samples=2" "$R" "up_samples 仍统计 dns 存活样本（2）"
+
 t_summary

@@ -31,6 +31,7 @@ type dnsProbeOptions struct {
 	name    string
 	timeout time.Duration
 	tcp     bool
+	rtt     bool // 1.88：向 stderr 输出 rtt_ms=<耗时>（供 dns-rtt.sh 采样；不影响 stdout 的 A 记录）
 }
 
 func defaultDNSProbeOptions() dnsProbeOptions {
@@ -57,6 +58,8 @@ func parseDNSProbeArgs(args []string) (dnsProbeOptions, error) {
 			o.tcp = true
 		case a == "--udp":
 			o.tcp = false
+		case a == "--rtt":
+			o.rtt = true
 		case a == "--server" || strings.HasPrefix(a, "--server="):
 			v, err := val()
 			if err != nil {
@@ -309,7 +312,11 @@ func runDNSProbeCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "dnsprobe: %v\n", err)
 		return 2
 	}
+	start := time.Now()
 	answers, err := probeDNS(o)
+	if o.rtt {
+		fmt.Fprintf(os.Stderr, "rtt_ms=%d\n", time.Since(start).Milliseconds())
+	}
 	if err != nil {
 		return 1
 	}
