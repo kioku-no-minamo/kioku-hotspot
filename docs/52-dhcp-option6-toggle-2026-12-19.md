@@ -33,6 +33,7 @@
 ## 2. 结论（诚实）
 
 - **DHCP option6 仍未验证**：三次尝试（快速 stop/re-enable、daemon 暂停 14s + AP 关 ~22s、native 下 `ipconfig /renew`）后，PC 的 **DHCP 租约 `Lease Obtained` 始终是 17:29:57**（只更新了 Expires）→ **PC 根本没重新走 DHCP**，所以 DNS 一直显示旧租约的 192.168.1.1/223.5.5.5；这既不能证明切换成功，也不能否定（Android DHCP 服务器是否已发新 option6 未知）。
+- 旁证（只读）：`dumpsys tethering` 20:26:07（第 2 次 toggle 重开热点）显示 `SET DNS forwarders: network=100 dnsServers=[218.104.78.2, 58.242.2.2, 2408:...]` → 重开后 TetheringManager 的 **DNS forwarder 是蜂窝 DNS（native）**；`defaultIPv4DNS: [8.8.4.4, 8.8.8.8]`；`ndc tether dns list` 仅返回操作成功（空）；`/data/misc/dhcp/dnsmasq.leases` 0 字节。即系统 tether 上游已是 native，但 **DHCP option6 实际发给客户端的值仍无法从 PC 旧租约确认**。
 - 本次 toggle 造成 **VPN health 抖动、force_fb/代理重启增多**（`restarts_1h` 21、`alert=1`），已恢复 normal 配置；不建议在活跃使用期反复做该操作。
 - 19:46:07、19:53:21/24 又出现**自然 S-hang**（context 均 `state=S wchan=wait_woken`；19:53:24 再触发 force_fb→223.5.5.5 120s，19:55:45 TTL 回主）→ 到 20:00 `dns_restarts_today=68 / 1h=27 / dns_alert=1`，**既有 toggle/测试重启、也有自然 S-hang**，不能全归因于测试；每 1h 滑窗自动回落。
 - 之前 1.85 的“需热点 toggle”仍是未验证方向；本轮只确认“快速 softap stop/re-enable”不足以让 PC 重新取 DNS。
