@@ -429,3 +429,19 @@ audit 对 netctl 自有链逐字比较。预期形状基于 xtables 1.8 源码�
 - 设备未做真白名单/门户/踢人（会断 PC） → 仅离线 mock 覆盖（test_clients 106/0；ownership 55/0；features 46/0；netctl 125/0）；WSL Ubuntu 同 test_clients 106/0（修了 fake iw 缺 `chmod +x`：Linux dash 不会像 MSYS 自动走 shebang）。
 - `diy.sh` 未改（仅 docs §7 分阶段方案）；`clients.sh` 保留 legacy 直写 fallback（`AH_CLIENTS_LEGACY=1`），smoke 单写入者表仍未含 clients（由 ownership 门禁约束 legacy 区块）；**真机白名单语义仍待演练**。
 
+
+---
+
+## 10. 1.95 真机补测：pause/unpause 实际链 + audit（PC 安全）
+
+2026-12-19 21:34，正常 1.94 设备（`clients.json want=0`、audit in sync）用**假 MAC** `02:aa:bb:cc:dd:ee`（不是 PC）验证 pause 规则形状；PC 始终 ping/解析正常：
+
+- `sh tools/clients.sh pause 02:aa:bb:cc:dd:ee`：
+  - `clients.json`：`want=0, paused="02:aa:bb:cc:dd:ee", iface=wlan2, subnet=192.168.1.0/24`；
+  - `iptables -S AH_PAUSE`：`-A AH_PAUSE ! -d 192.168.1.0/24 -m mac --mac-source 02:aa:bb:cc:dd:ee -j DROP`；
+  - `FORWARD` 头部：`-A FORWARD -i wlan2 -j AH_PAUSE` → `-A FORWARD -j AHCTL_FWD` → `oem_fwd`；
+  - `netctl audit` = **in sync**（真实 iptables 形状与 audit 期望一致；无 v6 AH_PAUSE，符合旧语义）；
+  - PC ping 10.119.89.206 / 解析 1.1.1.1 正常（假 MAC 规则不影响 PC）。
+- `sh tools/clients.sh unpause 02:aa:bb:cc:dd:ee`：`AH_PAUSE` 清空、`FORWARD` 头部回到 `-j AHCTL_FWD`；`clients.json paused=""`；`netctl audit` in sync；PC 正常；`vpn=on`、`probe=ok`。
+
+→ pause 协议化在真机安全场景已实测通过；**白名单（`CLIENT_WHITELIST=1` 全放行表）/受限页面/踢人**真机演练仍会冒断 PC 风险，未做；`diy on/off` 仍未真机（`diy.sh off` 会触及 hostapd/`local_network`/`iw dev`，正常 force-mode 在线时不做）。

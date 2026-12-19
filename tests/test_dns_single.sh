@@ -258,6 +258,14 @@ eval "$(fn "$STAB" dns_failopen_switch)"
 eval "$(fn "$STAB" dns5353_stopped)"
 eval "$(fn "$STAB" dns_restart_claim)"
 eval "$(fn "$STAB" dns_watch_trigger)"
+# 1.95：dns_probe_failed 首次失败会调用 dns_probe_fail_context（只读上下文 helpers）。
+eval "$(fn "$ROOT/tools/state.sh" state_get)"
+for _ctxfn in dns_ctx_token dns_ctx_pid dns_ctx_proc_state dns_ctx_proc_wchan \
+              dns_ctx_proc_io dns_ctx_loadavg dns_ctx_memavail dns_ctx_dnslog_bytes \
+              dns_ctx_dnslog_tail dns_ctx_netjson dns_probe_fail_context \
+              dns_udp_recvq; do
+  eval "$(fn "$STAB" "$_ctxfn")"
+done
 PROC="$WORK/noproc"
 
 EV_LOG="$WORK/events.log"
@@ -302,6 +310,10 @@ has "$(cat "$EV_LOG")" "dns_probe_fail|one.one.one.one" "发 dns_probe_fail 事�
 has "$(cat "$EV_LOG")" "dns_probe_fallback|one.one.one.one" "发 dns_probe_fallback（dns_hint 诊断）事件"
 t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "0" "fail1 不发 dns_probe_restart 事件"
 t_eq "$(cat "$DNS_FORCE_FB" 2>/dev/null || true)" "" "fail1 不写 force_fb"
+# 1.95：首败后新增 dns_probe_fail_context（旧事件 detail 不变；缺失字段 "-"；仅首败写一次）。
+t_eq "$(grep -c '^dns_probe_fail_context|' "$EV_LOG")" "1" "1.95：首败写新事件 dns_probe_fail_context"
+has "$(grep '^dns_probe_fail_context|' "$EV_LOG" | head -n 1)" "dns_probe=fail dns_fails=1 state=- pid=7777 " "1.95：context 记录首败内存态 + pid/state 缺失为 -"
+has "$(grep '^dns_probe_fail_context|' "$EV_LOG" | head -n 1)" "dnslog=- dnslog_tail=- " "1.95：缺 dns.log → dnslog/dnslog_tail 均为 -"
 # 第 2 次连续失败（过冷却）：重启同主上游；fails=2 < DNS_FALLBACK_AFTER=3 → 不切 force_fb
 DNS_RESTART_PENDING=0
 dns_probe_failed 1002
@@ -311,6 +323,7 @@ has "$(cat "$EV_LOG")" "restart netmon dnsmasq (owner: netmon)" "失败日志明
 has "$(cat "$EV_LOG")" "dns_hint=1 (diagnostic only" "日志说明 hint 仅诊断、不再切顶层"
 t_eq "$(grep -c 'dns_probe_restart|' "$EV_LOG")" "1" "fail2 发 dns_probe_restart"
 t_eq "$(grep -c 'dns_probe_fail|' "$EV_LOG")" "1" "dns_probe_fail 只在首次失败发一次（不刷屏）"
+t_eq "$(grep -c '^dns_probe_fail_context|' "$EV_LOG")" "1" "1.95：dns_probe_fail_context 只在首次失败写一次"
 
 # 重启后宽限（1.80：grace 内任何失败都不计数/不 fallback/不重启；fails 不清零）
 DNS_GRACE_UNTIL=1007
@@ -545,6 +558,12 @@ has "$STAB_SRC" 'DNS_TETHER_SCAN' "tether 检测：pgrep 可用且无匹配时�
 has "$STAB_SRC" 'timeout 15 sh "$MODDIR/tools/dhcpdns.sh" ensure' "tether guard 调 dhcpdns ensure（先写 DHCP DNS 再停）"
 has "$STAB_SRC" '[ "${NETMON:-1}" = "1" ] && [ "${NETMON_DNS:-1}" = "1" ]' "tether guard 仅在 NETMON_DNS=1 时生效（关闭代理不碰 tether）"
 has "$STAB_SRC" '[ ! -f /data/local/tmp/ah_dhcpdns.native ]' "tether guard 在 native DNS 模式（抑制文件）下跳过"
+has "$STAB_SRC" 'dns_probe_fail_context()' "1.95：首次探针失败只读上下文函数"
+has "$STAB_SRC" 'event dns_probe_fail_context "$_detail"' "1.95：写新事件 dns_probe_fail_context"
+has "$STAB_SRC" 'log "⚠ dns_probe_fail: ctx $_detail"' "1.95：写一行 ctx 日志（与 event 同串）"
+has "$STAB_SRC" 'recvq=$_q wchan=$_wchan ' "1.95：context 含 recvq（0 为有效读数）/wchan"
+has "$STAB_SRC" 'dnslog=$_dlg dnslog_tail=$_dtail ' "1.95：context 含 dnslog 大小/末尾 dnslog_tail"
+has "$STAB_SRC" '[ "$DNS_PROBE_FAILS" = 1 ] && event dns_probe_fail "$DNS_PROBE_NAME"' "1.95：旧 dns_probe_fail 事件/detail 仍原样"
 has "$STAB_SRC" 'dns.watch_go' "1.84：shell 看门狗读 Go 心跳文件（ah_net/dns.watch_go）"
 has "$STAB_SRC" 'if [ "$hb" -gt 0 ]' "1.84：心跳新鲜时 shell 看门狗退避（只 sleep）"
 has "$STAB_SRC" 'i=0; hi=0' "1.84：退避时重置节奏，Go 消失后 shell 立即接管"
@@ -565,6 +584,12 @@ has "$STAB_SRC" '--timeout 1s $tcpflag' "1.86：Go 探测传 timeout/tcp 标志"
 has "$STAB_SRC" 'out=$(timeout 2 "$DNS_DIG"' "1.86：dig 回落路径保留"
 has "$STAB_SRC" '[ "$DNS_PROBE_EVERY" -le 1 ] && _loop_sleep=1' "DNS 探针 1s 时健康拍也 1s 循环"
 has "$STAB_SRC" 'sleep_loop "$_loop_sleep"' "主循环使用 _loop_sleep"
+# 1.95（阶段 2f）：sleep_loop Go wakewait 优先 + 旧 0.25s 循环回落
+has "$STAB_SRC" 'wakewait_go()' "sleep_loop 有 wakewait_go 助手"
+has "$STAB_SRC" 'wakewait --wake-file "$AH_STATE_DIR/wake"' "wakewait_go 传 --wake-file wake"
+has "$STAB_SRC" '--also-file "${CELL_CPU_REQ:-}"' "wakewait_go 传 --also-file CELL_CPU_REQ"
+has "$STAB_SRC" 'WAKEWAIT_GO:-1' "WAKEWAIT_GO 默认 1（可 =0 强制旧循环）"
+has "$STAB_SRC" 'if wakewait_go "$_s"; then return 0; fi' "sleep_loop Go 成功即 return（不重复等）"
 has "$NETMON_SRC" 'dns_wake()' "netmon 有 dns_wake 帮助函数"
 has "$NETMON_SRC" 'dns_wake   # 重启完成立刻唤醒 stabilityd 复探' "dns_start 成功后调 dns_wake"
 has "$NETMON_SRC" '$wd/wake.$$' "dns_wake 原子写 AH_STATE_DIR/wake"

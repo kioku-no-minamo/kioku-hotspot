@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +113,64 @@ func TestParseUDPRecvQ(t *testing.T) {
 		" 2: 0101A8C0:14E9 0:0 07 00000000:0000a000 0 0 0 0 0 0 0\n"
 	if got := parseUDPRecvQ(multi, 5353); got != 0xa000 {
 		t.Fatalf("multi = %d, want %d", got, 0xa000)
+	}
+}
+
+// 1.95：dnslog_tail 口径（与 stabilityd dns_ctx_dnslog_tail 一致）：最后 1–3 条非空 query/reply 行，
+// 空白压 "_"、"|" 连接；forwarded/cached/started 不收录；>160 字节只保留末尾（最新）160 字节。
+func TestDNSLogTailTokens(t *testing.T) {
+	data := "dnsmasq: started, version 2.93\n" +
+		"dnsmasq: query[A] first.example from 192.168.1.1\n" +
+		"dnsmasq: reply first.example is 1.1.1.1\n" +
+		"\n" +
+		"dnsmasq: forwarded second.example to 198.19.255.254\n" +
+		"dnsmasq: cached second.example is 2.2.2.2\n" +
+		"dnsmasq: query[A]\tsecond.example   from 192.168.1.1\n" +
+		"dnsmasq[42]: reply second.example is 2.2.2.2\n" +
+		"dnsmasq: query[AAAA] third.example from 192.168.1.1\r\n"
+	want := "dnsmasq:_query[A]_second.example_from_192.168.1.1|dnsmasq[42]:_reply_second.example_is_2.2.2.2|dnsmasq:_query[AAAA]_third.example_from_192.168.1.1"
+	if got := dnsLogTailTokens(data, dnsWatchLogTailLines, dnsWatchLogTailMax); got != want {
+		t.Fatalf("dnsLogTailTokens = %q want %q", got, want)
+	}
+	// 空 / 无 query/reply → ""（detail 经 dashIfEmpty 输出 "-"）。
+	for _, s := range []string{
+		"",
+		"dnsmasq: started\ndnsmasq: cached a.example is 1.2.3.4\n",
+		"dnsmasq: forwarded a.example to 198.19.255.254\n",
+	} {
+		if got := dnsLogTailTokens(s, dnsWatchLogTailLines, dnsWatchLogTailMax); got != "" {
+			t.Fatalf("no query/reply should yield empty, got %q for %q", got, s)
+		}
+	}
+	// 单条 query：不截断、不加 "|"；CRLF 的 \r 不进入 token。
+	if got := dnsLogTailTokens("dnsmasq: query[A] solo.example from 192.168.1.1\r\n", dnsWatchLogTailLines, dnsWatchLogTailMax); got != "dnsmasq:_query[A]_solo.example_from_192.168.1.1" {
+		t.Fatalf("single query tail = %q", got)
+	}
+	// 超过 160 字节：只保留末尾（最新）160 字节，仍为单 token。
+	a := strings.Repeat("a", 120)
+	b := strings.Repeat("b", 120)
+	long := "dnsmasq: query[A] " + a + ".example from 192.168.1.1\n" +
+		"dnsmasq: reply " + b + ".example is 1.2.3.4\n"
+	full := "dnsmasq:_query[A]_" + a + ".example_from_192.168.1.1|dnsmasq:_reply_" + b + ".example_is_1.2.3.4"
+	got := dnsLogTailTokens(long, dnsWatchLogTailLines, dnsWatchLogTailMax)
+	if len(full) <= dnsWatchLogTailMax {
+		t.Fatalf("long fixture len=%d should exceed %d", len(full), dnsWatchLogTailMax)
+	}
+	if len(got) != dnsWatchLogTailMax || got != full[len(full)-dnsWatchLogTailMax:] {
+		t.Fatalf("long tail len=%d got=%q want suffix %q", len(got), got, full[len(full)-dnsWatchLogTailMax:])
+	}
+	if strings.ContainsAny(got, " \t\r\n") {
+		t.Fatalf("truncated tail must stay a single token: %q", got)
+	}
+	// 读文件：缺失 → ""；存在 → 同口径。
+	dir := t.TempDir()
+	if got := readDNSLogTailFrom(filepath.Join(dir, "nope.log")); got != "" {
+		t.Fatalf("missing dns.log should yield empty, got %q", got)
+	}
+	p := filepath.Join(dir, "dns.log")
+	wfile(t, p, data)
+	if got := readDNSLogTailFrom(p); got != want {
+		t.Fatalf("readDNSLogTailFrom = %q want %q", got, want)
 	}
 }
 
@@ -255,6 +314,9 @@ func TestWatchT(t *testing.T) {
 		!strings.Contains(evs[1].Detail, "load1=- load5=- load15=- memavail=- dnslog=- dns_probe=-") {
 		t.Fatalf("missing-fields context = %q", evs[1].Detail)
 	}
+	if !strings.HasSuffix(evs[1].Detail, " dnslog_tail=-") {
+		t.Fatalf("dnslog_tail must be appended as the last field with '-' when dns.log is missing: %q", evs[1].Detail)
+	}
 
 	// 2s 内不重复。
 	w.step(rt, 1001)
@@ -363,7 +425,16 @@ func TestWatchContextCapture(t *testing.T) {
 	wfile(t, filepath.Join(procRoot, "4242", "io"), "rchar: 111\nwchar: 222\nsyscr: 3\nsyscw: 4\nread_bytes: 99\nwrite_bytes: 88\n")
 	wfile(t, filepath.Join(procRoot, "loadavg"), "9.10 8.20 7.30 2/1234 5678\n")
 	wfile(t, filepath.Join(procRoot, "meminfo"), "MemTotal: 8000000 kB\nMemFree: 100000 kB\nMemAvailable: 5123456 kB\n")
-	wfile(t, filepath.Join(netDir, "dns.log"), strings.Repeat("x", 1234))
+	// 1.95：dnslog_tail 取最后 3 条非空 query/reply 行（跳过 started/forwarded/cached；空白压 "_"、"|" 连接）。
+	dnsLog := "dnsmasq: started, version 2.93\n" +
+		"dnsmasq: query[A] one.one.one.one from 192.168.1.1\n" +
+		"dnsmasq: forwarded one.one.one.one to 198.19.255.254\n" +
+		"dnsmasq: reply one.one.one.one is 1.1.1.1\n" +
+		"dnsmasq: query[A]   a.example   from 192.168.1.1\n" +
+		"dnsmasq[999]: reply a.example is 1.2.3.4\n" +
+		"dnsmasq: cached a.example is 1.2.3.4\n" +
+		"dnsmasq: query[AAAA] b.example from 192.168.1.1\n"
+	wfile(t, filepath.Join(netDir, "dns.log"), dnsLog)
 	wfile(t, filepath.Join(stateDir, "net.json"),
 		`{"v":1,"ts":1797664200,"dns_probe":"fail","dns_fails":"2","dns_up":"0","fail_open":"0","dns_failover":"1","vpn":"up","probe_ts":1797664199}`)
 	wfile(t, filepath.Join(procRoot, "net", "udp"),
@@ -387,9 +458,12 @@ func TestWatchContextCapture(t *testing.T) {
 	if b, err := os.ReadFile(cfg.watchRestart); err != nil || strings.TrimSpace(string(b)) != "5008" {
 		t.Fatalf("dns.watch_restart = %q err=%v want 5008", string(b), err)
 	}
-	wantDetail := "pid=4242 state=S wchan=ep_poll rchar=111 wchar=222 syscr=3 syscw=4 " +
-		"load1=9.10 load5=8.20 load15=7.30 memavail=5123456 dnslog=1234 " +
-		"dns_probe=fail dns_fails=2 dns_up=0 fail_open=0 dns_failover=1 vpn=up probe_ts=1797664199"
+	// 1.95：既有字段/顺序不变，dnslog_tail 追加在末尾（与 stabilityd dns_probe_fail_context 同口径）。
+	wantTail := "dnsmasq:_query[A]_a.example_from_192.168.1.1|dnsmasq[999]:_reply_a.example_is_1.2.3.4|dnsmasq:_query[AAAA]_b.example_from_192.168.1.1"
+	wantDetail := fmt.Sprintf("pid=4242 state=S wchan=ep_poll rchar=111 wchar=222 syscr=3 syscw=4 "+
+		"load1=9.10 load5=8.20 load15=7.30 memavail=5123456 dnslog=%d "+
+		"dns_probe=fail dns_fails=2 dns_up=0 fail_open=0 dns_failover=1 vpn=up probe_ts=1797664199 dnslog_tail=%s",
+		len(dnsLog), wantTail)
 	wantLogs := []string{
 		"⚠ dnsstop-watch: 5353 pid=4242 recvq=512B/4checks (S-hang?) → netmon dns restart (independent of main-loop probes)",
 		"⚠ dnsstop-watch: ctx " + wantDetail,
@@ -439,7 +513,7 @@ func TestWatchContextMissingAndPartial(t *testing.T) {
 	}
 	wantDetail := "pid=4242 state=T wchan=- rchar=- wchar=55 syscr=- syscw=- " +
 		"load1=- load5=- load15=- memavail=- dnslog=- " +
-		"dns_probe=- dns_fails=- dns_up=- fail_open=- dns_failover=- vpn=- probe_ts=-"
+		"dns_probe=- dns_fails=- dns_up=- fail_open=- dns_failover=- vpn=- probe_ts=- dnslog_tail=-"
 	if len(logs) != 2 || !strings.Contains(logs[0], "dnsstop-watch: 5353 pid=4242 state=T → netmon dns restart") ||
 		logs[1] != "⚠ dnsstop-watch: ctx "+wantDetail {
 		t.Fatalf("T logs = %v", logs)

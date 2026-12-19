@@ -115,6 +115,10 @@ rm -f /data/local/tmp/auto_hotspot.suspend \
 # 1.88：上游 DNS RTT 采样（主/备，30s 一行，写 ah_net/dns-rtt.tsv；用于与 S-hang 事件对齐，见 docs/40 §5）
 [ -f "$MODDIR/tools/dns-rtt.sh" ] && sh "$MODDIR/tools/dns-rtt.sh" start 30 >/dev/null 2>&1 &
 
+# 1.95：直连主上游 RTT 采样（绕过 5353 缓存，223 对照，30s 一行，写 ah_net/dns-rtt-direct.tsv；
+# 与 dns-rtt 并行，量化“上游慢查询率”，见 docs/58）。同样后台启动，不阻塞 boot。
+[ -f "$MODDIR/tools/dns-rtt-direct.sh" ] && sh "$MODDIR/tools/dns-rtt-direct.sh" start 30 >/dev/null 2>&1 &
+
 # 唯一监督层：service.sh 直接把 PID 交给 supervisor（exec 不换 PID）。
 # supervisor 负责 daemon/tunshare/stabilityd/netwatch/connlog/proxy_keepalive/cpuwatch
 # 的启动、wait 回收、退避重启、TERM→KILL；这里不再有 daemon 轮询或额外 guard 层。

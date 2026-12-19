@@ -768,7 +768,7 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|vpnprobe|vpnstate|pathprobe|vipprobe|stop]")
+	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
 	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
 	fmt.Fprintln(w, "  dnsprobe   one A query to 5353 (UDP/TCP) for stabilityd probe; prints A records")
@@ -776,6 +776,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vpnstate   VPN health state machine after HTTP probe (FAILS/OKS/EDGE_OKS) for stabilityd; prints health_state=/fails=/oks= KV")
 	fmt.Fprintln(w, "  pathprobe  client-view path probe (ip rule/neigh/route) for stabilityd; prints path_ok=/client_path=/client_src=/path_why= KV")
 	fmt.Fprintln(w, "  vipprobe   VIP DNAT rule + target ping probe for stabilityd; prints vip_ok=/vip_target=/vip_why= KV")
+	fmt.Fprintln(w, "  wakewait   wait for wake file (or --also-file) via inotify/poll; prints woke=/reason= KV, never deletes the file")
 	fmt.Fprintln(w, "  --check    verify netlink socket + netctl path, then exit 0/1")
 	fmt.Fprintln(w, "  --version  print version")
 	fmt.Fprintln(w, "  stop       stop the instance recorded in NETWATCH_PID")
@@ -952,6 +953,9 @@ func realMain(args []string) int {
 		case "vipprobe":
 			// 1.93（阶段 2d）：VIP 探针执行/判定；stabilityd probe_vip 优先用它，失败回落旧 shell 逻辑。
 			return runVIPProbeCLI(args[1:])
+		case "wakewait":
+			// 1.95（阶段 2f）：等 wake / --also-file 出现（inotify 优先，轮询降级）；stabilityd sleep_loop 接入后替代 0.25s 切片。
+			return runWakeWaitCLI(args[1:])
 		case "stop":
 			return runStop()
 		case "--help", "-h", "help":

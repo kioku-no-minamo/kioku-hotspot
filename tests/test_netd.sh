@@ -32,6 +32,7 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/pathprobe.go src/ahnetd/pathprobe_test.go \
          src/ahnetd/vipprobe.go src/ahnetd/vipprobe_test.go \
          src/ahnetd/vpnstate.go src/ahnetd/vpnstate_test.go \
+         src/ahnetd/wakewait.go src/ahnetd/wakewait_test.go \
          tools/build-netd.sh tools/netwatch.sh bin/ah-netd; do
   t_file "$ROOT/$f" "$f 存在"
 done
@@ -41,7 +42,7 @@ SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/dnswatch_other.go" \
           "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" \
           "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" \
-          "$ROOT/src/ahnetd/vpnstate.go" 2>/dev/null)
+          "$ROOT/src/ahnetd/vpnstate.go" "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null)
 
 t_contains "NETLINK_ROUTE" "$SRC" "使用 NETLINK_ROUTE"
 t_contains "rtmgrpLink" "$SRC" "订阅 RTMGRP_LINK"
@@ -103,6 +104,12 @@ t_contains "dnsWatchSHangBurstCount" "$SRC" "1.87：突发计数常量"
 t_contains "dnsWatchSHangBurstCount  = 2" "$SRC" "1.89：突发阈值下调 2 次/5min（docs/42 strict-order lab）"
 t_contains "dnsWatchConfigActive" "$SRC" "1.91：Go 看门狗实时 config gate（NETMON_DNS=0 不触发）"
 t_contains 'if dnsWatchConfigActive(cfg.configPath, cfg.netmonDNS)' "$SRC" "1.91：每次 tick 重读 config 的 NETMON/NETMON_DNS"
+t_contains "dns_watch_context" "$SRC" "1.92：dnswatch 触发写 dns_watch_context 事件"
+t_contains "dnslog_tail=" "$SRC" "1.95：dns_watch_context 在既有字段末尾追加 dnslog_tail="
+t_contains "readDNSLogTailFrom" "$SRC" "1.95：dnslog_tail 只读读取 helper（空/缺文件 → -）"
+t_contains "dnsLogTailTokens" "$SRC" "1.95：dnslog_tail 压缩/截断 helper（最后 3 条 / 160 字节）"
+t_contains "dnsWatchLogTailLines" "$SRC" "1.95：dnslog_tail 最多 3 条常量"
+t_contains "dnsWatchLogTailMax" "$SRC" "1.95：dnslog_tail 160 字节上限常量"
 t_contains 'case "decide":' "$SRC" "1.85：ah-netd decide 子命令（决策表入 Go，阶段 2a）"
 t_contains "runDecideCLI" "$SRC" "决策表 CLI 入口"
 t_contains '"fail_open=%d' "$SRC" "Go 决策表输出 fail_open（与 decide.sh 同格式）"
@@ -130,11 +137,16 @@ t_contains "runVPNStateCLI" "$SRC" "VPN 状态机 CLI 入口"
 t_contains "health_state=%s" "$SRC" "Go VPN 状态机输出 health_state（3 行 KV）"
 t_contains "vpnStateTransition" "$SRC" "VPN 健康状态纯转移函数"
 t_contains "vpnstate   VPN health state machine" "$SRC" "usage 说明 vpnstate"
+t_contains 'case "wakewait":' "$SRC" "1.95：ah-netd wakewait 子命令（wake 等待入 Go，阶段 2f）"
+t_contains "runWakeWaitCLI" "$SRC" "wake 等待 CLI 入口"
+t_contains "woke=%d" "$SRC" "Go wakewait 输出 woke KV"
+t_contains "wakewait   wait for wake file" "$SRC" "usage 说明 wakewait"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
               "$ROOT/src/ahnetd/proc_linux.go" "$ROOT/src/ahnetd/dnswatch.go" \
-              "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/vpnstate.go" 2>/dev/null | sed 's#//.*$##')
+              "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/vpnstate.go" \
+              "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null | sed 's#//.*$##')
 for pat in iptables ip6tables "ip rule add" "ip route replace" "ip route add" "ip route del"; do
   t_not_contains "$pat" "$GOCODE" "ah-netd 不直接写内核策略（无 '$pat'）"
 done

@@ -23,6 +23,9 @@
 // 不改 dns_stopped_watch 既有 detail，也不改 T 立即、claim 去重、S-hang 突发 force_fb 与 gating 逻辑；
 // 任何上下文读取失败只回退为 "-"（/proc/<pid>/io、wchan 在设备上可能不可读）。
 //
+// 1.95（docs/57）：dns_watch_context 在既有字段末尾追加 dnslog_tail（dns.log 末尾 1–3 条 query/reply 行，
+// 空白压 "_"、行间 "|"、单 token；空/缺文件 "-"）；旧字段/顺序与 dns_stopped_watch detail 不变。
+//
 // 测试：dnswatch_test.go 用 fake /proc、fake netDir 与注入的 now/spawn/ensure，不碰设备。
 // 设备验证由 lead 做（/proc/net/udp rx_queue 与 ss Recv-Q 的一致性已按设备实测格式：
 //
@@ -57,6 +60,10 @@ const (
 	dnsWatchSHangBurstWindow = 300
 	dnsWatchSHangBurstCount  = 2
 	dnsWatchFallbackTTL      = 120
+	// 1.95：dns_watch_context 的 dnslog_tail（最后 1–3 条非空 query/reply 行；空白压 "_"、"|" 连接；
+	// 合并后超过 160 字节只留末尾，保留最新查询/回复）。
+	dnsWatchLogTailLines     = 3
+	dnsWatchLogTailMax       = 160
 	dnsWatchTetherLogMessage = "⚠ dnsstop-watch: system dns_tether reappeared → dhcpdns ensure (write DHCP DNS then stop)"
 )
 
@@ -343,6 +350,60 @@ func fileSizeBytesString(path string) (string, bool) {
 		return "", false
 	}
 	return strconv.FormatInt(st.Size(), 10), true
+}
+
+// isDNSLogQueryOrReply 判断 dnsmasq 日志是否为 query/reply 行（dnsmasq: 与 dnsmasq[pid]: 均可）。
+// dnslog_tail 只收 query[...] 与 reply ...；forwarded/cached/started 等行不进入上下文。
+func isDNSLogQueryOrReply(line string) bool {
+	return strings.Contains(line, "query[") || strings.Contains(line, "reply ")
+}
+
+// dnsLogTailTokens 把 dns.log 内容压成单 token（1.95，与 stabilityd dns_ctx_dnslog_tail 同口径）：
+//   - 取最后 maxLines 条非空 query/reply 行（按日志时间顺序）；
+//   - 每条空白压成 "_"；行间用 "|" 连接（无空格）；
+//   - 合并后超过 maxBytes 字节时只保留末尾（最新）maxBytes 字节。
+//
+// 无匹配返回 ""（调用方经 dashIfEmpty 输出 "-"）。
+func dnsLogTailTokens(data string, maxLines, maxBytes int) string {
+	if maxLines <= 0 {
+		return ""
+	}
+	lines := strings.Split(data, "\n")
+	picked := make([]string, 0, maxLines)
+	for i := len(lines) - 1; i >= 0 && len(picked) < maxLines; i-- {
+		raw := strings.TrimSpace(lines[i])
+		if raw == "" || !isDNSLogQueryOrReply(raw) {
+			continue
+		}
+		tok := strings.Join(strings.Fields(raw), "_")
+		if tok != "" {
+			picked = append(picked, tok)
+		}
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	// picked 是倒序（最新在前）；翻回日志顺序。
+	for i, j := 0, len(picked)-1; i < j; i, j = i+1, j-1 {
+		picked[i], picked[j] = picked[j], picked[i]
+	}
+	tail := strings.Join(picked, "|")
+	if maxBytes > 0 && len(tail) > maxBytes {
+		tail = tail[len(tail)-maxBytes:]
+	}
+	return tail
+}
+
+// readDNSLogTailFrom 读 netDir/dns.log 末尾 query/reply 行；缺失/空/无匹配返回 ""。
+func readDNSLogTailFrom(path string) string {
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return dnsLogTailTokens(string(b), dnsWatchLogTailLines, dnsWatchLogTailMax)
 }
 
 // dnsWatchNetContextKeys 是上下文从 stateDir/net.json 读取的字段（schema 见 conf/schema/net.schema）。
@@ -683,6 +744,7 @@ type dnsWatchContext struct {
 	load15      string
 	memavail    string // /proc/meminfo MemAvailable，单位 kB
 	dnslog      string // netDir/dns.log 文件大小，单位字节
+	dnslogTail  string // 1.95：netDir/dns.log 末尾 1–3 条 query/reply 行（压缩单 token）
 	dnsProbe    string // stateDir/net.json 的 dns_probe
 	dnsFails    string
 	dnsUp       string
@@ -714,6 +776,8 @@ func (c dnsWatchContext) detail() string {
 		"dns_failover=" + dashIfEmpty(c.dnsFailover),
 		"vpn=" + dashIfEmpty(c.vpn),
 		"probe_ts=" + dashIfEmpty(c.probeTS),
+		// 1.95：新字段必须追加在末尾；既有字段/顺序不变（旧解析器按前缀/空格切仍兼容）。
+		"dnslog_tail=" + dashIfEmpty(c.dnslogTail),
 	}
 	return strings.Join(parts, " ")
 }
@@ -740,9 +804,11 @@ func (w *dnsWatch) captureContext(pid int) dnsWatchContext {
 		c.memavail = m
 	}
 	if w.cfg.netDir != "" {
-		if sz, ok := fileSizeBytesString(filepath.Join(w.cfg.netDir, "dns.log")); ok {
+		dnsLogPath := filepath.Join(w.cfg.netDir, "dns.log")
+		if sz, ok := fileSizeBytesString(dnsLogPath); ok {
 			c.dnslog = sz
 		}
+		c.dnslogTail = readDNSLogTailFrom(dnsLogPath)
 	}
 	net := readNetWatchContextFrom(w.cfg.stateDir)
 	c.dnsProbe = net["dns_probe"]
@@ -766,6 +832,7 @@ func (w *dnsWatch) trigger(rt *dnsWatchRuntime, now int64, reason string) {
 	}
 	pid := readDNSWatchPID(w.cfg.netDir)
 	// 1.92：重启前抓上下文（/proc/<pid>/stat+wchan+io、loadavg、MemAvailable、dns.log 大小、net.json）。
+	// 1.95：末尾追加 dnslog_tail（dns.log 最后 query/reply 行）。
 	// 只读；失败字段为 "-"；不改变下面的触发/升级/重启顺序。
 	ctx := w.captureContext(pid)
 	w.writeWatchRest(now)

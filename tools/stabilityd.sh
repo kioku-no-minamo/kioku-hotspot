@@ -653,6 +653,190 @@ dns5353_stopped() {
   return 1
 }
 
+# ---------------- 1.95：首次 DNS 探针失败上下文（只读取证；缺失/失败一律 "-"） ----------------
+# dns_probe_failed 在 DNS_PROBE_FAILS=1（首次计数失败、事件 dns_probe_fail 之后）调用
+# dns_probe_fail_context：记录 recvq（保留 0，用于区分 Recv-Q=0 静默挂死样本）、/proc 进程态/io/
+# loadavg/MemAvailable、dns.log 大小与末尾 query/reply 行、上次 net.json 快照。全部只读、无网络、
+# 不写配置；任何读取失败只回退为 "-"。不参与重启阈值 / 2-strike / 冷却 / force_fb 判定。
+
+# 把任意值压成单个 token（空白→"_"；空→"-"），保证事件/日志单行且空格分隔 key=value 可解析。
+dns_ctx_token() {
+  local _s
+  _s=$(printf '%s' "${1:-}" | tr -s ' \t\r\n' '_' | sed 's/^_*//; s/_*$//')
+  [ -n "$_s" ] || _s=-
+  printf '%s' "$_s"
+}
+
+# $NETMON_DIR/dns.pid：缺失/非数字/0 → "-"。
+dns_ctx_pid() {
+  local _p=""
+  if [ -n "${NETMON_DIR:-}" ]; then
+    _p=$(cat "$NETMON_DIR/dns.pid" 2>/dev/null | tr -d ' \t\r\n')
+  fi
+  case "$_p" in ''|0|*[!0-9]*) _p=- ;; esac
+  printf '%s' "$_p"
+}
+
+# /proc/<pid>/stat 第 3 字段（comm 可能含空格，按最后一个 ") " 切）；读不到/非单字母 → "-"。
+dns_ctx_proc_state() {
+  local _p="${1:--}" _s="" _proc="${PROC:-/proc}"
+  case "$_p" in ''|*[!0-9]*) printf '%s' "-"; return 0 ;; esac
+  if [ -r "$_proc/$_p/stat" ]; then
+    _s=$(awk '{ s=$0; sub(/^.*\) /, "", s); split(s, a, " "); print a[1] }' "$_proc/$_p/stat" 2>/dev/null)
+  fi
+  case "$_s" in [A-Za-z]) ;; *) _s=- ;; esac
+  printf '%s' "$_s"
+}
+
+# /proc/<pid>/wchan：保留 "0"（抓取瞬间在跑）；缺失/空 → "-"。
+dns_ctx_proc_wchan() {
+  local _p="${1:--}" _w="" _proc="${PROC:-/proc}"
+  case "$_p" in ''|*[!0-9]*) printf '%s' "-"; return 0 ;; esac
+  if [ -r "$_proc/$_p/wchan" ]; then
+    _w=$(awk 'NF { print $1; exit }' "$_proc/$_p/wchan" 2>/dev/null)
+    _w=$(dns_ctx_token "$_w")
+  fi
+  [ -n "$_w" ] || _w=-
+  printf '%s' "$_w"
+}
+
+# /proc/<pid>/io：输出 "rchar wchar syscr syscw"（各十进制；缺/坏 → 对应 "-"；容忍部分缺失）。
+dns_ctx_proc_io() {
+  local _p="${1:--}" _proc="${PROC:-/proc}" _f _k="" _v="" _rchar=- _wchar=- _syscr=- _syscw=-
+  case "$_p" in ''|*[!0-9]*) printf '%s' "- - - -"; return 0 ;; esac
+  _f="$_proc/$_p/io"
+  if [ -r "$_f" ]; then
+    while IFS=: read -r _k _v || [ -n "${_k:-}" ]; do
+      _k=$(printf '%s' "$_k" | tr -d ' \t\r')
+      _v=$(printf '%s' "$_v" | tr -d ' \t\r\n')
+      case "$_v" in ''|*[!0-9]*) continue ;; esac
+      case "$_k" in
+        rchar) _rchar=$_v ;;
+        wchar) _wchar=$_v ;;
+        syscr) _syscr=$_v ;;
+        syscw) _syscw=$_v ;;
+      esac
+    done < "$_f" 2>/dev/null
+  fi
+  printf '%s %s %s %s' "$_rchar" "$_wchar" "$_syscr" "$_syscw"
+}
+
+# /proc/loadavg 前 3 个浮点数；缺失/格式坏 → 三个都 "-"（与 Go 上下文一致）。
+dns_ctx_loadavg() {
+  local _proc="${PROC:-/proc}" _f _a=- _b=- _c=- _x="" _y="" _z="" _rest=""
+  _f="$_proc/loadavg"
+  if [ -r "$_f" ]; then
+    read -r _x _y _z _rest < "$_f" 2>/dev/null || :
+    if [ -n "$_x" ] && [ -n "$_y" ] && [ -n "$_z" ]; then
+      case "$_x$_y$_z" in
+        *[!0-9.]*) ;;
+        *) _a=$_x; _b=$_y; _c=$_z ;;
+      esac
+    fi
+  fi
+  printf '%s %s %s' "$_a" "$_b" "$_c"
+}
+
+# /proc/meminfo 的 MemAvailable（kB）；缺行/坏 → "-"（不回落 MemFree）。
+dns_ctx_memavail() {
+  local _proc="${PROC:-/proc}" _f _v=""
+  _f="$_proc/meminfo"
+  if [ -r "$_f" ]; then
+    _v=$(awk '/^MemAvailable:/ { if ($2 ~ /^[0-9]+$/) { printf "%s", $2; exit } }' "$_f" 2>/dev/null)
+  fi
+  case "$_v" in ''|*[!0-9]*) _v=- ;; esac
+  printf '%s' "$_v"
+}
+
+# $NETMON_DIR/dns.log 字节数；缺失/目录/不可读 → "-"。
+dns_ctx_dnslog_bytes() {
+  local _f _n=""
+  if [ -n "${NETMON_DIR:-}" ]; then
+    _f="$NETMON_DIR/dns.log"
+    if [ -f "$_f" ] && [ -r "$_f" ]; then
+      _n=$(wc -c < "$_f" 2>/dev/null | tr -d ' \t\r\n')
+    fi
+  fi
+  case "$_n" in ''|*[!0-9]*) _n=- ;; esac
+  printf '%s' "$_n"
+}
+
+# dns.log 末尾 1–3 条非空 query/reply 行：空白压成 "_"，按日志顺序用 "|" 连接（单 token）；
+# 合并后超过 160 字节只保留末尾（最新）160 字节。缺失/空/无匹配 → "-"。
+# 与 Go dnswatch.go 的 dnsLogTailTokens 口径一致：只认 query[ / reply 行（不含 forwarded/cached）。
+dns_ctx_dnslog_tail() {
+  local _f _t="" _n=0
+  if [ -n "${NETMON_DIR:-}" ]; then
+    _f="$NETMON_DIR/dns.log"
+    if [ -f "$_f" ] && [ -r "$_f" ]; then
+      _t=$(awk '
+        /query\[|reply / {
+          s=$0
+          sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s)
+          if (s == "") next
+          gsub(/[ \t\r]+/, "_", s)
+          k++
+          if (k <= 3) a[k]=s
+          else { a[1]=a[2]; a[2]=a[3]; a[3]=s }
+        }
+        END {
+          m=k; if (m > 3) m=3
+          if (m == 0) exit
+          s=a[1]; for (i=2; i<=m; i++) s=s "|" a[i]
+          printf "%s", s
+        }
+      ' "$_f" 2>/dev/null)
+    fi
+  fi
+  if [ -n "$_t" ]; then
+    _n=$(printf '%s' "$_t" | wc -c | tr -d ' \t\r\n')
+    case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+    if [ "$_n" -gt 160 ]; then
+      _t=$(printf '%s' "$_t" | tail -c 160)
+    fi
+  fi
+  [ -n "$_t" ] || _t=-
+  printf '%s' "$_t"
+}
+
+# 读上一拍 state_write 的 $AH_STATE_DIR/net.json 一个字段（只读；缺失/坏 JSON/空 → "-"）。
+dns_ctx_netjson() {
+  local _v=""
+  if [ -n "${AH_STATE_DIR:-}" ] && command -v state_get >/dev/null 2>&1; then
+    _v=$(state_get "$AH_STATE_DIR/net.json" "${1:-}" 2>/dev/null)
+  fi
+  dns_ctx_token "$_v"
+}
+
+# 首次探针失败的只读上下文：抓取 + 一行日志 + 新事件 dns_probe_fail_context。
+# 固定 21 个字段（空格分隔 key=value，顺序固定）：
+#   dns_probe dns_fails state pid recvq wchan rchar wchar syscr syscw load1 load5 load15
+#   memavail dnslog dnslog_tail dns_up fail_open dns_failover vpn probe_ts
+# - dns_probe/dns_fails 是本次失败后的内存态（fail/1），不是 net.json 的旧值；
+# - net.json 的 dns_up/fail_open/dns_failover/vpn/probe_ts 是上一拍持久化快照（主循环本拍末尾才
+#   重写 net.json，dns_failover 等可能滞后一拍；probe_ts 可判断新鲜度）；
+# - recvq=0 是 dns_udp_recvq 的有效读数（Recv-Q=0 静默挂死样本），"-" 才表示读不到/无匹配。
+dns_probe_fail_context() {
+  local _pid _q _wchan _io _la _rchar _wchar _syscr _syscw _l1 _l5 _l15 _ma _dlg _dtail _detail
+  _pid=$(dns_ctx_pid)
+  _q=$(dns_udp_recvq 2>/dev/null | tr -d ' \t\r\n')
+  case "$_q" in ''|*[!0-9]*) _q=- ;; esac
+  _wchan=$(dns_ctx_proc_wchan "$_pid")
+  _io=$(dns_ctx_proc_io "$_pid")
+  set -- $_io
+  _rchar="${1:--}"; _wchar="${2:--}"; _syscr="${3:--}"; _syscw="${4:--}"
+  _la=$(dns_ctx_loadavg)
+  set -- $_la
+  _l1="${1:--}"; _l5="${2:--}"; _l15="${3:--}"
+  _ma=$(dns_ctx_memavail)
+  _dlg=$(dns_ctx_dnslog_bytes)
+  _dtail=$(dns_ctx_dnslog_tail)
+  _detail="dns_probe=$(dns_ctx_token "${DNS_PROBE_STATE:-}") dns_fails=$(dns_ctx_token "${DNS_PROBE_FAILS:-}") state=$(dns_ctx_proc_state "$_pid") pid=$_pid recvq=$_q wchan=$_wchan rchar=$_rchar wchar=$_wchar syscr=$_syscr syscw=$_syscw load1=$_l1 load5=$_l5 load15=$_l15 memavail=$_ma dnslog=$_dlg dnslog_tail=$_dtail dns_up=$(dns_ctx_netjson dns_up) fail_open=$(dns_ctx_netjson fail_open) dns_failover=$(dns_ctx_netjson dns_failover) vpn=$(dns_ctx_netjson vpn) probe_ts=$(dns_ctx_netjson probe_ts)"
+  log "⚠ dns_probe_fail: ctx $_detail"
+  event dns_probe_fail_context "$_detail"
+  return 0
+}
+
 # 一次"彻底失败"（UDP+TCP 都不对）的 DNS 探针结果：
 #   - x DNS_HINT_AFTER 次：置 dns_hint=1（decide → dns_failover=1，仅诊断/UI；不再切客户端 DNAT）
 #   - x DNS_RESTART_AFTER 次且过了冷却：置 DNS_RESTART_PENDING=1，由主循环在 net.json 写完后
@@ -678,6 +862,11 @@ dns_probe_failed() { # $1=now
   DNS_PROBE_FAILS=$((DNS_PROBE_FAILS + 1))
   DNS_PROBE_OKS=0
   [ "$DNS_PROBE_FAILS" = 1 ] && event dns_probe_fail "$DNS_PROBE_NAME"
+  # 1.95：仅首次计数失败（事件 dns_probe_fail 之后）抓只读上下文并写新事件 + 一行日志；
+  # 旧 dns_probe_fail detail 不变，下面 2-strike/冷却/force_fb/重启逻辑完全不动。
+  if [ "$DNS_PROBE_FAILS" = 1 ]; then
+    dns_probe_fail_context
+  fi
   if [ "$DNS_PROBE_FAILS" -ge "$DNS_HINT_AFTER" ] && [ "$DNS_PROBE_HINT" != 1 ]; then
     DNS_PROBE_HINT=1
     log "⚠ DNS probe failed x$DNS_PROBE_FAILS ($ALIAS:5353 no correct answer) → dns_hint=1 (diagnostic only; client DNS stays on 5353, upstream failover handles it)"
@@ -966,9 +1155,39 @@ probe_vip() {
 # wake 文件出现则提前醒来。wake 由下一轮开头消费（rm -f）并立即重跑 DNS/路径探针 + reconcile
 # （VPN 探针最多推迟 2s，见主循环开头）；不在 sleep 里删，避免文件在探针前被删掉后又立刻被写→忙等。
 # 0.25s 片让「netmon 重启完成 → wake → 复探」最多再等 0.25s（≤5s 恢复的一环）。
+# 1.95（阶段 2f）：Go `ah-netd wakewait` 优先（inotify 等 wake/CELL_CPU_REQ；超时=原切片时长）；
+# 不可用/坏 KV/非 0（含旧 bin exit 2、timeout 124）→ 回落下面原 0.25s 循环。rc=0 即本次等待完成。
+wakewait_go() {
+  local _out _rc _k _v _woke _reason
+  _out=$(timeout 10 "$MODDIR/bin/ah-netd" wakewait --wake-file "$AH_STATE_DIR/wake" \
+    --also-file "${CELL_CPU_REQ:-}" --timeout "$1" --poll-ms 250 2>/dev/null); _rc=$?
+  [ "$_rc" -eq 0 ] || return 1
+  _woke=""; _reason=""
+  while IFS='=' read -r _k _v; do
+    case "$_k" in
+      woke) _woke=$_v ;;
+      reason) _reason=$_v ;;
+    esac
+  done <<EOF
+$_out
+EOF
+  case "${_woke:-}" in 0|1) ;; *) return 1 ;; esac
+  case "${_reason:-}" in exists|inotify|poll|also|timeout) ;; *) return 1 ;; esac
+  if [ "$_woke" = 0 ] && [ "$_reason" != timeout ]; then return 1; fi
+  if [ "$_woke" = 1 ] && [ "$_reason" = timeout ]; then return 1; fi
+  WAKE_GO_WOKE=$_woke
+  WAKE_GO_REASON=$_reason
+  return 0
+}
+
 sleep_loop() {
   local _s="${1:-1}" _n=0 _max
   case "$_s" in ''|*[!0-9]*) _s=1 ;; esac
+  # 1.95（阶段 2f）：Go 优先（inotify 等 wake/CELL_CPU_REQ；超时=原切片时长）。
+  # WAKEWAIT_GO=0 / 无 ah-netd / helper 未定义 / 非 0 / 坏 KV → 回落下面原 0.25s 循环。
+  if [ "${WAKEWAIT_GO:-1}" = 1 ] && [ -x "$MODDIR/bin/ah-netd" ] && command -v wakewait_go >/dev/null 2>&1; then
+    if wakewait_go "$_s"; then return 0; fi
+  fi
   _max=$((_s * 4))
   while [ "$_n" -lt "$_max" ]; do
     [ -f "$CELL_CPU_REQ" ] && return 0
