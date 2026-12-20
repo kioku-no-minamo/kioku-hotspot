@@ -1288,6 +1288,139 @@ EOF
   return 0
 }
 
+# 1.99（Go 阶段 3b）：daemon 优先级/动作纯决策 helper（ah-netd daphase）。
+# 输入（18 个）：airplane_on airplane_guard airplane_off_hotspot airplane_off_wifi airplane_off_bt
+#   airplane_off_data airplane_restore airplane_restore_hotspot ap_state ap_owner ap_wifi ap_bt ap_data
+#   force suspend battery_status owned hotspot_on。
+# 成功：只写 DAPHASE_GO_PHASE / DAPHASE_GO_DO_* 并返回 0；参数/退出码/坏 KV/与输入不自洽 → 返回 1，
+# 调用方回落旧 shell（airplane_guard / force / suspend 原文保留）。纯决策；不发日志/不调动作/不碰文件。
+# 输出固定 16 行（顺序固定，严格校验）：phase + 15 个 do_*（0|1）。实际旧顺序 = airplane > force > suspend > normal。
+daphase_go() {
+  local a_on="$1" a_guard="$2" a_offh="$3" a_offw="$4" a_offb="$5" a_offd="$6" a_rest="$7" a_resth="$8"
+  local ap="$9" ap_owner="${10}" ap_w="${11}" ap_b="${12}" ap_d="${13}" fo="${14}" su="${15}" bat="${16}" owned="${17}" hs="${18}"
+  local out rc line k v ek p="" c_air="" c_susp="" c_snap="" c_dis="" c_man="" c_rw="" c_rb="" c_rd=""
+  local c_rst="" c_rstd="" c_row="" c_rob="" c_rod="" c_rh="" c_rha="" n=0
+  case "$a_on" in 0|1) ;; *) return 1 ;; esac
+  case "$a_guard" in 0|1) ;; *) return 1 ;; esac
+  case "$a_offh" in 0|1) ;; *) return 1 ;; esac
+  case "$a_offw" in 0|1) ;; *) return 1 ;; esac
+  case "$a_offb" in 0|1) ;; *) return 1 ;; esac
+  case "$a_offd" in 0|1) ;; *) return 1 ;; esac
+  case "$a_rest" in 0|1) ;; *) return 1 ;; esac
+  case "$a_resth" in 0|1) ;; *) return 1 ;; esac
+  case "$ap" in 0|1) ;; *) return 1 ;; esac
+  case "$ap_owner" in off|manual|ours) ;; *) return 1 ;; esac
+  case "$ap_w" in 0|1) ;; *) return 1 ;; esac
+  case "$ap_b" in 0|1) ;; *) return 1 ;; esac
+  case "$ap_d" in 0|1) ;; *) return 1 ;; esac
+  case "$fo" in 0|1) ;; *) return 1 ;; esac
+  case "$su" in 0|1) ;; *) return 1 ;; esac
+  case "$bat" in discharging|charging|full|not-charging|unknown) ;; *) return 1 ;; esac
+  case "$owned" in 0|1) ;; *) return 1 ;; esac
+  case "$hs" in 0|1) ;; *) return 1 ;; esac
+  out=$(timeout 10 "${MODDIR:-}/bin/ah-netd" daphase \
+    --airplane-on "$a_on" --airplane-guard "$a_guard" --airplane-off-hotspot "$a_offh" \
+    --airplane-off-wifi "$a_offw" --airplane-off-bt "$a_offb" --airplane-off-data "$a_offd" \
+    --airplane-restore "$a_rest" --airplane-restore-hotspot "$a_resth" \
+    --ap-state "$ap" --ap-owner "$ap_owner" --ap-wifi "$ap_w" --ap-bt "$ap_b" --ap-data "$ap_d" \
+    --force "$fo" --suspend "$su" --battery-status "$bat" --owned "$owned" --hotspot-on "$hs" 2>/dev/null); rc=$?
+  case "$rc" in 0) ;; 126|127) return 1 ;; *) return 1 ;; esac
+  set -- phase do_clear_air do_clear_suspend do_snapshot do_disable_hotspot do_air_manual \
+    do_radio_off_wifi do_radio_off_bt do_radio_off_data do_restore do_restore_disabled \
+    do_radio_on_wifi do_radio_on_bt do_radio_on_data do_restore_hotspot do_restore_hotspot_already
+  while IFS= read -r line; do
+    [ -n "$line" ] || return 1
+    [ "$#" -gt 0 ] || return 1
+    ek=$1; shift
+    k=${line%%=*}; v=${line#*=}
+    [ "$k" = "$ek" ] || return 1
+    n=$((n + 1))
+    case "$k" in
+      phase) p=$v ;;
+      do_clear_air) c_air=$v ;;
+      do_clear_suspend) c_susp=$v ;;
+      do_snapshot) c_snap=$v ;;
+      do_disable_hotspot) c_dis=$v ;;
+      do_air_manual) c_man=$v ;;
+      do_radio_off_wifi) c_rw=$v ;;
+      do_radio_off_bt) c_rb=$v ;;
+      do_radio_off_data) c_rd=$v ;;
+      do_restore) c_rst=$v ;;
+      do_restore_disabled) c_rstd=$v ;;
+      do_radio_on_wifi) c_row=$v ;;
+      do_radio_on_bt) c_rob=$v ;;
+      do_radio_on_data) c_rod=$v ;;
+      do_restore_hotspot) c_rh=$v ;;
+      do_restore_hotspot_already) c_rha=$v ;;
+    esac
+  done <<EOF
+$out
+EOF
+  [ "$#" = 0 ] && [ "$n" = 16 ] || return 1
+  case "$p" in airplane|force|suspend_hold|normal) ;; *) return 1 ;; esac
+  for v in "$c_air" "$c_susp" "$c_snap" "$c_dis" "$c_man" "$c_rw" "$c_rb" "$c_rd" \
+           "$c_rst" "$c_rstd" "$c_row" "$c_rob" "$c_rod" "$c_rh" "$c_rha"; do
+    case "$v" in 0|1) ;; *) return 1 ;; esac
+  done
+  # 与输入自洽（逐项对齐旧分支；任何不一致都回落旧块）
+  local exp_phase exp_air exp_susp exp_snap exp_dis exp_man exp_rw exp_rb exp_rd
+  local exp_rst exp_rstd exp_row exp_rob exp_rod exp_rh exp_rha
+  if [ "$a_guard" = 1 ] && [ "$a_on" = 1 ]; then exp_phase=airplane
+  elif [ "$fo" = 1 ]; then exp_phase=force
+  elif [ "$su" = 1 ] && [ "$bat" != discharging ]; then exp_phase=suspend_hold
+  else exp_phase=normal
+  fi
+  exp_air=1; exp_susp=0; exp_snap=0; exp_dis=0; exp_man=0; exp_rw=0; exp_rb=0; exp_rd=0
+  exp_rst=0; exp_rstd=0; exp_row=0; exp_rob=0; exp_rod=0; exp_rh=0; exp_rha=0
+  if [ "$exp_phase" = airplane ]; then
+    exp_air=0; exp_snap=1
+    if [ "$hs" = 1 ]; then
+      if [ "$a_offh" = 1 ] || [ "$owned" = 1 ] || [ "$fo" = 1 ]; then exp_dis=1; else exp_man=1; fi
+    fi
+    exp_rw=$a_offw; exp_rb=$a_offb; exp_rd=$a_offd
+  else
+    exp_rst=$ap
+    if [ "$ap" = 1 ]; then
+      if [ "$a_rest" = 0 ]; then
+        exp_rstd=1
+      else
+        exp_row=$ap_w; exp_rob=$ap_b; exp_rod=$ap_d
+        if [ "$ap_owner" = manual ] && [ "$a_resth" = 1 ]; then
+          if [ "$hs" = 1 ]; then exp_rha=1; else exp_rh=1; fi
+        fi
+      fi
+    fi
+    if [ "$exp_phase" = suspend_hold ]; then
+      if [ "$hs" = 1 ] && [ "$owned" = 1 ]; then exp_dis=1; fi
+    elif [ "$exp_phase" = normal ] && [ "$su" = 1 ] && [ "$bat" = discharging ]; then
+      exp_susp=1
+    fi
+  fi
+  [ "$p" = "$exp_phase" ] && [ "$c_air" = "$exp_air" ] && [ "$c_susp" = "$exp_susp" ] && \
+    [ "$c_snap" = "$exp_snap" ] && [ "$c_dis" = "$exp_dis" ] && [ "$c_man" = "$exp_man" ] && \
+    [ "$c_rw" = "$exp_rw" ] && [ "$c_rb" = "$exp_rb" ] && [ "$c_rd" = "$exp_rd" ] && \
+    [ "$c_rst" = "$exp_rst" ] && [ "$c_rstd" = "$exp_rstd" ] && [ "$c_row" = "$exp_row" ] && \
+    [ "$c_rob" = "$exp_rob" ] && [ "$c_rod" = "$exp_rod" ] && [ "$c_rh" = "$exp_rh" ] && \
+    [ "$c_rha" = "$exp_rha" ] || return 1
+  DAPHASE_GO_PHASE=$p
+  DAPHASE_GO_DO_CLEAR_AIR=$c_air
+  DAPHASE_GO_DO_CLEAR_SUSPEND=$c_susp
+  DAPHASE_GO_DO_SNAPSHOT=$c_snap
+  DAPHASE_GO_DO_DISABLE_HOTSPOT=$c_dis
+  DAPHASE_GO_DO_AIR_MANUAL=$c_man
+  DAPHASE_GO_DO_RADIO_OFF_WIFI=$c_rw
+  DAPHASE_GO_DO_RADIO_OFF_BT=$c_rb
+  DAPHASE_GO_DO_RADIO_OFF_DATA=$c_rd
+  DAPHASE_GO_DO_RESTORE=$c_rst
+  DAPHASE_GO_DO_RESTORE_DISABLED=$c_rstd
+  DAPHASE_GO_DO_RADIO_ON_WIFI=$c_row
+  DAPHASE_GO_DO_RADIO_ON_BT=$c_rob
+  DAPHASE_GO_DO_RADIO_ON_DATA=$c_rod
+  DAPHASE_GO_DO_RESTORE_HOTSPOT=$c_rh
+  DAPHASE_GO_DO_RESTORE_HOTSPOT_ALREADY=$c_rha
+  return 0
+}
+
 # ---------------- 主循环 ----------------
 daemon_proc_running() {
   local d p
@@ -1317,6 +1450,8 @@ trap 'exit 0' INT TERM
 
 log_rotate
 log "================ daemon started ================"
+log "· decision: hotpolicy=${HOTPOLICY_GO:-1} daphase=${DAPHASE_GO:-1} (1=Go, 0=shell fallback)"
+DAEMON_LIVE_LOG=1   # 仅真实主循环：force 首次路径观测行；测试 harness 不设 → trace 不受影响
 # 启动横幅里把「关掉」的项显式写成 off，方便一眼看出判定范围
 _geo_desc="off"
 limit_on "$GEO_RADIUS_M" && _geo_desc="${GEO_CENTER_LAT},${GEO_CENTER_LON} r=${GEO_RADIUS_M}m"
@@ -1347,8 +1482,80 @@ while true; do
   log_rotate
   # 每轮都刷新结构化结论快照；主判定组变化时 log_group 会立即写一次。
   write_daemon_state
-  # ---------- 飞行模式守护：优先级最高，连强制模式也让位 ----------
-  if airplane_guard; then
+  # daphase-begin
+  # ---------- 1.99 优先级/动作纯决策（Go 阶段 3b）：airplane > force > suspend > normal ----------
+  # Go 优先：DAPHASE_GO=1（默认）+ helper + bin；DAPHASE_GO=0/无 bin/126|127/非 0/坏 KV/不自洽 → 旧 shell 原文块。
+  # 只替换优先级与 do_* 标志；log/snapshot/disable/radio/restore/force 主体/正常检查全部保留。
+  _dp_go=0
+  if [ "${DAPHASE_GO:-1}" = "1" ] && command -v daphase_go >/dev/null 2>&1 && [ -x "${MODDIR:-}/bin/ah-netd" ]; then
+    if airplane_on; then _dp_air_on=1; else _dp_air_on=0; fi
+    case "${AIRPLANE_GUARD:-1}" in 1) _dp_ag=1 ;; *) _dp_ag=0 ;; esac
+    case "${AIRPLANE_OFF_HOTSPOT:-1}" in 1) _dp_offh=1 ;; *) _dp_offh=0 ;; esac
+    case "${AIRPLANE_OFF_WIFI:-1}" in 1) _dp_offw=1 ;; *) _dp_offw=0 ;; esac
+    case "${AIRPLANE_OFF_BT:-1}" in 1) _dp_offb=1 ;; *) _dp_offb=0 ;; esac
+    case "${AIRPLANE_OFF_DATA:-1}" in 1) _dp_offd=1 ;; *) _dp_offd=0 ;; esac
+    case "${AIRPLANE_RESTORE:-1}" in 1) _dp_rest=1 ;; *) _dp_rest=0 ;; esac
+    case "${AIRPLANE_RESTORE_HOTSPOT:-1}" in 1) _dp_resth=1 ;; *) _dp_resth=0 ;; esac
+    _dp_ap=0; _dp_owner=off; _dp_aw=0; _dp_ab=0; _dp_ad=0
+    if [ -f "$AP_STATE" ]; then
+      _dp_ap=1
+      while IFS='=' read -r _k _v; do
+        case "$_k" in
+          owner) _dp_owner=$_v ;;
+          wifi) [ "$_v" = "1" ] && _dp_aw=1 ;;
+          bt) [ "$_v" = "1" ] && _dp_ab=1 ;;
+          data) [ "$_v" = "1" ] && _dp_ad=1 ;;
+        esac
+      done < "$AP_STATE"
+      case "$_dp_owner" in manual|ours) ;; *) _dp_owner=off ;; esac
+    fi
+    if [ -f "$FORCE_FILE" ]; then _dp_fo=1; else _dp_fo=0; fi
+    if [ -f "$SUSPEND_FILE" ]; then _dp_su=1; else _dp_su=0; fi
+    _dp_bat=unknown
+    case "$(cat /sys/class/power_supply/battery/status 2>/dev/null)" in
+      Discharging) _dp_bat=discharging ;;
+      Charging) _dp_bat=charging ;;
+      Full) _dp_bat=full ;;
+      "Not charging") _dp_bat=not-charging ;;
+    esac
+    if is_hotspot_on; then _dp_hs=1; else _dp_hs=0; fi
+    if [ -f "$OWNED" ]; then _dp_owned=1; else _dp_owned=0; fi
+    if daphase_go "$_dp_air_on" "$_dp_ag" "$_dp_offh" "$_dp_offw" "$_dp_offb" "$_dp_offd" "$_dp_rest" "$_dp_resth" \
+        "$_dp_ap" "$_dp_owner" "$_dp_aw" "$_dp_ab" "$_dp_ad" "$_dp_fo" "$_dp_su" "$_dp_bat" "$_dp_owned" "$_dp_hs"; then
+      _dp_go=1
+    fi
+  fi
+
+  # ---- 飞行模式守护（最高优先）：[Go] phase=airplane → 按 do_* 标志执行原动作；
+  #      非 airplane → 旧 airplane_guard 的 return 1 分支（清 air 去重状态 + airplane_restore）。
+  #      [回落] _dp_go=0 → 原样调用 airplane_guard（内部自己清状态/恢复/接管）。airplane 模式下不清状态。
+  _dp_air=0
+  if [ "$_dp_go" = "1" ]; then
+    if [ "$DAPHASE_GO_PHASE" = "airplane" ]; then
+      _dp_air=1
+      if [ "${DAEMON_LIVE_LOG:-0}" = "1" ] && [ "${_dp_logged:-0}" != "1" ]; then
+        log "· daphase: Go path active (phase=airplane)"; _dp_logged=1
+      fi
+      log_group air "on" "· ✈ airplane mode on: hotspot held off, radios released"
+      [ "$DAPHASE_GO_DO_SNAPSHOT" = "1" ] && airplane_snapshot
+      if [ "$DAPHASE_GO_DO_DISABLE_HOTSPOT" = "1" ]; then
+        log "→ airplane mode: disabling hotspot (force mode overridden)"
+        disable_hotspot airplane
+      elif [ "$DAPHASE_GO_DO_AIR_MANUAL" = "1" ]; then
+        log_group air "manual" "· ✈ hotspot was opened manually, left alone (AIRPLANE_OFF_HOTSPOT=0)"
+      fi
+      [ "$DAPHASE_GO_DO_RADIO_OFF_WIFI" = "1" ] && airplane_radio_off wifi
+      [ "$DAPHASE_GO_DO_RADIO_OFF_BT" = "1" ] && airplane_radio_off bt
+      [ "$DAPHASE_GO_DO_RADIO_OFF_DATA" = "1" ] && airplane_radio_off data
+    else
+      [ "$DAPHASE_GO_DO_CLEAR_AIR" = "1" ] && [ -f "$STATE_DIR/air" ] && rm -f "$STATE_DIR/air" "$STATE_DIR/air.msg"
+      [ "$DAPHASE_GO_DO_RESTORE" = "1" ] && airplane_restore
+    fi
+  else
+  # ---------- 飞行模式守护：优先级最高，连强制模式也让位（回落原文）----------
+  if airplane_guard; then _dp_air=1; fi
+  fi
+  if [ "$_dp_air" = "1" ]; then
     fail_count=0
     write_daemon_state
     poll_sleep
@@ -1359,7 +1566,14 @@ while true; do
   vip_guard
 
   # ---------- 强制模式：无视一切条件，只保证热点开着 ----------
-  if [ -f "$FORCE_FILE" ]; then
+  # [Go] phase=force（force 优先于 suspend，且不看 SUSPEND_FILE）；[回落] 原文条件 [ -f "$FORCE_FILE" ]。
+  _dp_force=0
+  if [ "$_dp_go" = "1" ]; then
+    if [ "$DAPHASE_GO_PHASE" = "force" ]; then _dp_force=1; fi
+  else
+    if [ -f "$FORCE_FILE" ]; then _dp_force=1; fi
+  fi
+  if [ "$_dp_force" = "1" ]; then
     fail_count=0
     softap_no_idle_off
     log_group act "force" "· force mode (ignoring charge/temperature/location conditions)"
@@ -1383,6 +1597,15 @@ while true; do
       vip_guard
     fi
     [ -f "$NOTIFY_SH" ] && sh "$NOTIFY_SH" tick >/dev/null 2>&1
+    # 每实例首次进入 force 的路径观测（不参与决策；非 daphase-* 抽取块）。
+    if [ "${DAEMON_LIVE_LOG:-0}" = "1" ] && [ "${_dp_logged:-0}" != "1" ]; then
+      if [ "$_dp_go" = "1" ]; then
+        log "· daphase: Go path active (phase=force)"
+      else
+        log "· daphase: shell fallback"
+      fi
+      _dp_logged=1
+    fi
   stats_tick
   netmon_tick
     i=$((i+1))
@@ -1393,6 +1616,25 @@ while true; do
 
   # ---------- 空闲自动关闭后的挂起 ----------
   # 只有"拔掉充电器"才解除：下次插上算新的一次使用，会重新尝试开热点
+  # [Go] phase=suspend_hold → 按 do_disable_hotspot 关热点并早退；do_clear_suspend → rm + log 后落入 normal。
+  # [回落] _dp_go=0 → 原文 case（Discharging 清 SUSPEND_FILE 后落入 normal；其它 hold 早退）。
+  if [ "$_dp_go" = "1" ]; then
+    if [ "$DAPHASE_GO_PHASE" = "suspend_hold" ]; then
+      if [ "${DAEMON_LIVE_LOG:-0}" = "1" ] && [ "${_dp_logged:-0}" != "1" ]; then
+        log "· daphase: Go path active (phase=suspend_hold)"; _dp_logged=1
+      fi
+      [ "$DAPHASE_GO_DO_DISABLE_HOTSPOT" = "1" ] && disable_hotspot
+      log_group act "suspend" "· idle-off suspended, waiting for the charger to be removed"
+      stats_tick; netmon_tick
+      write_daemon_state
+      poll_sleep
+      continue
+    fi
+    if [ "$DAPHASE_GO_DO_CLEAR_SUSPEND" = "1" ]; then
+      rm -f "$SUSPEND_FILE"
+      log "idle suspend cleared (charger removed)"
+    fi
+  else
   if [ -f "$SUSPEND_FILE" ]; then
     case "$(cat /sys/class/power_supply/battery/status 2>/dev/null)" in
       Discharging)
@@ -1408,6 +1650,18 @@ while true; do
         continue
         ;;
     esac
+  fi
+  fi
+  # daphase-end
+
+  # 1.99 观测：每实例首次决定后记一行实际路径（在 daphase-* 抽取块之外；不参与决策）。
+  if [ "${_dp_logged:-0}" != "1" ]; then
+    if [ "$_dp_go" = "1" ]; then
+      log "· daphase: Go path active (phase=$DAPHASE_GO_PHASE)"
+    else
+      log "· daphase: shell fallback"
+    fi
+    _dp_logged=1
   fi
 
   ok=1

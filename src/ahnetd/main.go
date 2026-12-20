@@ -768,8 +768,9 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|hotpolicy|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
+	fmt.Fprintln(w, "usage: ah-netd [daphase|--version|--check|decide|hotpolicy|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
+	fmt.Fprintln(w, "  daphase    pre-loop priority decision (airplane>force>suspend>normal) + do_* flags for daemon; prints phase=/do_*= KV")
 	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
 	fmt.Fprintln(w, "  hotpolicy  pure hotspot condition decision (fail_count/should_close/action) for daemon; prints new_fail_count=/should_close=/action=/reason= KV")
 	fmt.Fprintln(w, "  dnsprobe   one A query to 5353 (UDP/TCP) for stabilityd probe; prints A records")
@@ -944,6 +945,10 @@ func realMain(args []string) int {
 			// 1.98（阶段 3a）：daemon 热点条件纯决策（fail_count/should_close/action）；daemon.sh 优先用它，
 			// 失败/坏 KV 回落原样保留的旧 shell 决策块。
 			return runHotPolicyCLI(args[1:])
+		case "daphase":
+			// 1.99（阶段 3b）：daemon 主循环优先级纯决策（airplane > force > suspend > normal）+ do_* 标志；
+			// daemon.sh 优先用它，失败/坏 KV 回落原样保留的 airplane_guard / force / suspend 分支。
+			return runDaphaseCLI(args[1:])
 		case "dnsprobe":
 			// 1.86：DNS 探测执行（UDP/TCP + A 记录）；stabilityd dns_probe_once 优先用它，失败回落 dig。
 			return runDNSProbeCLI(args[1:])

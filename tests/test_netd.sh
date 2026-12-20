@@ -31,6 +31,7 @@ for f in src/ahnetd/main.go src/ahnetd/netlink_linux.go src/ahnetd/proc_linux.go
          src/ahnetd/dnsprobe.go src/ahnetd/dnsprobe_test.go \
          src/ahnetd/dnsstate.go src/ahnetd/dnsstate_test.go \
          src/ahnetd/hotpolicy.go src/ahnetd/hotpolicy_test.go \
+         src/ahnetd/daphase.go src/ahnetd/daphase_test.go \
          src/ahnetd/pathprobe.go src/ahnetd/pathprobe_test.go \
          src/ahnetd/vipprobe.go src/ahnetd/vipprobe_test.go \
          src/ahnetd/vpnstate.go src/ahnetd/vpnstate_test.go \
@@ -45,6 +46,7 @@ SRC=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
           "$ROOT/src/ahnetd/decide.go" "$ROOT/src/ahnetd/dnsprobe.go" \
           "$ROOT/src/ahnetd/dnsstate.go" \
           "$ROOT/src/ahnetd/hotpolicy.go" \
+          "$ROOT/src/ahnetd/daphase.go" \
           "$ROOT/src/ahnetd/pathprobe.go" "$ROOT/src/ahnetd/vipprobe.go" \
           "$ROOT/src/ahnetd/vpnstate.go" "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null)
 
@@ -180,6 +182,28 @@ t_contains "action=%s" "$SRC" "Go hotpolicy 输出 action KV"
 t_contains "reason=%s" "$SRC" "Go hotpolicy 输出 reason KV"
 t_contains "hotpolicy  pure hotspot condition decision" "$SRC" "usage 说明 hotpolicy"
 t_contains "decide|hotpolicy|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]" "$SRC" "usage 行插入 hotpolicy（保留既有子命令子串）"
+t_contains 'case "daphase":' "$SRC" "1.99：ah-netd daphase 子命令（daemon 优先级/动作纯决策，Go 阶段 3b）"
+t_contains "runDaphaseCLI" "$SRC" "daphase CLI 入口"
+t_contains "decideDaphase" "$SRC" "daphase 纯决策函数"
+t_contains "daphaseState" "$SRC" "daphase 输入结构"
+t_contains "daphaseDecision" "$SRC" "daphase 决策结构"
+t_contains "daphasePhaseAirplane" "$SRC" "daphase phase 枚举 airplane"
+t_contains "daphasePhaseForce" "$SRC" "daphase phase 枚举 force"
+t_contains "daphasePhaseSuspendHold" "$SRC" "daphase phase 枚举 suspend_hold"
+t_contains "daphasePhaseNormal" "$SRC" "daphase phase 枚举 normal"
+for _dkv in phase do_clear_air do_clear_suspend do_snapshot do_disable_hotspot do_air_manual \
+           do_radio_off_wifi do_radio_off_bt do_radio_off_data do_restore do_restore_disabled \
+           do_radio_on_wifi do_radio_on_bt do_radio_on_data do_restore_hotspot do_restore_hotspot_already; do
+  t_contains "$_dkv=%" "$SRC" "Go daphase 输出 $_dkv KV"
+done
+for _dflag in --airplane-on --airplane-guard --airplane-off-hotspot --airplane-off-wifi \
+             --airplane-off-bt --airplane-off-data --airplane-restore --airplane-restore-hotspot \
+             --ap-state --ap-owner --ap-wifi --ap-bt --ap-data --force --suspend \
+             --battery-status --owned --hotspot-on; do
+  t_contains "case \"$_dflag\":" "$SRC" "daphase 支持 $_dflag"
+done
+t_contains "daphase    pre-loop priority decision (airplane>force>suspend>normal)" "$SRC" "usage 说明 daphase"
+t_contains "daphase|--version|--check|decide|hotpolicy|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]" "$SRC" "usage 行插入 daphase（保留既有子命令子串）"
 
 # Go 代码里不允许直接写内核策略（去掉 // 注释后搜）。
 GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
@@ -187,6 +211,7 @@ GOCODE=$(cat "$ROOT/src/ahnetd/main.go" "$ROOT/src/ahnetd/netlink_linux.go" \
               "$ROOT/src/ahnetd/dnswatch_linux.go" "$ROOT/src/ahnetd/vpnstate.go" \
               "$ROOT/src/ahnetd/dnsstate.go" \
               "$ROOT/src/ahnetd/hotpolicy.go" \
+              "$ROOT/src/ahnetd/daphase.go" \
               "$ROOT/src/ahnetd/wakewait.go" 2>/dev/null | sed 's#//.*$##')
 for pat in iptables ip6tables "ip rule add" "ip route replace" "ip route add" "ip route del"; do
   t_not_contains "$pat" "$GOCODE" "ah-netd 不直接写内核策略（无 '$pat'）"
