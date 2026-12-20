@@ -52,3 +52,8 @@
   - `webui (schema + i18n + build + smoke)` success（npm ci/check:schema/check:i18n/build:mod/smoke）。
 - 这是本任务周期内**首次** GitHub Actions 真跑（此前 origin/main 停在 12-16、本地 25+ commits 未推）；1.98 提交后将再推一次触发最新 CI。
 - 分支仅推送（未动 `main`、未开 PR）；`gh auth setup-git` 写入了本机 git credential helper（`gh auth git-credential`），便于后续 HTTPS 推送。
+
+### 1.98 推送后的 CI
+
+- 1.98 提交 `f890d3c` 推送后 run **50593301513**（https://github.com/kioku-no-minamo/kioku-hotspot/actions/runs/50593301513，06:51:31Z–06:54:03Z）：**3/3 job success**（`shell tests + static gates` 45 文件、`ah-netd (go vet / test / build)`、`webui`）。
+- 两次 GitHub Actions（1.97 run 50588210641、1.98 run 50593301513）均全绿；CI 注释（45 files/~5890、Go 109）与实际一致。1.97/1.98 分支已推送，未改 main、未开 PR。
