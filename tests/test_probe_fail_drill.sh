@@ -714,7 +714,9 @@ new_case fail_cleanup
 FAKE_DEL_FAIL=1
 FAKE_RECOVER=0
 timeline_context
-run_drill --run --seconds 3 --expect context
+# 1.98：detached 兜底 deadline=seconds+2；用 --seconds 8（deadline 10s）让主流程的 5 次清理重试
+# 先完成，避免 Windows 慢速 fake iptables 下 detached worker 抢先删除造成计数竞态（5+2=7）。
+run_drill --run --seconds 8 --expect context
 t_eq "$RC" "3" "精确删除失败 → 退出 3（清理失败）"
 out_has "清理失败" "清理失败提示"
 out_has "probe-fail-drill summary: result=3" "摘要 result=3"

@@ -171,6 +171,14 @@ run_loop() {
   trap 'rm -f "$SOAK_PIDFILE"; exit 0' TERM INT
   log "started interval=${iv}s file=$f"
   while :; do
+    # 1.98：跨午夜按当天重选文件（旧版只在启动时选一次 → 次日仍写前一天 soak-*.tsv）。
+    # 新一天首次样本自动建新文件（首行 HEADER）；旧文件保留不动；不重启进程、不丢样本。
+    _nf=$(out_file)
+    if [ "$_nf" != "$f" ]; then
+      f=$_nf
+      [ -s "$f" ] || printf '%s\n' "$(printf '%s' "$HEADER" | tr ' ' '\t')" > "$f"
+      log "rollover file=$f (date changed)"
+    fi
     sample_line >> "$f"
     sleep "$iv" 2>/dev/null || sleep 1
   done

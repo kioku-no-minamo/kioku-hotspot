@@ -445,3 +445,15 @@ audit 对 netctl 自有链逐字比较。预期形状基于 xtables 1.8 源码�
 - `sh tools/clients.sh unpause 02:aa:bb:cc:dd:ee`：`AH_PAUSE` 清空、`FORWARD` 头部回到 `-j AHCTL_FWD`；`clients.json paused=""`；`netctl audit` in sync；PC 正常；`vpn=on`、`probe=ok`。
 
 → pause 协议化在真机安全场景已实测通过；**白名单（`CLIENT_WHITELIST=1` 全放行表）/受限页面/踢人**真机演练仍会冒断 PC 风险，未做；`diy on/off` 仍未真机（`diy.sh off` 会触及 hostapd/`local_network`/`iw dev`，正常 force-mode 在线时不做）。
+
+## 11. 1.98 真机补测：白名单模式（PC 放行，安全回退）
+
+2026-12-20 13:53:54–13:54:16，用**备份 + detached 20s 自动回退**保护，在当前唯一客户端（PC 80:13:16:8d:e3:b6）上实际启用白名单：
+- 备份：`config.conf`、`clients.allow`（当时 absent）、`clients.json`、`ah_clients.sig` → `/data/local/tmp/ah_config_backups/clients-wl-1797746042/`；`wl_safety.sh` 20s 自动还原。
+- 写 `clients.allow` = PC MAC；`clients.sh mode on`（config `CLIENT_WHITELIST=1`）→ `clients.sh apply`：
+  - `clients list`：白名单=开，PC `允许`；`clients.json want=1 allowed="80:13:16:8d:e3:b6" blocked="" portal=0`；
+  - `iptables -S AH_CLIENTS`：`-A AH_CLIENTS -m mac --mac-source 80:13:16:8d:e3:b6 -j RETURN` + `-A AH_CLIENTS -j DROP`；`ip6tables -S AH_CLIENTS` 同形；`list` 显示 `IPv6 封禁: 生效`；
+  - `FORWARD` 头：`-i wlan2 -j AH_CLIENTS` → `-j AHCTL_FWD` → `oem_fwd`；`INPUT` 头：`-i wlan2 -j AH_CLIENTS` → `TERMUX_SSHD` → `customize_INPUT`；
+  - `netctl audit` = **in sync**；**PC ping/解析/SSH 全部正常**（在当前 SSH 会话内完成 apply → 输出 → 恢复）。
+- 显式恢复：kill safety → 还原 config（`CLIENT_WHITELIST=0`）、删 `clients.allow` → `clients.sh apply`：`AH_CLIENTS` 清空、`FORWARD` 首条回 `AHCTL_FWD`、`INPUT` 回 `TERMUX_SSHD`、`clients.json want=0`、audit in sync、PC ping 正常。
+- 仍未真机：**受限页面（portal）** 需要 blocked 非空（另一个未授权客户端；当前只有 PC）与 `AH_PORTAL→portal.sh`；**kick/unkick** 真机会短暂断 PC，未做；白名单为开时设备重启/配置持久化未测。黑名单 `blocked` 空 → portal=0 路径在 `test_clients` 离线覆盖。

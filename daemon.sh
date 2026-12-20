@@ -1224,6 +1224,70 @@ airplane_guard() {
   return 0
 }
 
+# 1.98（Go 阶段 3a）：热点条件纯决策 helper（ah-netd hotpolicy）。
+# 参数：ok reason fail_count close_confirm hotspot_on owned。
+# 成功：只写 HOTPOLICY_GO_NEW_FAIL_COUNT / HOTPOLICY_GO_SHOULD_CLOSE / HOTPOLICY_GO_ACTION 并返回 0；
+# 参数/退出码（126|127 或其它非 0）/坏 KV/枚举/一致性任一不合法 → 返回 1，调用方回落旧 shell 决策块。
+# 校验的是「与输入自洽」：new_fail_count 必须 0（ok=1）或旧值+1（ok=0）；should_close 必须
+# 等于 reason=temp || new_fail_count>=CLOSE_CONFIRM（ok=1 恒 0）；action 必须与 ok/on/owned/should_close
+# 对应的旧分支一致。校验只决定是否采用 Go 结果；不发日志/事件、不调动作、不碰状态文件。
+hotpolicy_go() {
+  local ok="$1" reason="$2" fc="$3" cc="$4" on="$5" owned="$6"
+  local out rc line k v newfc sc act rsn seen_r=0 seen_n=0 seen_s=0 seen_a=0 exp_fc exp_sc exp_act
+  case "$ok" in 0|1) ;; *) return 1 ;; esac
+  case "$on" in 0|1) ;; *) return 1 ;; esac
+  case "$owned" in 0|1) ;; *) return 1 ;; esac
+  case "$fc" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$cc" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  out=$(timeout 10 "${MODDIR:-}/bin/ah-netd" hotpolicy --ok "$ok" --reason "$reason" --fail-count "$fc" --close-confirm "$cc" --hotspot-on "$on" --owned "$owned" 2>/dev/null); rc=$?
+  case "$rc" in 0) ;; 126|127) return 1 ;; *) return 1 ;; esac
+  newfc="" sc="" act="" rsn=""
+  while IFS= read -r line; do
+    case "$line" in
+      *=*) ;;
+      *) return 1 ;;
+    esac
+    k=${line%%=*}; v=${line#*=}
+    case "$k" in
+      new_fail_count) [ "$seen_n" = 0 ] || return 1; seen_n=1; newfc=$v ;;
+      should_close) [ "$seen_s" = 0 ] || return 1; seen_s=1; sc=$v ;;
+      action) [ "$seen_a" = 0 ] || return 1; seen_a=1; act=$v ;;
+      reason) [ "$seen_r" = 0 ] || return 1; seen_r=1; rsn=$v ;;
+      '') return 1 ;;
+      *) ;;   # 未知 key 容忍（前向兼容）
+    esac
+  done <<EOF
+$out
+EOF
+  [ "$seen_n" = 1 ] && [ "$seen_s" = 1 ] && [ "$seen_a" = 1 ] || return 1
+  case "$newfc" in 0) ;; ''|0*|*[!0-9]*) return 1 ;; esac
+  case "$sc" in 0|1) ;; *) return 1 ;; esac
+  case "$act" in enable|disable|keep-ours|keep-manual|debounce|skip-manual|idle-off) ;; *) return 1 ;; esac
+  if [ "$seen_r" = 1 ] && [ "$rsn" != "$reason" ]; then return 1; fi
+  if [ "$ok" = "1" ]; then
+    exp_fc=0; exp_sc=0
+    if [ "$on" = "0" ]; then exp_act=enable
+    elif [ "$owned" = "1" ]; then exp_act=keep-ours
+    else exp_act=keep-manual
+    fi
+  else
+    exp_fc=$((fc + 1))
+    if [ "$reason" = "temp" ] || [ "$exp_fc" -ge "$cc" ]; then exp_sc=1; else exp_sc=0; fi
+    if [ "$on" = "0" ]; then exp_act=idle-off
+    elif [ "$owned" = "0" ]; then exp_act=skip-manual
+    elif [ "$exp_sc" = "1" ]; then exp_act=disable
+    else exp_act=debounce
+    fi
+  fi
+  [ "$newfc" = "$exp_fc" ] || return 1
+  [ "$sc" = "$exp_sc" ] || return 1
+  [ "$act" = "$exp_act" ] || return 1
+  HOTPOLICY_GO_NEW_FAIL_COUNT=$newfc
+  HOTPOLICY_GO_SHOULD_CLOSE=$sc
+  HOTPOLICY_GO_ACTION=$act
+  return 0
+}
+
 # ---------------- 主循环 ----------------
 daemon_proc_running() {
   local d p
@@ -1355,6 +1419,37 @@ while true; do
   [ "$ok" = "1" ] && ensure_wifi_on
   [ "$ok" = "1" ] && { check_location || { ok=0; reason="geo"; }; }
 
+  # ---------- 热点条件纯决策（1.98 / Go 阶段 3a）----------
+  # Go 优先：ok/reason/fail_count/CLOSE_CONFIRM + is_hotspot_on/[ -f OWNED ] → ah-netd hotpolicy；
+  # helper 校验失败（HOTPOLICY_GO=0 / 无 bin / 126|127 / 非 0 / 坏 KV）时执行下方原样保留的旧 shell 决策块。
+  # 这里只做纯决策：条件采集/ensure_wifi_on/动作/日志/事件/force/airplane/suspend/idle 都未改。
+  # hotpolicy-begin
+  _hp_go=0
+  if [ "${HOTPOLICY_GO:-1}" = "1" ] && command -v hotpolicy_go >/dev/null 2>&1 && [ -x "${MODDIR:-}/bin/ah-netd" ]; then
+    if is_hotspot_on; then _hp_on=1; else _hp_on=0; fi
+    if [ -f "$OWNED" ]; then _hp_owned=1; else _hp_owned=0; fi
+    if hotpolicy_go "$ok" "$reason" "$fail_count" "$CLOSE_CONFIRM" "$_hp_on" "$_hp_owned"; then
+      _hp_go=1
+    fi
+  fi
+
+  if [ "$_hp_go" = "1" ]; then
+    fail_count=$HOTPOLICY_GO_NEW_FAIL_COUNT
+    should_close=$HOTPOLICY_GO_SHOULD_CLOSE
+    case "$HOTPOLICY_GO_ACTION" in
+      enable) enable_hotspot ;;
+      keep-ours) log_group act "keep-ours" "· conditions met, hotspot kept (opened by this script)" ;;
+      keep-manual) log_group act "keep-manual" "· conditions met, hotspot was opened manually, leaving it alone" ;;
+      disable) disable_hotspot ;;
+      debounce) log_group act "debounce" "· conditions not met yet ($fail_count/${CLOSE_CONFIRM}, $reason), hotspot kept, waiting for next round" ;;
+      skip-manual) log_group act "skip-manual" "· conditions not met, but hotspot was opened manually, not closing it" ;;
+      idle-off) log_group act "idle-off" "· conditions not met, hotspot stays off" ;;
+      *) ;;   # helper 已校验 7 枚举；不可达。
+    esac
+  fi
+
+  # HOTPOLICY_GO=0 / 无 bin / 126|127 / 非 0 / 坏 KV：旧 shell 决策块（原文保留，仅多一层 if 包裹）↓
+  if [ "$_hp_go" = "0" ]; then
   if [ "$ok" = "1" ]; then
     fail_count=0
   else
@@ -1394,6 +1489,8 @@ while true; do
       log_group act "idle-off" "· conditions not met, hotspot stays off"
     fi
   fi
+  fi
+  # hotpolicy-end
 
   # ---------- 空闲自动关闭 ----------
   if [ "$ok" = "1" ] && is_hotspot_on && [ -f "$OWNED" ] && limit_on "$IDLE_OFF_MIN"; then

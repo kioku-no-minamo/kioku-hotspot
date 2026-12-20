@@ -768,9 +768,10 @@ func printVersion() {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
+	fmt.Fprintln(w, "usage: ah-netd [--version|--check|decide|hotpolicy|dnsprobe|dnsstate|vpnprobe|vpnstate|pathprobe|vipprobe|stop|wakewait]")
 	fmt.Fprintln(w, "  (no args)  run foreground NETLINK_ROUTE watcher -> wake + netctl reconcile --force")
 	fmt.Fprintln(w, "  decide     pure VPN/DNS decision table (same as tools/decide.sh) for stabilityd")
+	fmt.Fprintln(w, "  hotpolicy  pure hotspot condition decision (fail_count/should_close/action) for daemon; prints new_fail_count=/should_close=/action=/reason= KV")
 	fmt.Fprintln(w, "  dnsprobe   one A query to 5353 (UDP/TCP) for stabilityd probe; prints A records")
 	fmt.Fprintln(w, "  dnsstate   DNS probe fail/ok state machine (2-strike/cooldown/grace/force_fb/T) for stabilityd; prints 18 KV lines")
 	fmt.Fprintln(w, "  vpnprobe   HTTP 2-URL probe (gstatic/ipinfo) for stabilityd; prints ok=/code=/why= KV")
@@ -939,6 +940,10 @@ func realMain(args []string) int {
 		case "decide":
 			// 1.85：纯决策表（与 tools/decide.sh 等价）；stabilityd 每拍调用，失败回落 shell。
 			return runDecideCLI(args[1:])
+		case "hotpolicy":
+			// 1.98（阶段 3a）：daemon 热点条件纯决策（fail_count/should_close/action）；daemon.sh 优先用它，
+			// 失败/坏 KV 回落原样保留的旧 shell 决策块。
+			return runHotPolicyCLI(args[1:])
 		case "dnsprobe":
 			// 1.86：DNS 探测执行（UDP/TCP + A 记录）；stabilityd dns_probe_once 优先用它，失败回落 dig。
 			return runDNSProbeCLI(args[1:])
