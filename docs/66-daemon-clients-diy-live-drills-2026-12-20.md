@@ -85,3 +85,8 @@
 - **suspend clear**（17:34:24、17:34:54）：SUSPEND_FILE + force 移走（真实 battery=Discharging）→ `idle suspend cleared (charger removed)` → `(1/2, charge)` debounce；热点保持；两次（owned 有/无）均如此；audit sync。**suspend_hold 未真机**：`/sys/class/power_supply/battery/status` 只读，`dumpsys battery set` 伪造的 charging 不被 daemon 的 sysfs 读取采纳（17:33:57 尝试命中 clear 而非 hold）；hotpolicy 的 temp/geo 用 dumpsys 伪造则有效（因 check_charging 读 dumpsys battery；check_temp 读 battery temp via dumpsys）。airplane 真机未演练（会断网/切射频）。
 - 注意：`config.conf` **末尾无换行**；追加临时开关必须 `printf '\nNAME=val\n' >> config.conf`，否则与末行 `NETCTL_EVERY=4` 粘连 → config-validate error=1（已恢复）。
 - 结束后：force=1、daemon 29492、hs=1、audit sync、PC ping；whitelist=0/allow absent；diy NONE；vpn=absent（重启后未重连）、upstream 223.5.5.5、dns_alert=1（restarts 阈值，未清）。
+
+## 8. GitHub Actions 1.99
+
+- 1.99 提交 `ebe3a80` 推送后 run **50611933960**（https://github.com/kioku-no-minamo/kioku-hotspot/actions/runs/50611933960，10:12:55Z–10:15:03Z）：**3/3 job success**（shell tests + static gates 46 文件 / Go 123 / WebUI）。此前 1.97（50588210641）、1.98（50593301513）、docs runs 均全绿。
+- 17:37 起 VPN 自行恢复 `state=on`（upstream 198.19.255.254），`smoke --live` 169/0；`dns_restarts_today=47 / 1h=17 / alert=1 reason=restarts_1h=17>=6`（演练+重启；未清，随 1h 窗口回落）。
