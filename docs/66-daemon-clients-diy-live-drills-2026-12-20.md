@@ -90,3 +90,9 @@
 
 - 1.99 提交 `ebe3a80` 推送后 run **50611933960**（https://github.com/kioku-no-minamo/kioku-hotspot/actions/runs/50611933960，10:12:55Z–10:15:03Z）：**3/3 job success**（shell tests + static gates 46 文件 / Go 123 / WebUI）。此前 1.97（50588210641）、1.98（50593301513）、docs runs 均全绿。
 - 17:37 起 VPN 自行恢复 `state=on`（upstream 198.19.255.254），`smoke --live` 169/0；`dns_restarts_today=47 / 1h=17 / alert=1 reason=restarts_1h=17>=6`（演练+重启；未清，随 1h 窗口回落）。
+
+## 9. 21:16–21:19 真机补充：hotpolicy keep-manual + daphase airplane
+
+- **keep-manual**：21:16 首轮仅 `dumpsys battery set level 80` 但 sysfs/status 仍 3 → 命中 skip-manual（重验）；21:17 用 `dumpsys battery set wireless 1; status 2; level 80` 后 `on charger (2), battery 80% > 50% (8.46W)`；**必须等 action 日志再还原 OWNED**（首轮 21:17:05 提前 touch OWNED → 变 keep-ours）：21:17:35 `· conditions met, hotspot was opened manually, leaving it alone`（keep-manual）；还原 force+owned、dumpsys reset；hs/ap 正常、audit sync、PC ping。
+- **airplane（daphase，settings-only）** 21:17:59 设 `settings put global airplane_mode_on 1` → 21:18:01 `· ✈ airplane mode on` + `snapshot ... hotspot=ours force=1 wifi=1 bt=1 data=1` + `disabling hotspot (force mode overridden)`；21:18:02–04 hotspot disabled + Wi-Fi/Bluetooth/mobile data off（hs=3, wifi disabled, data=0, bt=0, PC ping=0）；21:18:06 设 0 → 21:18:31 `left airplane mode, restoring ...` + restoring Wi-Fi/Bluetooth/mobile data；21:18:34 force 重开 → 21:18:39 hotspot enabled；21:18:47 PC 恢复（离线约 35s）；end `airplane=0 force=1 owned=1 hs=7 ap=1 audit in sync`；AP_STATE `/data/local/tmp/auto_hotspot.airplane` 已清、STATE_DIR/air 已清；wifi/data/bt 还原。→ **daphase airplane 真机**；`suspend_hold` 因 sysfs status 在 21:16 后回到 Discharging 仍未真机（clear 已真机；hold 离线）。
+- 21:18:52：VPN 短暂 `partial`（airplane 后恢复）、`dns_restarts_today=65 / 1h=6 / alert=1`（阈值；未清）；manifest ok、no integrity alert、PC ping。
