@@ -64,7 +64,7 @@
   - `dumpsys activity services`：`ServiceRecord ... com.kiokunominamo.autohotspot/.StatusService`、`isForeground=true foregroundId=40001`；
   - `dumpsys notification --noredact`：`NotificationRecord ... pkg=com.kiokunominamo.autohotspot ... id=40001`、`opPkg=new`、icon 新包资源；旧包通知不再出现；
   - 说明：新包 = 新 UID，KernelSU **root 授权需用户首次点图标时重新允许**（旧包的授权随卸载消失；`OpenUiActivity` 提示已改为 kioku hotspot）。
-- 设备其它状态（00:12–00:13）：`force=1 ap=1 clients=1`，netctl `mode=tun`、`audit: in sync`（00:09–00:12 出现短暂 VPN down/直连 fail-open + DNS 探针 5 次失败，00:12:36–44 自动恢复 on/tun；与换包无关），`vpn` 最终恢复。
+- 设备其它状态（00:12–00:22）：`force=1 ap=1 clients=1`，`audit: in sync`、netctl ok；00:09–00:12 及 00:16–00:22 VPN/上游连接出现抖动：短暂 VPN down → fail-open 直连兜底 → 自动恢复，伴随 DNS 探针失败/dnsmasq 重启（截至 00:22 `dns_restarts_today=41 / 1h=41 / dns_alert=1`，未清 alert、按约定不动；`vpn=partial`、`netctl mode=tun`）。与换包无直接关系（`sb_uid=0`、app 无网络路径改动）；模块 fail-open/audit 正常。
 - 旧桌面快捷方式（`auto_hotspot_webui`）随旧包卸载消失，需要时可重新拖图标/`tools/pin.sh`。
 - **注意**：`customize.sh` 升级路径本次未重跑安装器（直接做了等价的手动替换）；它包含新包安装 + 旧包清理逻辑，静态/测试覆盖，真机可按「安装模块 zip」再演练。
 
