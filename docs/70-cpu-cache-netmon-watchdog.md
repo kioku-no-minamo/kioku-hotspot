@@ -17,7 +17,7 @@
 | **`clients_apply` TTL** | 每 30s（0.12–0.24s） | **60s**（`CLIENTS_APPLY_EVERY`）；`enable_hotspot` 清零；白名单/踢人命令自身立即 apply | 稳定态省解析/扫描；真实 apply 失败不更新时间（下轮重试） |
 | **`dhcp_dns_guard` TTL** | 每 30s（0.14–0.19s） | **60s**（`DHCP_DNS_ENSURE_EVERY`）；`enable_hotspot` 清零 | dns_tether 重生仍由 Go/shell ~2s guard 立即 ensure（stabilityd:1606-1613）；daemon 只是兜底 |
 | **`dns_stop_watch_loop` 子进程** | 心跳新鲜 1s（2.01）；原 0.25s | 心跳新鲜 **2s**；过期/缺失仍 0.25s | 30s delta：子进程 **2 ticks=0.07%**（2.01 同法 5/20s=0.25%）；Go 死掉最坏 ~4–5s 接管 |
-| **supervisor 主循环** | sleep 1s（~0.4–0.5%） | **sleep 2s**（文件已部署；`test_supervisor` 19/0） | 运行中的 supervisor 仍是旧 1s 循环：**下次 supervisor 重启/开机生效**（本轮未为 0.15% 重启 supervisor，避免拉停 tunshare/VPN）；30s delta 实测 9 ticks=0.30%（旧循环） |
+| **supervisor 主循环** | sleep 1s（~0.4–0.5%） | **sleep 2s**（文件已部署；`test_supervisor` 19/0） | 运行中的 supervisor 仍是旧 1s 循环：**18:02 已重启 supervisor 后生效**（新 pid 869；重启时 connlog/cpuwatch 曾按 config 重新启用，随即再次 stop；daemon 979 / stabilityd 955 / netwatch 964 / tunshare 949）；重启前旧循环 30s delta 9 ticks=0.30% |
 
 ### 2.02 现场 CPU delta（17:45–17:46，30s；3000 ticks=100% 单核；已清理测量事故进程，见 §3）
 
@@ -47,7 +47,7 @@
 - `vpnshare ensure` 单次仍 0.36–0.52s（TTL 60s 后均摊 ~0.2s/30s）；其启动、6 个 netlib 探测、`vs_write_vpn` 各占一部分，继续压需要把 vs_ensure 拆到常驻或缓存 nl 快照。
 - `stabilityd` 主循环仍 1s（`DNS_PROBE_EVERY=1`）+ Go 探针/decide/wakewait 基础唤醒（父 0.70% + 子 0.07%）；本轮未合并 Go 子命令。
 - `netmon tick` 单次 0.76s real / ~1.0s CPU（`dns_start` 扫描/上游解析为主），已 60s 一次；`dns_watchdog` 空转检测延迟变为下一拍（≤60s），S-hang 仍靠探针。
-- `vipmap ensure` 0.23s/30s、`portfwd apply` 0.12s/30s；`supervisor` 2s 循环待下次重启生效。
+- `vipmap ensure` 0.23s/30s、`portfwd apply` 0.12s/30s；`supervisor` 2s 循环已于 18:02 重启后生效。
 - 系统侧 netd iptables-restore/system_server 高占用见 §2。
 
 ## 3b. 2.02 部署过程中的 integrity alert（17:30:59，历史事件，未清）
