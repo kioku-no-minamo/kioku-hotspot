@@ -323,3 +323,10 @@ DNS_RESTART_COOLDOWN=30
 PATH_PROBE_EVERY=3
 VIP_PROBE_EVERY=15
 NETCTL_EVERY=4
+
+# 2.03：ColorOS 热点通知/流量统计轮询降载（高级 → 通知，默认开启）。
+# 开=1：ColorOS 私有属性 softap.notify.freq=30（系统默认 3s）；热点流量通知/统计从每 3 秒刷新变为
+#        每 30 秒，显著减少系统 netd 的配额 remove/set 与 iptables-restore 重放（docs/71/72）。
+# 关=0：恢复系统默认 softap.notify.freq=3。
+# 注意：Oplus 在热点客户端数量变化或热点重启时才重新读取该周期；修改后需等客户端重新连接/断开或重启热点。
+SOFTAP_NOTIFY_OPT=1

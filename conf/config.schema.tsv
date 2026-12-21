@@ -123,3 +123,4 @@ DNS_RESTART_COOLDOWN	int	0..86400	30	1	0	重启 5353 的冷却秒数
 PATH_PROBE_EVERY	int	1..86400	3	1	0	客户端路径探针间隔（秒）
 VIP_PROBE_EVERY	int	1..86400	15	1	0	VIP 探针间隔（秒）
 NETCTL_EVERY	int	1..86400	4	1	0	netctl 防漂移对账间隔（秒）
+SOFTAP_NOTIFY_OPT	bool	0|1	1	1	0	热点通知/流量统计轮询降载（softap.notify.freq=30，系统默认 3s；默认开；客户端重连/热点重启生效）

@@ -2,7 +2,7 @@
 /*
  * webui/tools/check-schema.mjs —— WebUI 配置表单与 conf/config.schema.tsv 的回归检查。
  *
- * 权威来源是 conf/config.schema.tsv（113 键）。本脚本保证 webui/src/lib/schema.js
+ * 权威来源是 conf/config.schema.tsv（114 键）。本脚本保证 webui/src/lib/schema.js
  * 的键集合与之一一对应（无缺失/多余/重复），并检查类型映射、secret、enum 选项与默认值。
  *
  * 用法：

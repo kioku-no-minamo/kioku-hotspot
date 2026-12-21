@@ -11,6 +11,10 @@ MODDIR=${0%/*}
 until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 3; done
 sleep 20
 
+# 2.03：ColorOS 热点通知/流量统计轮询降载（softap.notify.freq；高级配置 SOFTAP_NOTIFY_OPT，默认开）。
+# 必须在热点与客户端连接前设置：Oplus 的 mFreq 只在客户端数量变化/热点重启时读取并缓存。
+[ -x "$MODDIR/tools/softap-notify.sh" ] && sh "$MODDIR/tools/softap-notify.sh" apply >/dev/null 2>&1
+
 # 重新准备定位 dex 与运行环境（/data/local/tmp 可能被清）
 cp -f "$MODDIR/getloc/classes.dex" /data/local/tmp/getloc.dex 2>/dev/null
 chmod 644 /data/local/tmp/getloc.dex 2>/dev/null

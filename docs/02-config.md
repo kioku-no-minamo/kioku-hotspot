@@ -153,6 +153,7 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | **保留键（当前脚本无消费者，改它不生效）**；示例/WebUI 仅为兼容旧配置保留 |
 | `NOTIFY` | `1` | 用模块自带 App 发原生常驻通知（状态 / 速率 / 客户端数） |
 | `NOTIFY_HIDE_SYSTEM` | `1` | 每轮把系统那条「个人热点」通知 `snooze` 掉，避免两条并存 |
+| `SOFTAP_NOTIFY_OPT` | `1` | 热点通知/流量统计轮询降载（**默认开启**）：设 ColorOS 私有属性 `softap.notify.freq=30`（系统默认 3s），降低 netd 配额重算 / `iptables-restore` CPU；`0` = 恢复系统默认 3s。修改后需热点客户端重连/断开或重启热点才生效（WebUI 高级 → 通知；docs/72/73） |
 
 要点：
 

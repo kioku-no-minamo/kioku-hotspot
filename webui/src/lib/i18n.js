@@ -58,6 +58,8 @@ const DICT = {
   '关闭确认轮数': ['Close confirm rounds','クローズ確認回数'],
   '常驻状态通知': ['Persistent status','常駐ステータス通知'],
   '隐藏系统热点通知': ['Hide system hotspot notice','システム通知を隠す'],
+  '降低系统热点通知刷新频率': ['Reduce system hotspot notification refresh rate','システムのホットスポット通知の更新頻度を下げる'],
+  '默认开启。把 ColorOS 的 softap.notify.freq 设为 30 秒（系统默认 3 秒）：热点流量通知/流量统计刷新变慢，但可显著减少系统 netd 的配额重算和 iptables-restore 的 CPU 消耗。关闭 = 恢复系统默认 3 秒。修改后需等热点客户端重新连接/断开或重启热点才会生效。': ['On by default. Sets ColorOS softap.notify.freq to 30 seconds (system default: 3 s): hotspot traffic notifications and statistics refresh less often, but this greatly reduces system netd quota recalculation and iptables-restore CPU. Off = restore the system default of 3 s. Takes effect only after a hotspot client connects/disconnects again or the hotspot is restarted.','既定で有効。ColorOS の softap.notify.freq を 30 秒に設定します（システム既定 3 秒）。ホットスポットの通信量通知・統計の更新は遅くなりますが、システム netd のクォータ再計算と iptables-restore の CPU 消費を大幅に減らせます。オフ = システム既定の 3 秒に戻す。変更後はクライアントの再接続/切断、またはホットスポットの再起動後に反映されます。'],
   '自动共享': ['Auto share','自動共有'], '指定 VPN 接口': ['VPN interface','VPN インターフェース'],
   'DNS 劫持目标': ['DNS target','DNS 転送先'], 'DNS 兜底上游': ['DNS fallback upstream','DNS フォールバック上流'], '阻断 IPv6 转发': ['Block IPv6 forwarding','IPv6 転送を遮断'],
   '隧道消失后等待': ['Wait after tunnel loss','トンネル消失後の待機'],

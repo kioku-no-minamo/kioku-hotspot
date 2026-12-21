@@ -134,3 +134,9 @@ getprop softap.notify.freq
 - 未做“客户端重连/重启热点 → 30s 生效后”的真机降载对照（需短暂断开热点客户端，用户选择本轮不执行）。
 - Astrill 5s `requestNetwork`、`com.oplus.nas` 每秒通知刷新、`com.oplus.metis` 的 5GB DataUsageRequest 等其余系统活动仍在；若把 3s 主链降下来后仍有可感知脉冲，应再按 §3 复测归因。
 - `softap.notify.freq` 是 ColorOS 私有属性，系统更新后实现可能变化；文档记录基于本机 `OnePlus PLZ110 / Android 16` 现场反编译与运行状态。
+
+## 6. 2.03 落地（2026-12-21）
+
+- 作为 **WebUI 高级 → 通知 →「降低系统热点通知刷新频率」`SOFTAP_NOTIFY_OPT`（bool，默认开启）** 落地：`1`（默认/缺键）→ `softap.notify.freq=30`；`0/off/false/no` → `3`；见 [docs/73](73-softap-notify-adv-config.md)。
+- 开机 `service.sh` 设置（热点/客户端连接前）、`daemon` 的 `netmon_tick` 每轮热更新、`api.sh do_save` 保存后立即 setprop；说明文字明确「需客户端重连/断开或重启热点才生效」（mFreq 缓存）。
+- 真机：prop=30 但未触发 mFreq 重读时仍 3s 脉冲；`cmd wifi stop-softap` 重启热点后 3s 脉冲消失，FORCE_UPDATE +3/10s → +1/12s，rchar 脉冲 ~24–30s 一次；详见 73 §3。

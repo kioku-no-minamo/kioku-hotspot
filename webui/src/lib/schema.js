@@ -188,7 +188,9 @@ export const SCHEMA = [
     { k: 'NOTIFY', label: '常驻状态通知', type: 'bool', def: '1', on: '开启', off: '关闭',
       hint: '由模块自带 App 发原生通知，显示速率和客户端数；改完重启守护生效。' },
     { k: 'NOTIFY_HIDE_SYSTEM', label: '隐藏系统热点通知', type: 'bool', def: '1', on: '隐藏', off: '保留',
-      hint: '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。' }
+      hint: '每轮把系统那条“个人热点”snooze 掉；卸载即回滚。' },
+    { k: 'SOFTAP_NOTIFY_OPT', label: '降低系统热点通知刷新频率', type: 'bool', def: '1', on: '开启', off: '关闭',
+      hint: '默认开启。把 ColorOS 的 softap.notify.freq 设为 30 秒（系统默认 3 秒）：热点流量通知/流量统计刷新变慢，但可显著减少系统 netd 的配额重算和 iptables-restore 的 CPU 消耗。关闭 = 恢复系统默认 3 秒。修改后需等热点客户端重新连接/断开或重启热点才会生效。' }
   ]},
   { id: 'stable', title: 'DNS 探针 / 稳定性', items: [
     { k: 'SB_FAILOPEN_DELAY', label: 'VPN 断开后延迟放行', unit: '秒', type: 'int', def: '10',

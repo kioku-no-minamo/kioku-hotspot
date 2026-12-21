@@ -39,7 +39,7 @@ t_file "$EXAMPLE" "config.conf.example 存在"
 t_zero $? "config-validate.sh sh -n 通过"
 
 ROWS=$(awk -F '\t' '$1 !~ /^#/ && $1 != "key" && NF > 0 { n++ } END { print n + 0 }' "$SCHEMA")
-t_eq "$ROWS" "113" "schema 数据行 = 113（覆盖全部活跃键）"
+t_eq "$ROWS" "114" "schema 数据行 = 114（覆盖全部活跃键）"
 
 BADCOLS=$(awk -F '\t' '$1 !~ /^#/ && $1 != "key" && NF > 0 {
   if (NF != 7 || $1 == "" || $2 == "" || $3 == "" || $4 == "" || $5 == "" || $6 == "" || $7 == "") bad++
@@ -81,7 +81,7 @@ COV=$(awk -F '\t' '
     for (k in e) if (!(k in s)) extra++
     print miss, extra
   }' "$SCHEMA" "$EXAMPLE")
-t_eq "$COV" "0 0" "schema 与 example 活跃键完全一致（schema=113 / example=113）"
+t_eq "$COV" "0 0" "schema 与 example 活跃键完全一致（schema=114 / example=114）"
 
 # default 列 == config.conf.example 的值（去引号；空值记为 -）。
 DEFAULTS=$(awk -F '\t' '
@@ -117,12 +117,12 @@ t_eq "$(sf HOTSPOT_CHANNEL_FREQ 5)" "1" "HOTSPOT_CHANNEL_FREQ 允许空（不强
 
 # ---------------------------------------------------------------- example / CLI
 run_cv --example --strict
-t_zero "$RC" "--example --strict 通过（example 覆盖全部 113 键）"
+t_zero "$RC" "--example --strict 通过（example 覆盖全部 114 键）"
 t_eq "$OUT" "" "example strict 无输出"
 
 run_cv --example --strict --summary
 t_zero "$RC" "--example --strict --summary 通过"
-t_contains "keys=113 errors=0 warnings=0" "$OUT" "summary 计数：113 keys / 0 errors / 0 warnings"
+t_contains "keys=114 errors=0 warnings=0" "$OUT" "summary 计数：114 keys / 0 errors / 0 warnings"
 
 run_cv --example --strict --quiet
 t_zero "$RC" "--example --strict --quiet 通过"
@@ -172,11 +172,11 @@ run_cv "--file=$EXAMPLE" --strict --quiet
 t_zero "$RC" "--file=PATH 形式通过"
 
 # ---------------------------------------------------------------- 合法配置
-# 设备上可能把 CPU_WATCH 追加在末尾；去掉原行再追加，仍是 113 键；密码带 $ / 反引号 / #。
+# 设备上可能把 CPU_WATCH 追加在末尾；去掉原行再追加，仍是 114 键；密码带 $ / 反引号 / #。
 grep -v -e '^CPU_WATCH=' -e '^HOTSPOT_PASSWORD=' "$EXAMPLE" > "$WORK/runtime.conf"
 printf '%s\n' 'HOTSPOT_PASSWORD="p@ss$w0rd `tick` #hash"' 'CPU_WATCH=1' >> "$WORK/runtime.conf"
 run_cv --file "$WORK/runtime.conf" --strict --quiet
-t_zero "$RC" "合法运行时配置（113 键，含特殊字符密码、CPU_WATCH 在末尾）通过 strict"
+t_zero "$RC" "合法运行时配置（114 键，含特殊字符密码、CPU_WATCH 在末尾）通过 strict"
 t_eq "$OUT" "" "合法运行时配置 --quiet 无输出"
 
 # 引号 / 行内注释 / export / 空格 / 空值 / 逗号与空格列表 / 分号映射 / IP 列表。
@@ -305,7 +305,7 @@ t_eq "$OUT" "" "缺失键非 strict 无输出"
 run_cv --file "$WORK/missing.conf" --strict --summary
 t_nonzero "$RC" "--strict 把缺失文档键当 error"
 t_contains "NETMON_SNIFF: missing documented key" "$OUT" "缺失键诊断（无行号）"
-t_contains "keys=112 errors=1 warnings=0" "$OUT" "缺失 1 键 summary：112 keys / 1 error"
+t_contains "keys=113 errors=1 warnings=0" "$OUT" "缺失 1 键 summary：113 keys / 1 error"
 
 # ---------------------------------------------------------------- 重复键
 cp "$EXAMPLE" "$WORK/dup.conf"
@@ -360,7 +360,7 @@ if [ -e "$WORK/cmd_pwned" ]; then t_bad "config-validate 执行了 config 里的
 run_cv --example --strict --json
 t_zero "$RC" "--example --strict --json 退出 0"
 t_contains '"ok":true' "$OUT" "json ok=true"
-t_contains '"keys":113' "$OUT" "json keys=113"
+t_contains '"keys":114' "$OUT" "json keys=114"
 t_contains '"errors":0' "$OUT" "json errors=0"
 t_contains '"warnings":0' "$OUT" "json warnings=0"
 if command -v node >/dev/null 2>&1; then
@@ -385,11 +385,11 @@ fi
 # ---------------------------------------------------------------- --missing 报告
 run_cv --example --missing
 t_zero "$RC" "--example --missing 退出 0（缺键本身不算 error）"
-t_eq "$OUT" "missing=0" "--missing 在 113 键 example 上输出 missing=0（无 MISSING 行）"
+t_eq "$OUT" "missing=0" "--missing 在 114 键 example 上输出 missing=0（无 MISSING 行）"
 
 run_cv --example --missing --summary
 t_zero "$RC" "--example --missing --summary 退出 0"
-t_contains "keys=113 errors=0 warnings=0 missing=0" "$OUT" "--missing --summary 在 summary 行追加 missing=0"
+t_contains "keys=114 errors=0 warnings=0 missing=0" "$OUT" "--missing --summary 在 summary 行追加 missing=0"
 
 run_cv --example --missing --json
 t_zero "$RC" "--example --missing --json 退出 0"
@@ -402,16 +402,16 @@ else
   t_ok "跳过 node JSON 语法校验（无 node）"
 fi
 
-# 只含 3 键的临时文件：缺 110 键；列出键名/类型/默认值，已有键不列。
+# 只含 3 键的临时文件：缺 111 键；列出键名/类型/默认值，已有键不列。
 cat > "$WORK/few.conf" <<'EOF'
 HOTSPOT_SSID="My WiFi"
 POLL_INTERVAL=30
 VPN_SHARE=auto
 EOF
 run_cv --file "$WORK/few.conf" --missing --summary
-t_zero "$RC" "subset 缺 110 键非 strict 仍 exit 0（--missing --summary）"
-t_contains "keys=3 errors=0 warnings=0 missing=110" "$OUT" "--missing --summary: keys=3 / missing=110"
-t_eq "$(printf '%s\n' "$OUT" | grep -c '^MISSING')" "110" "--missing 每行一个缺失键（110 行）"
+t_zero "$RC" "subset 缺 111 键非 strict 仍 exit 0（--missing --summary）"
+t_contains "keys=3 errors=0 warnings=0 missing=111" "$OUT" "--missing --summary: keys=3 / missing=111"
+t_eq "$(printf '%s\n' "$OUT" | grep -c '^MISSING')" "111" "--missing 每行一个缺失键（111 行）"
 t_eq "$(printf '%s\n' "$OUT" | grep '^MISSING' | sed -n '1p' | cut -f1-4)" \
      "$(printf 'MISSING\tMIN_BATTERY_LEVEL\tint\t50')" \
      "MISSING 首行按 schema 顺序且 key/type/default 列正确"
@@ -421,11 +421,11 @@ t_not_contains "$(printf 'MISSING\tPOLL_INTERVAL\t')" "$OUT" "已有键不列入
 
 run_cv --file "$WORK/few.conf" --missing --json
 t_zero "$RC" "subset --missing --json 退出 0"
-t_contains '"missing":110' "$OUT" "--missing --json 含 missing=110"
+t_contains '"missing":111' "$OUT" "--missing --json 含 missing=111"
 t_contains '"key":"MIN_BATTERY_LEVEL"' "$OUT" "--missing --json missing_keys 含键名"
 if command -v node >/dev/null 2>&1; then
   printf '%s' "$OUT" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' 2>/dev/null
-  t_zero $? "--missing --json（110 缺键）是合法 JSON（node 校验）"
+  t_zero $? "--missing --json（111 缺键）是合法 JSON（node 校验）"
 else
   t_ok "跳过 node JSON 语法校验（无 node）"
 fi
@@ -434,17 +434,17 @@ fi
 run_cv --file "$WORK/few.conf" --missing --strict --summary
 t_nonzero "$RC" "--missing --strict：缺键仍按 error 处理（exit 1）"
 t_contains "NETMON_SNIFF: missing documented key" "$OUT" "--strict 缺键诊断保持原样"
-t_contains "errors=110" "$OUT" "--strict 下 errors=110"
-t_contains "missing=110" "$OUT" "--strict 与 --missing 同用：summary 仍含 missing=110"
+t_contains "errors=111" "$OUT" "--strict 下 errors=111"
+t_contains "missing=111" "$OUT" "--strict 与 --missing 同用：summary 仍含 missing=111"
 
 # --quiet 只抑制 warning，不抑制显式请求的 --missing 报告。
 run_cv --file "$WORK/few.conf" --missing --quiet
 t_zero "$RC" "--missing --quiet 退出 0"
 t_contains "$(printf 'MISSING\tMIN_BATTERY_LEVEL\tint\t50\t')" "$OUT" "--quiet 不抑制 --missing 报告"
 
-# --missing 不吞掉原有 error，也不改退出码：bad_bool 仍是 113 键 → missing=0。
+# --missing 不吞掉原有 error，也不改退出码：bad_bool 仍是 114 键 → missing=0。
 run_cv --file "$WORK/bad_bool.conf" --missing --summary
 t_nonzero "$RC" "--missing 不改原有 error 的退出码（bad_bool 仍 exit 1）"
-t_contains "keys=113 errors=1 warnings=0 missing=0" "$OUT" "--missing + error：summary 仍 errors=1 / missing=0"
+t_contains "keys=114 errors=1 warnings=0 missing=0" "$OUT" "--missing + error：summary 仍 errors=1 / missing=0"
 
 t_summary
