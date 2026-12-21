@@ -38,7 +38,10 @@ _state_esc() {
 }
 
 # 从扁平 JSON 中取一个 key 的值（字符串反转义；数字/布尔原样返回）。
-state_get() {
+# 2.02：原实现每次 state_get 都 fork 一个 awk（vpnshare ensure 一轮 ~25 次 ≈ 0.5s CPU，
+# clients/dhcpdns/netmon/stabilityd 也大量调用）。快速路径用纯 shell 读 state_write 的
+# 紧凑单行 JSON（无 fork）；遇到带空格/转义/缺 key 的旧格式/手写 JSON 自动回退原 awk。
+_state_get_awk() {
   local __f="$1" __k="$2"
   [ -f "$__f" ] || return 1
   awk -v key="$__k" '
@@ -74,6 +77,35 @@ state_get() {
     { s = s $0 }
     END { printf "%s", jget(s, key) }
   ' "$__f"
+}
+
+state_get() {
+  local __f="$1" __k="$2" __s="" __line __pat __rest __val
+  [ -f "$__f" ] || return 1
+  while IFS= read -r __line || [ -n "$__line" ]; do __s=$__s$__line; done < "$__f" 2>/dev/null
+  __pat='"'"$__k"'":'
+  case "$__s" in *"$__pat"*) ;; *) _state_get_awk "$__f" "$__k"; return ;; esac
+  __rest=${__s#*"$__pat"}
+  while :; do
+    case "$__rest" in
+      [[:space:]]*) __rest=${__rest#?} ;;
+      *) break ;;
+    esac
+  done
+  case "$__rest" in
+    \"*)
+      __rest=${__rest#\"}
+      __val=${__rest%%\"*}
+      case "$__val" in *'\'*) _state_get_awk "$__f" "$__k"; return ;; esac
+      printf '%s' "$__val"
+      ;;
+    *)
+      # 非字符串标量（数字/true/false）：取到首个非 [A-Za-z0-9_.+-] 字符为止。
+      # 不用 `[,}]` 字符类：bash/mksh 的 ${var%%…} 会把未转义的 `}` 当展开结束符。
+      __val=${__rest%%[!A-Za-z0-9_.+-]*}
+      printf '%s' "$__val"
+      ;;
+  esac
 }
 
 # 校验一个 JSON 状态文件：schema 里的必填 key 都在，类型对；不允许 schema 之外的 key。

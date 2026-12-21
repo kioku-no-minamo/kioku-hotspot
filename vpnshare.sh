@@ -219,15 +219,16 @@ vs_ensure() {
   [ "${VS_FORCE:-0}" = "1" ] && force=1
 
   # ---- 先写一版（schema 要求 state 必填）；reconcile 后按 netctl.json 回填 ----
+  # 2.02：只有 force=1（要 reconcile）才需要预写；force=0 时意图未变且不 reconcile，
+  # 直接等下面回填后写一次即可（旧版每轮写两次 vpn.json ≈ 0.13s；稳定态省一半）。
   case "$prev_state" in on|off|partial|absent|disabled) ;; *) prev_state="" ;; esac
   if [ "$want" = "0" ]; then
     if [ -f "$OFF_FLAG" ] && [ "$VPN_SHARE" != "off" ]; then st0=disabled; else st0=off; fi
   else
     case "$prev_state" in on|partial) st0=$prev_state ;; *) st0=absent ;; esac
   fi
-  vs_write_vpn "$want" "$st0" "$dm" "$why" || vs_log "! state_write vpn.json failed"
-
   if [ "$force" = "1" ]; then
+    vs_write_vpn "$want" "$st0" "$dm" "$why" || vs_log "! state_write vpn.json failed"
     sh "$NETCTL" reconcile --force >/dev/null 2>&1; rc=$?
   else
     # 2.00：意图未变（force=0）且上次已成功回填 → 跳过每轮无谓 reconcile（旧版每次 ~0.6s CPU）。

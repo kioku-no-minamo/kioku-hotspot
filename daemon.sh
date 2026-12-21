@@ -463,9 +463,33 @@ ensure_firewall() {
 # 重建链冲掉了才重下发。失败绝不半途留规则。
 VPN_SHARE_SH="$MODDIR/vpnshare.sh"
 NOTIFY_SH="$MODDIR/tools/notify.sh"        # 常驻通知（Termux:API），失败不影响守护
-vpn_ensure()   { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" ensure   >/dev/null 2>&1; }
+_VPN_ENSURE_LAST=0; _VPN_ENSURE_SIG=""
+# 2.02：vpnshare ensure 稳定态每 VPN_ENSURE_EVERY（默认 60s）跑一次；VPN/隧道/DNS 代理
+# 状态指纹变化（net.json vpn、tun.json phase/ready、dns.json proxy_alive/addr）则立即跑。
+# 旧版每轮 30s 调一次（~0.5s CPU）；VPN 重连/代理切换仍能在下一轮（≤30s）内被指纹感知。
+vpn_ensure() {
+  [ -f "$VPN_SHARE_SH" ] || return 0
+  local _now _st _sig _vpnjson="${AH_STATE_DIR:-/data/local/tmp/ah_state}/vpn.json"
+  _now=$(date +%s)
+  _st="${AH_STATE_DIR:-/data/local/tmp/ah_state}"
+  _sig="$(state_get "$_st/net.json" vpn 2>/dev/null)|$(state_get "$_st/tun.json" phase 2>/dev/null)|$(state_get "$_st/tun.json" ready 2>/dev/null)|$(state_get "$_st/dns.json" proxy_alive 2>/dev/null)|$(state_get "$_st/dns.json" addr 2>/dev/null)"
+  if [ -f "$_vpnjson" ] && [ "$_sig" = "$_VPN_ENSURE_SIG" ] \
+     && [ $((_now - ${_VPN_ENSURE_LAST:-0})) -lt "${VPN_ENSURE_EVERY:-60}" ]; then
+    return 0
+  fi
+  _VPN_ENSURE_LAST=$_now; _VPN_ENSURE_SIG=$_sig
+  sh "$VPN_SHARE_SH" ensure >/dev/null 2>&1
+}
 vpn_teardown() { [ -f "$VPN_SHARE_SH" ] && sh "$VPN_SHARE_SH" teardown >/dev/null 2>&1; }
-dhcp_dns_guard() { [ -x "$DHCPDNS_SH" ] && sh "$DHCPDNS_SH" ensure >/dev/null 2>&1; }
+_DHCP_ENSURE_LAST=0
+# 2.02：稳定态 60s 一次；dns_tether 重生由 Go/shell 的 ~2s guard 立即 ensure（stabilityd:1606-1613），
+# 这里只是守护兜底。enable_hotspot 时清零保证重新开机/切热点立即下发 DHCP DNS。
+dhcp_dns_guard() {
+  [ -x "$DHCPDNS_SH" ] || return 0
+  local _now; _now=$(date +%s)
+  if [ $((_now - ${_DHCP_ENSURE_LAST:-0})) -lt "${DHCP_DNS_ENSURE_EVERY:-60}" ]; then return 0; fi
+  if sh "$DHCPDNS_SH" ensure >/dev/null 2>&1; then _DHCP_ENSURE_LAST=$_now; fi
+}
 vip_guard() {
   local c="$MODDIR/config.conf" vipjson="${AH_STATE_DIR:-/data/local/tmp/ah_state}/vip.json" _vip_want=0
   [ -x "$VIP_SH" ] || return 0
@@ -485,7 +509,15 @@ vip_guard() {
 }
 
 # ---------------- 可选功能（默认关闭，未启用时不产生任何副作用） ----------------
-clients_apply() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; }
+_CLIENTS_APPLY_LAST=0
+# 2.02：稳定态 60s 一次（clients.json 签名未变本来就不 reconcile；这里省掉每次 ~0.15-0.24s 的
+# 解析/扫描）。白名单/踢人等管理命令自身会立即 apply；enable_hotspot 时清零立即补一次。
+clients_apply() {
+  [ -x "$MODDIR/tools/clients.sh" ] || return 0
+  local _now; _now=$(date +%s)
+  if [ $((_now - ${_CLIENTS_APPLY_LAST:-0})) -lt "${CLIENTS_APPLY_EVERY:-60}" ]; then return 0; fi
+  if sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; then _CLIENTS_APPLY_LAST=$_now; fi
+}
 clients_clear() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" clear >/dev/null 2>&1; }
 portfwd_apply() { [ "${PORTFWD_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" apply >/dev/null 2>&1; }
 portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1; }
@@ -983,6 +1015,8 @@ ensure_wifi_on() {
 
 enable_hotspot() {
   is_hotspot_on && { log_group act "enable-skip" "· hotspot already running, skipping enable"; return 0; }
+  # 2.02：重新开热点时清掉 TTL 缓存，保证 vpnshare/dhcpdns/clients 立即各跑一次（不等 60s）。
+  _VPN_ENSURE_LAST=0; _VPN_ENSURE_SIG=""; _DHCP_ENSURE_LAST=0; _CLIENTS_APPLY_LAST=0
   softap_no_idle_off
   ensure_wifi_on
   apply_forced_channel   # 必须在 softap 启动前下发，启动时才会采用
@@ -1584,7 +1618,9 @@ while true; do
     softap_no_idle_off
     log_group act "force" "· force mode (ignoring charge/temperature/location conditions)"
     ensure_wifi_on
+    _force_hs_on=0
     if is_hotspot_on; then
+      _force_hs_on=1
       apply_alias
       refresh_forced_channel
       ensure_firewall
@@ -1597,8 +1633,9 @@ while true; do
     fi
     # USB-only：AP 没开也要保持别名和共享规则
     if [ -n "$(share_ifaces)" ]; then
-      apply_alias
-      vpn_ensure
+      # 2.02：hotspot 已 on 时上面已 apply_alias + vpn_ensure；旧版这里又调一次
+      # （vpnshare ensure ~0.5s/轮 重复）→ 只在 AP 没开（USB-only / 刚刚拉不起来）时补。
+      if [ "$_force_hs_on" != 1 ]; then apply_alias; vpn_ensure; fi
       dhcp_dns_guard
       vip_guard
     fi

@@ -638,19 +638,29 @@ dns_in_grace() {
   [ $((now - st)) -lt "${DNS_GRACE:-15}" ]
 }
 
-# 运行中空转自愈：每轮 tick 采样 2 秒，>120 tick（≈ 60 tick/s）就重启代理。
-# 宽限期内的尖峰不算（见 dns_in_grace）。
+# 运行中空转自愈：旧版每轮 tick 内 sleep 2 采样，>120 tick（≈60 tick/s）就重启代理；
+# 2.02：改为**跨拍采样**（$DIR/dns.cpu.sample 记 `pid ts ticks`），不再 sleep 2s、不长时间
+# 持 dns 控制锁，也不再阻塞 daemon 一轮 2s（netmon tick 2.7s real 的主要来源）。
+# 间隔 ≥2s 才比较；同一 pid、非宽限期；平均 >55 tick/s（≈≥92% 单核）才重启（原 60/s）。
+# 宽限期内的尖峰不算（见 dns_in_grace）；S-hang 仍由 stabilityd/Go 探针更快发现。
 dns_watchdog() {
-  local p a b
+  local p a now lp lt lk el
   [ "$NETMON" = "1" ] && [ "$NETMON_DNS" = "1" ] || return 0
   dns_alive || return 0
   dns_in_grace && return 0
   p=$(cat "$DNSPID" 2>/dev/null); [ -n "$p" ] || return 0
   a=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$a" ] || return 0
-  sleep 2
-  b=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null); [ -n "$b" ] || return 0
-  [ $((b - a)) -gt 120 ] || return 0
-  log "dns proxy spinning ($((b - a)) ticks/2s), restarting"
+  now=$(date +%s)
+  lp=""; lt=0; lk=0
+  read lp lt lk < "$DIR/dns.cpu.sample" 2>/dev/null || true
+  printf '%s %s %s\n' "$p" "$now" "$a" > "$DIR/dns.cpu.sample" 2>/dev/null
+  case "$lp:$lt:$lk" in *[!0-9:]*|::*|*::*) return 0 ;; esac
+  [ "$lp" = "$p" ] || return 0
+  el=$((now - lt))
+  [ "$el" -ge 2 ] || return 0
+  [ "$a" -gt "$lk" ] || return 0
+  [ $((a - lk)) -gt $((55 * el)) ] || return 0
+  log "dns proxy spinning ($((a - lk)) ticks/${el}s), restarting"
   dns_restart
 }
 

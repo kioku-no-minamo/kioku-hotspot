@@ -622,7 +622,9 @@ run_inner() {
     start_due_slots
     if [ "$DIRTY" = 1 ] || [ $((_tick % 15)) -eq 0 ]; then write_state; fi
     _tick=$((_tick + 1))
-    sleep 1 9>&-
+    # 2.02：主循环 1s→2s（19h ~286s CPU/0.4%→~0.2%）；refresh_cfg 仍每 5 拍=10s、state 15 拍=30s，
+    # 槽位退出检测最多晚 2s（cmd stop/restart 等待上限 15s，测试与操作均覆盖）。
+    sleep 2 9>&-
   done
   log "supervisor stopping pid=$$"
   stop_all_slots

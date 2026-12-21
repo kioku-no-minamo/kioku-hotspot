@@ -63,7 +63,7 @@ t_contains 'vip probe recovered (target $VIP_TARGET)' "$SD" "恢复日志仍保�
 
 # ---- stabilityd dns_stop_watch_loop：心跳新鲜 1s，过期/缺失 0.25s ----
 t_contains '_hb0=$(cat "$NETMON_DIR/dns.watch_go"' "$SD" "dns_watch 兜底循环先读心跳"
-t_contains 'if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 1' "$SD" "心跳新鲜 → sleep 1（4×/s → 1×/s）"
+t_contains 'if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 2' "$SD" "心跳新鲜 → sleep 2（4×/s → 0.5×/s；2.02）"
 t_contains 'else sleep 0.25 2>/dev/null || sleep 1; fi' "$SD" "心跳过期 → sleep 0.25 细粒度"
 t_contains '旧版无论 Go 是否接管都 4×/s 唤醒' "$SD" "dns_watch 唤醒注释（2.00）"
 
@@ -196,6 +196,45 @@ t_contains 'dnsWatchPacing' "$GO" "Go dnswatch pacing 状态"
 t_contains 'startPacing' "$GO" "Go dnswatch 启动即读 config + 写心跳"
 t_contains 'housekeeping' "$GO" "大 tick 时 housekeeping 保心跳新鲜"
 
+echo "== 3c. 2.02：state_get 快速路径 / 非阻塞 dns_watchdog / TTL 缓存 / force 去重 / supervisor 2s =="
+ST=$(cat "$ROOT/tools/state.sh"); SUP=$(cat "$ROOT/tools/supervisor.sh")
+t_contains '_state_get_awk() {' "$ST" "state_get 保留 awk 回退实现"
+t_contains 'while IFS= read -r __line || [ -n "$__line" ]' "$ST" "state_get 纯 shell 读 JSON（无 fork 快路径）"
+t_contains 'state_get() {' "$ST" "state_get 快速路径入口"
+# 运行时：紧凑 JSON / 空格 JSON / 数字 / 空串 / 空格 / 冒号= 值，快速与 awk 结果一致
+cat > "$WORK/sget.sh" <<'EOF'
+. "$1"
+f="$2"; k="$3"
+a=$(state_get "$f" "$k"); b=$(_state_get_awk "$f" "$k")
+[ "$a" = "$b" ] && printf 'SAME:%s=[%s]\n' "$k" "$a" || printf 'DIFF:%s fast=[%s] awk=[%s]\n' "$k" "$a" "$b"
+EOF
+printf '{"v":1,"ts":123,"want":"0","s":"hello world","z":"","q":"a=b:c","n":42}\n' > "$WORK/sg1.json"
+for _k in v ts want s z q n; do
+  SG1=$(sh "$WORK/sget.sh" "$ROOT/tools/state.sh" "$WORK/sg1.json" "$_k" 2>&1)
+  t_contains "SAME:$_k=" "$SG1" "state_get 快速=awk: $_k"
+done
+printf '{"v": 1, "want": "1"}\n' > "$WORK/sg2.json"
+SG2=$(sh "$WORK/sget.sh" "$ROOT/tools/state.sh" "$WORK/sg2.json" want 2>&1)
+t_contains 'SAME:want=[1]' "$SG2" "带空格 JSON 回退 awk（保持原语义）"
+t_eq "$(sh -c '. "$1"; state_get "$2" missing' _ "$ROOT/tools/state.sh" "$WORK/sg1.json")" "" "缺 key 返回空（awk 回退）"
+
+# dns_watchdog：跨拍采样、不再 sleep 2；阈值换算 55 ticks/s
+NWD=$(printf '%s\n' "$NM" | sed -n '/^dns_watchdog() {/,/^}/p')
+t_contains 'dns.cpu.sample' "$NWD" "dns_watchdog 跨拍采样文件"
+t_not_contains 'sleep 2' "$NWD" "dns_watchdog 不再 sleep 2（不阻塞 tick/dns 锁）"
+t_contains '55 * el' "$NWD" "dns_watchdog 阈值 55 ticks/s（≈原 60/s）"
+t_contains 'a - lk' "$NWD" "dns_watchdog 用采样差值判断空转"
+
+# daemon 2.02：TTL 缓存 + force 重复 helper 去重 + enable 重置
+t_contains 'VPN_ENSURE_EVERY:-60' "$DM" "vpn_ensure TTL 60s"
+t_contains '_VPN_ENSURE_SIG' "$DM" "vpn 指纹变化立即 ensure"
+t_contains 'CLIENTS_APPLY_EVERY:-60' "$DM" "clients_apply TTL 60s"
+t_contains 'DHCP_DNS_ENSURE_EVERY:-60' "$DM" "dhcp_dns_guard TTL 60s"
+t_contains '_force_hs_on=1' "$DM" "force 分支记录 hotspot 已 on"
+t_contains 'if [ "$_force_hs_on" != 1 ]; then apply_alias; vpn_ensure; fi' "$DM" "force 分支不重复 apply_alias/vpn_ensure"
+t_contains '_VPN_ENSURE_LAST=0; _VPN_ENSURE_SIG=""; _DHCP_ENSURE_LAST=0; _CLIENTS_APPLY_LAST=0' "$DM" "enable_hotspot 清零 TTL（立即补一次）"
+t_contains 'sleep 2 9>&-' "$SUP" "supervisor 主循环 2s"
+
 echo "== 4. 文档/配置/进程证据（可选，存在才断言） =="
 if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
   DOC=$(cat "$ROOT/docs/67-cpu-teardown-loop-fixes.md")
@@ -205,7 +244,7 @@ if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
 else
   t_ok "docs/67 尚未写（lead 稍后补；可选）"
 fi
-for _d in docs/68-cpu-helper-optimizations.md docs/69-go-dnswatch-tick.md; do
+for _d in docs/68-cpu-helper-optimizations.md docs/69-go-dnswatch-tick.md docs/70-cpu-cache-netmon-watchdog.md; do
   if [ -f "$ROOT/$_d" ]; then t_ok "$_d 已写"; else t_ok "$_d 尚未写（lead 稍后补；可选）"; fi
 done
 t_summary
