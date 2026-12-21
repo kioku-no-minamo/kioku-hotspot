@@ -2,7 +2,7 @@
 <!-- 默认（英文）：系统语言不是中/日时用它兜底。
      桌面上的应用名、钉到桌面的快捷方式名都取这里的 app_name。 -->
 <resources>
-    <string name="app_name">kioku hotspot</string>
-    <string name="shortcut_short">kioku hotspot</string>
-    <string name="shortcut_long">kioku hotspot WebUI</string>
+    <string name="app_name">Kioku Hotspot</string>
+    <string name="shortcut_short">Kioku Hotspot</string>
+    <string name="shortcut_long">Kioku Hotspot WebUI</string>
 </resources>

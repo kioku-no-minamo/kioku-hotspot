@@ -1628,7 +1628,7 @@ function aboutView() {
   return html`
     <div class="card hero">
       <div class="card-head"><h2>${ic('info', 20)}${t('关于')}</h2>${badge(a.version ? 'ok' : '', a.version || '')}</div>
-      <div class="big">${a.name || 'kioku hotspot'}</div>
+      <div class="big">${a.name || 'Kioku Hotspot'}</div>
       <p class="small muted" style="margin:0">${a.tagline || 'An Auto Hotspot Trigger.'}</p>
       ${kvRow(t('作者'), html`<span class="mono">${a.author || '—'}</span>`)}
       ${kvRow(t('版本'), html`<span class="mono">${a.version || '—'}</span>`)}
@@ -1786,7 +1786,7 @@ function statusSummary() {
 let eggTaps = 0;          // 连点标题的次数（彩蛋）
 
 const DEMO_ABOUT = {
-  name: 'kioku hotspot', tagline: 'An Auto Hotspot Trigger.', author: 'kioku-no-minamo',
+  name: 'Kioku Hotspot', tagline: 'An Auto Hotspot Trigger.', author: 'kioku-no-minamo',
   repo: 'https://github.com/kioku-no-minamo/kioku-hotspot', version: '1.30',
   installed: '1796000000', seconds: 138374, sessions: 29, shell_lines: 3496, bundle_kb: 315,
 };

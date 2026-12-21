@@ -9,7 +9,7 @@ final class Shell {
     /** 模块 id（= /data/adb/modules/<id>） */
     static final String MODULE_ID = "auto_hotspot";
     /** 模块名，只用于任务标题；与 module.prop 的 name 不同也无妨 */
-    static final String MODULE_NAME = "kioku hotspot";
+    static final String MODULE_NAME = "Kioku Hotspot";
 
     /**
      * 打开 WebUI 的完整命令。

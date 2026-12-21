@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# 构建 AutoHotspot.apk（kioku hotspot 桌面图标组件；APK 文件名沿用历史名，应用名/包名见 AndroidManifest.xml）
+# 构建 AutoHotspot.apk（Kioku Hotspot 桌面图标组件；APK 文件名沿用历史名，应用名/包名见 AndroidManifest.xml）
 # 依赖：aapt2、d8、apksigner、openjdk（pkg install aapt2 d8 apksigner openjdk-17）
 set -e
 cd "$(dirname "$0")"
@@ -20,7 +20,7 @@ else
     fi
     keytool -genkeypair -keystore "$KS" -alias ah -keyalg RSA -keysize 2048 \
         -validity 36500 -storepass "$KS_PASS" -keypass "$KS_PASS" \
-        -dname "CN=kioku hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
+        -dname "CN=Kioku Hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
 fi
 
 OUT=build
@@ -33,7 +33,7 @@ echo "== 2/6 链接资源 + manifest"
 aapt2 link -o "$OUT/base.apk" -I "$SDK" \
     --manifest AndroidManifest.xml --java "$OUT/gen" \
     --min-sdk-version 26 --target-sdk-version 33 \
-    --version-code 1 --version-name 1.0 \
+    --version-code 2 --version-name 1.1 \
     "$OUT/res.zip"
 
 echo "== 3/6 javac"

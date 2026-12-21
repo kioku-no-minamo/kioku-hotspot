@@ -265,9 +265,9 @@ if [ "$INSTALLED" = "1" ]; then
   cmd appops set "$PKG" POST_NOTIFICATION allow >/dev/null 2>&1
   # 别被系统的后台冻结掐掉通知刷新
   dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1
-  ui_print "- 已安装「kioku hotspot」组件（应用抽屉里的图标即可打开 WebUI）"
+  ui_print "- 已安装「Kioku Hotspot」组件（应用抽屉里的图标即可打开 WebUI）"
   ui_print "  想把图标放到桌面：从抽屉拖出来，或跑 tools/pin.sh"
-  ui_print "  首次点图标若提示需要 root：KernelSU → 超级用户 → 给「kioku hotspot」打开开关"
+  ui_print "  首次点图标若提示需要 root：KernelSU → 超级用户 → 给「Kioku Hotspot」打开开关"
   # 2.04：包名改为 com.kiokunominamo.autohotspot；旧包（com.m.autohotspot）若还在，
   # 升级时清理掉，避免桌面出现两个图标 / 旧通知残留（旧快捷方式会消失，需要重新钉）。
   if [ "$PKG" != "$LEGACY_PKG" ]; then

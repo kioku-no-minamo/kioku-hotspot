@@ -986,7 +986,7 @@ split=deepseek.com`);let e=Math.floor(Date.now()/1e3);W.stab=Ba([`health=up`,`he
     <md-text-button @click=${()=>Ks(e)}>${H(t,18,`icon`)}${R(n)}</md-text-button>`;return b`
     <div class="card hero">
       <div class="card-head"><h2>${H(`info`,20)}${R(`关于`)}</h2>${K(e.version?`ok`:``,e.version||``)}</div>
-      <div class="big">${e.name||`kioku hotspot`}</div>
+      <div class="big">${e.name||`Kioku Hotspot`}</div>
       <p class="small muted" style="margin:0">${e.tagline||`An Auto Hotspot Trigger.`}</p>
       ${G(R(`作者`),b`<span class="mono">${e.author||`—`}</span>`)}
       ${G(R(`版本`),b`<span class="mono">${e.version||`—`}</span>`)}
@@ -1058,7 +1058,7 @@ split=deepseek.com`);let e=Math.floor(Date.now()/1e3);W.stab=Ba([`health=up`,`he
                       @click=${()=>Vo(e.name)}></md-filter-chip>`)}
                 </div>
                 ${r.length>io?b`<p class="small muted" style="margin:0">${R(`仅显示最近 ${io} 个归档`)}</p>`:S}`:b`<p class="small muted" style="margin:0">${R(`暂无日志归档`)}</p>`}
-    </div>`}async function ec(){try{await navigator.clipboard.writeText(W.logText||``),X(`已复制`)}catch{X(`复制失败`)}}function tc(){let e=W.st;if(!e)return`正在读取…`;let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=U(e.batt_level,NaN);return`${R(t?`强制模式`:n?`热点已开`:`自动待命`)} · ${R(`电量`)} ${isFinite(i)?i+`%`:`?`}`+(r?` · PID ${e.pid}`:` · ${R(`守护未运行`)}`)}var nc=0,rc={name:`kioku hotspot`,tagline:`An Auto Hotspot Trigger.`,author:`kioku-no-minamo`,repo:`https://github.com/kioku-no-minamo/kioku-hotspot`,version:`1.30`,installed:`1796000000`,seconds:138374,sessions:29,shell_lines:3496,bundle_kb:315};async function ic(){W.about||(W.about=M&&!N()?Ba(await F(`about`)):{...rc},Q())}async function ac(){await ic(),W.egg=!0,nc=0,Q()}function oc(e){let t=String(e&&e.repo||``).replace(/\.git$/,``);return t?t.split(`/`).pop():``}function sc(){nc+=1,nc>=7?ac():nc>=3&&X(R(`还差 ${7-nc} 次`))}function cc(){if(!W.egg)return S;let e=W.about||{},t=`—`;if(e.installed){let n=new Date(e.installed*1e3);t=n.getFullYear()+`-`+String(n.getMonth()+1).padStart(2,`0`)+`-`+String(n.getDate()).padStart(2,`0`)}return b`
+    </div>`}async function ec(){try{await navigator.clipboard.writeText(W.logText||``),X(`已复制`)}catch{X(`复制失败`)}}function tc(){let e=W.st;if(!e)return`正在读取…`;let t=e.force===`1`,n=e.ap_up===`1`,r=e.alive===`1`,i=U(e.batt_level,NaN);return`${R(t?`强制模式`:n?`热点已开`:`自动待命`)} · ${R(`电量`)} ${isFinite(i)?i+`%`:`?`}`+(r?` · PID ${e.pid}`:` · ${R(`守护未运行`)}`)}var nc=0,rc={name:`Kioku Hotspot`,tagline:`An Auto Hotspot Trigger.`,author:`kioku-no-minamo`,repo:`https://github.com/kioku-no-minamo/kioku-hotspot`,version:`1.30`,installed:`1796000000`,seconds:138374,sessions:29,shell_lines:3496,bundle_kb:315};async function ic(){W.about||(W.about=M&&!N()?Ba(await F(`about`)):{...rc},Q())}async function ac(){await ic(),W.egg=!0,nc=0,Q()}function oc(e){let t=String(e&&e.repo||``).replace(/\.git$/,``);return t?t.split(`/`).pop():``}function sc(){nc+=1,nc>=7?ac():nc>=3&&X(R(`还差 ${7-nc} 次`))}function cc(){if(!W.egg)return S;let e=W.about||{},t=`—`;if(e.installed){let n=new Date(e.installed*1e3);t=n.getFullYear()+`-`+String(n.getMonth()+1).padStart(2,`0`)+`-`+String(n.getDate()).padStart(2,`0`)}return b`
     <div class="card">
       <div class="card-head"><h2>${H(`info`,20)}${R(`关于`)}</h2><span class="sub">${R(`你点了 7 下`)}</span></div>
       ${G(R(`版本`),b`<span class="mono">${e.version||`—`}</span>`)}

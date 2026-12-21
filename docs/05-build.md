@@ -95,25 +95,25 @@ KS_PASS='你的口令' ./build.sh
 
 ---
 
-### 9.5 桌面显示的名字（2.04 起统一品牌 kioku hotspot）
+### 9.5 桌面显示的名字（2.04 起统一品牌 Kioku Hotspot）
 
 应用名（桌面图标下方那一行）和钉到桌面的快捷方式名都来资源，三份；**2.04 起三语都显示同一品牌**：
 
 | 目录 | 语言 | `app_name` |
 | :--- | :--- | :--- |
-| `res/values/` | 英文（兜底） | kioku hotspot |
-| `res/values-zh/` | 简体中文 | kioku hotspot |
-| `res/values-ja/` | 日本語 | kioku hotspot |
+| `res/values/` | 英文（兜底） | Kioku Hotspot |
+| `res/values-zh/` | 简体中文 | Kioku Hotspot |
+| `res/values-ja/` | 日本語 | Kioku Hotspot |
 
 `values/` 必须是**英文**：系统语言既不是中也不是日时（法语、俄语……）就落到它，
 不会被中文糊一脸。`values-zh` / `values-ja` 仍保留，方便以后做本地化；当前品牌名不翻译。
-快捷方式：`shortcut_short=kioku hotspot`、`shortcut_long=kioku hotspot WebUI`。
+快捷方式：`shortcut_short=Kioku Hotspot`、`shortcut_long=Kioku Hotspot WebUI`。
 
 `PinHelper` 里快捷方式的 `shortLabel` / `longLabel` 也改成
 `getString(R.string.shortcut_short/long)`，否则钉出来的图标还是写死的中文名。
 
 **2.04 的包名/About 变更**：包名 `com.m.autohotspot` → `com.kiokunominamo.autohotspot`；
-`module.prop name=kioku hotspot`；About 副标题 `An Auto Hotspot Trigger.`（`webroot/api.sh do_about`
+`module.prop name=Kioku Hotspot`；About 副标题 `An Auto Hotspot Trigger.`（`webroot/api.sh do_about`
 的 `tagline` + `webui/src/app.js`）。详见 [docs/75](75-companion-rebrand-kioku-hotspot.md)。
 升级安装时 `customize.sh` 会自动清理旧包 `com.m.autohotspot`（旧快捷方式/root 授权会重置）；
 `uninstall.sh` 新旧两包都清。

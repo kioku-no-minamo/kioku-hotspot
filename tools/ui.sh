@@ -10,7 +10,7 @@
 MODDIR=$(cd "${0%/*}/.." && pwd)
 ID=auto_hotspot
 NAME=$(grep -m1 '^name=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2-)
-[ -n "$NAME" ] || NAME="kioku hotspot"
+[ -n "$NAME" ] || NAME="Kioku Hotspot"
 
 # 管道卫生：pm list packages 输出可能很大，不能 `| grep -q`（写端会被早退的读端卡住）。
 has_pkg() {

@@ -35,7 +35,7 @@ public class OpenUiActivity extends Activity {
                     public void run() {
                         if (NEED_ROOT.equals(err)) {
                             Toast.makeText(OpenUiActivity.this,
-                                    "需要 root：请在 KernelSU 里给「kioku hotspot」打开开关",
+                                    "需要 root：请在 KernelSU 里给「Kioku Hotspot」打开开关",
                                     Toast.LENGTH_LONG).show();
                             openManager();
                         } else if (err != null) {
@@ -54,7 +54,7 @@ public class OpenUiActivity extends Activity {
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
-                Toast.makeText(this, "请在「超级用户」里给「kioku hotspot」打开开关，之后图标就能直接开 WebUI",
+                Toast.makeText(this, "请在「超级用户」里给「Kioku Hotspot」打开开关，之后图标就能直接开 WebUI",
                         Toast.LENGTH_LONG).show();
             }
         } catch (Exception ignored) {
