@@ -528,7 +528,7 @@ stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh
 netmon_tick() {
   # 2.03：借每轮都会调用的 netmon_tick 钩子做热点通知降载配置热更新（SOFTAP_NOTIFY_OPT →
   # softap.notify.freq=30/3）。该工具只在属性需要变化时 setprop/log；WebUI 保存后 api.sh 也会立即调一次。
-  [ -x "$MODDIR/tools/softap-notify.sh" ] && sh "$MODDIR/tools/softap-notify.sh" apply >/dev/null 2>&1
+  if [ -f "$MODDIR/tools/softap-notify.sh" ]; then sh "$MODDIR/tools/softap-notify.sh" apply >/dev/null 2>&1 || true; fi
   [ -x "$MODDIR/tools/netmon.sh" ] && sh "$MODDIR/tools/netmon.sh" tick >/dev/null 2>&1
 }
 # 关热点时立刻收掉 DNS 代理（DNAT 规则 + dnsmasq）；tick 里也会兜一次，这里是即时版

@@ -393,12 +393,13 @@ do_save() {
     echo "OK $bk"
     rm -f "$NEW"
     # 2.03：配置已写入；热点通知降载（SOFTAP_NOTIFY_OPT）立即 setprop（属性生效仍等客户端重连/重启热点）。
-    [ -x "$MOD/tools/softap-notify.sh" ] && sh "$MOD/tools/softap-notify.sh" apply >/dev/null 2>&1
+    if [ -f "$MOD/tools/softap-notify.sh" ]; then sh "$MOD/tools/softap-notify.sh" apply >/dev/null 2>&1 || true; fi
   else
     rm -f "$tmp"
     echo "ERR 写入失败"
     return 1
   fi
+  return 0
 }
 
 # ---- 设备页：一次输出 客户端 / 端口转发 / 统计 / 备份 ----
