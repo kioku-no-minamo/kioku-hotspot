@@ -947,6 +947,16 @@ case "${1:-tick}" in
     # 2.00：无共享接口且 5353 代理未运行（热点/USB 共享都关）→ 没有采集/守护对象，直接返回。
     # 旧版热点关闭时 daemon 每轮仍跑完整 tick（~3s real / ~1.3s CPU，含 DNS 扫描/conntrack/清理）。
     if [ -z "$(share_ifaces)" ] && ! dns_alive; then exit 0; fi
+    # 2.01：有共享时也把 tick 最小间隔调到 NETMON_TICK_MIN（默认 60s；daemon 每 30s 调）。
+    # 旧版每 30s 完整 tick（~2.8s real/1.1s CPU）；DNS 探针/重启由 stabilityd（1s 探针 + netmon dns restart）
+    # 保证，流量/域名统计 60s 粒度足够。设 NETMON_TICK_MIN=30 可恢复原频率。
+    _tnow=$(date +%s)
+    _tlast=$(cat "$DIR/.tick.last" 2>/dev/null)
+    case "$_tlast" in ''|*[!0-9]*) _tlast=0 ;; esac
+    _tmin=${NETMON_TICK_MIN:-60}
+    case "$_tmin" in ''|*[!0-9]*|0) _tmin=60 ;; esac
+    if [ "$_tlast" -gt 0 ] && [ $((_tnow - _tlast)) -lt "$_tmin" ]; then exit 0; fi
+    printf '%s\n' "$_tnow" > "$DIR/.tick.last" 2>/dev/null
     # DNS 的两段动作都在控制面锁内：避免与 stabilityd 的 dns restart / dns on 并发 spawn 多个 5353。
     dns_lock && { dns_start; dns_unlock; }
     acct_ensure

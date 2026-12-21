@@ -737,6 +737,242 @@ func TestRunDNSWatchHeartbeatAndExit(t *testing.T) {
 	}
 }
 
+// 2.01（docs/69）：节流到期判定（epoch 秒）：首次/恰好到期/未到期/时钟回拨均按预期。
+func TestDNSWatchDue(t *testing.T) {
+	cases := []struct {
+		last, now, every int64
+		want             bool
+	}{
+		{0, 100, 2, true},    // 首次（last=0）必到期
+		{100, 100, 2, false}, // 同一秒未到期
+		{100, 101, 2, false}, // 差 1s < 2s
+		{100, 102, 2, true},  // 差 2s 恰好到期
+		{100, 200, 1, true},  // 心跳 1s 间隔
+		{100, 99, 2, true},   // 时钟回拨 → 视为到期（重读/重写一次）
+	}
+	for _, tc := range cases {
+		if got := dnsWatchDue(tc.last, tc.now, tc.every); got != tc.want {
+			t.Fatalf("dnsWatchDue(last=%d, now=%d, every=%d) = %v want %v", tc.last, tc.now, tc.every, got, tc.want)
+		}
+	}
+}
+
+// 2.01（docs/69）：config 重读 / 心跳写入按时间节流（fake now，不 sleep）。
+// 旧版每拍 1 次 config 读 + 1 次心跳写；现默认 250ms tick → ~2s 读 config / ~1s 写心跳：
+// 4s 内 config 读 3 次（启动 + t0+2 + t0+4）、心跳写 5 次（启动 + t0+1..t0+4），
+// 而 step 仍每拍执行、偶数拍 recvQ 仍每 2 拍一次（S-hang 的 4 次连续判定拍数不减）。
+// 同时跑 tick=20ms ↔ 250ms 两种步长，证明节流按时间而非固定拍数。
+func TestDNSWatchPacingThrottleFakeNow(t *testing.T) {
+	const t0 = int64(1_700_000_000)
+	for _, tc := range []struct {
+		name   string
+		stepMS int
+	}{
+		{"tick250ms", 250},
+		{"tick20ms", 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, _, _ := watchTestCfg(t)
+			cfg.tick = time.Duration(tc.stepMS) * time.Millisecond
+			wfile(t, cfg.configPath, "NETMON=1\nNETMON_DNS=1\n")
+			w := newDNSWatch(cfg, nil)
+			cfgReads, stateCalls, recvCalls := 0, 0, 0
+			w.configActive = func() bool { cfgReads++; return true }
+			var hbWrites []int64
+			w.writeHeartbeat = func(now int64) { hbWrites = append(hbWrites, now) }
+			w.readState = func() (int, string, bool) { stateCalls++; return 4242, "S", true }
+			w.recvQ = func() int { recvCalls++; return 0 }
+			w.spawnRestart = func() { t.Fatal("unexpected restart on healthy state") }
+			w.tetherRunning = func() bool { return false }
+			w.logWatch = func(msg string) { t.Fatalf("unexpected log: %s", msg) }
+
+			rt := &dnsWatchRuntime{}
+			p := w.startPacing(t0)
+			if cfgReads != 1 || len(hbWrites) != 1 || hbWrites[0] != t0 || !p.cfgActive ||
+				p.lastCfgRead != t0 || p.lastHB != t0 {
+				t.Fatalf("startup pacing = reads:%d hb:%v active:%v lastCfg:%d lastHB:%d; want 1 read + 1 hb @t0",
+					cfgReads, hbWrites, p.cfgActive, p.lastCfgRead, p.lastHB)
+			}
+
+			ticks := 4000 / tc.stepMS // 4s
+			for i := 1; i <= ticks; i++ {
+				w.tick(rt, p, t0+int64(i*tc.stepMS)/1000)
+			}
+			wantHB := []int64{t0, t0 + 1, t0 + 2, t0 + 3, t0 + 4}
+			if cfgReads != 3 {
+				t.Fatalf("4s config reads = %d want 3 (startup + 2s + 4s; old per-tick would be %d)", cfgReads, ticks)
+			}
+			if fmt.Sprint(hbWrites) != fmt.Sprint(wantHB) {
+				t.Fatalf("4s heartbeat writes = %v want %v (old per-tick would be %d)", hbWrites, wantHB, ticks+1)
+			}
+			if stateCalls != ticks || recvCalls != ticks/2 {
+				t.Fatalf("step cadence changed: stateCalls=%d recvCalls=%d want %d/%d", stateCalls, recvCalls, ticks, ticks/2)
+			}
+		})
+	}
+}
+
+// 2.01（docs/69）：真实 config.conf 的实时 gate 仍生效：NETMON_DNS 1→0 后 ≤2s 停 step（默认 250ms tick
+// 下在下一次 2s 重读），期间只维持心跳；改回 1 后 ≤2s 恢复 step（无需重启 netwatch）。
+// 用 fake now 直接驱动 tick（不 sleep），startPacing 为启动时的那一次 config 读。
+func TestDNSWatchPacingConfigFlipFakeNow(t *testing.T) {
+	const t0 = int64(1_700_000_000)
+	cfg, _, _, _ := watchTestCfg(t)
+	cfg.tick = 250 * time.Millisecond
+	cfg.netmonOn, cfg.netmonDNS = true, true
+	wfile(t, cfg.configPath, "NETMON=1\nNETMON_DNS=1\n")
+	w := newDNSWatch(cfg, nil)
+	stateCalls := 0
+	w.readState = func() (int, string, bool) { stateCalls++; return 4242, "S", true }
+	w.recvQ = func() int { return 0 }
+	w.spawnRestart = func() { t.Fatal("unexpected restart") }
+	w.tetherRunning = func() bool { return false }
+	w.logWatch = func(msg string) { t.Fatalf("unexpected log: %s", msg) }
+	hbWrites := 0
+	w.writeHeartbeat = func(int64) { hbWrites++ }
+
+	rt := &dnsWatchRuntime{}
+	p := w.startPacing(t0)
+	if !p.cfgActive || stateCalls != 0 || hbWrites != 1 {
+		t.Fatalf("startup: active=%v stateCalls=%d hb=%d (want true/0/1)", p.cfgActive, stateCalls, hbWrites)
+	}
+
+	// 前 4s（16 拍）：active，每拍 step；config 在 t0+2 / t0+4 重读（仍为 1）。
+	for i := 1; i <= 16; i++ {
+		w.tick(rt, p, t0+int64(i*250)/1000)
+	}
+	if stateCalls != 16 || hbWrites != 5 || !p.cfgActive {
+		t.Fatalf("after 4s: stateCalls=%d hb=%d active=%v (want 16/5/true)", stateCalls, hbWrites, p.cfgActive)
+	}
+
+	// t0+4 这拍之后把 NETMON_DNS 改为 0：缓存最多再用 2s（下一次重读 = t0+6）。
+	wfile(t, cfg.configPath, "NETMON=1\nNETMON_DNS=0\n")
+	for i := 17; i <= 23; i++ { // t0+4.25 .. t0+5.75：缓存仍 active → 继续 step
+		w.tick(rt, p, t0+int64(i*250)/1000)
+	}
+	if stateCalls != 23 || !p.cfgActive {
+		t.Fatalf("before reload due: stateCalls=%d active=%v (want 23/true)", stateCalls, p.cfgActive)
+	}
+	// t0+6.0：距上次读 2s → 重读得 NETMON_DNS=0；从这一拍起不 step，只维持心跳。
+	w.tick(rt, p, t0+6)
+	if p.cfgActive || stateCalls != 23 {
+		t.Fatalf("NETMON_DNS=0 must stop step within 2s: active=%v stateCalls=%d (want false/23)", p.cfgActive, stateCalls)
+	}
+	if hbWrites != 7 {
+		t.Fatalf("heartbeat while inactive must continue at ~1s: hb=%d want 7", hbWrites)
+	}
+	// 改回 NETMON_DNS=1：关闭期间不 step、心跳照旧；t0+8.0 重读为 active 并从这一拍恢复 step。
+	wfile(t, cfg.configPath, "NETMON=1\nNETMON_DNS=1\n")
+	for i := 25; i <= 32; i++ { // t0+6.25 .. t0+8.0
+		w.tick(rt, p, t0+int64(i*250)/1000)
+	}
+	if !p.cfgActive || stateCalls != 24 || hbWrites != 9 {
+		t.Fatalf("NETMON_DNS=1 must resume step within 2s: active=%v stateCalls=%d hb=%d (want true/24/9)",
+			p.cfgActive, stateCalls, hbWrites)
+	}
+	// 恢复后继续每拍 step（t0+8.25..t0+9.0，4 拍）；心跳在 t0+9 再写一次。
+	for i := 33; i <= 36; i++ {
+		w.tick(rt, p, t0+int64(i*250)/1000)
+	}
+	if stateCalls != 28 || !p.cfgActive || hbWrites != 10 {
+		t.Fatalf("after resume: stateCalls=%d active=%v hb=%d (want 28/true/10)", stateCalls, p.cfgActive, hbWrites)
+	}
+}
+
+// 2.01（docs/69）：经新 tick（housekeeping + step）路径，S-hang 仍在第 8 拍（偶数拍连续 4 次 ≥qBytes）
+// 触发，不快不慢；T 在 2s 去重窗口后下一拍到点立即触发（拍内判定原样保留）。
+func TestDNSWatchPacingSHangLatencyUnchanged(t *testing.T) {
+	const t0 = int64(1_700_100_000)
+	cfg, _, _, procRoot := watchTestCfg(t)
+	cfg.tick = 250 * time.Millisecond
+	cfg.qBytes, cfg.qChecks = 512, 4
+	wfile(t, cfg.configPath, "NETMON=1\nNETMON_DNS=1\n")
+	wfile(t, filepath.Join(cfg.netDir, "dns.pid"), "4242\n")
+	statS := "4242 (dnsmasq) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n"
+	wfile(t, filepath.Join(procRoot, "4242", "stat"), statS)
+	wfile(t, filepath.Join(procRoot, "net", "udp"),
+		"  sl  local_address rem_address   st tx_queue rx_queue ...\n"+
+			" 1: 0101A8C0:14E9 00000000:0000 07 00000000:00000200 00 0 0 0 0 0 0 0\n")
+	w := newDNSWatch(cfg, nil)
+	spawns := 0
+	w.spawnRestart = func() { spawns++ }
+	w.claim = func(int64) bool { return true }
+	w.writeWatchRest = func(int64) {}
+	w.appendEvent = func(string, int64, string) {}
+	w.logWatch = func(string) {}
+
+	rt := &dnsWatchRuntime{}
+	p := w.startPacing(t0)
+	for i := 1; i <= 7; i++ { // 7 拍：偶数拍 2/4/6 仅 3 次 → 不得提前触发
+		w.tick(rt, p, t0+int64(i*250)/1000)
+		if spawns != 0 {
+			t.Fatalf("S-hang fired early at tick %d (spawns=%d)", i, spawns)
+		}
+	}
+	w.tick(rt, p, t0+2) // 第 8 拍：4 次连续 ≥512B → 触发（旧时延：≈2s）
+	if spawns != 1 {
+		t.Fatalf("S-hang spawns=%d want 1 at tick 8", spawns)
+	}
+	// T：第 8 拍触发后 lastTrigger=t0+2，2s 去重窗口内（t0+2.25/t0+2.5/t0+2.75/t0+3）不重复；
+	wfile(t, filepath.Join(procRoot, "4242", "stat"), strings.Replace(statS, ") S ", ") T ", 1))
+	for i := 9; i <= 15; i++ {
+		w.tick(rt, p, t0+int64(i*250)/1000)
+		if spawns != 1 {
+			t.Fatalf("T fired inside 2s dedupe window at tick %d (spawns=%d)", i, spawns)
+		}
+	}
+	w.tick(rt, p, t0+4) // 满 2s → T 立即触发
+	if spawns != 2 {
+		t.Fatalf("T spawns=%d want 2 after 2s dedupe window", spawns)
+	}
+}
+
+// 2.01（docs/69）：AH_DNS_WATCH_TICK_MS 被调到 >1s（这里取允许上限 5s）时，主 tick 间隔本身大于 shell
+// 兜底的 3s 心跳新鲜窗口 → 1s housekeeping ticker 必须独立写心跳。3.3s 时主 tick 尚未发生，若只靠主拍，
+// 心跳 age≈3.3s 已过期，shell 兜底会误接管；有 housekeeping 时 age ≤2s。
+func TestRunDNSWatchLargeTickHeartbeatFresh(t *testing.T) {
+	cfg, _, stateDir, _ := watchTestCfg(t)
+	cfg.tick = 5 * time.Second
+	cfg.netmonOn, cfg.netmonDNS = false, false
+	log := &logger{path: filepath.Join(stateDir, "auto_hotspot.log")}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { runDNSWatch(ctx, cfg, log); close(done) }()
+	start := time.Now()
+	var first int64
+	for time.Since(start) < time.Second {
+		if hb := readHeartbeatEpoch(cfg.heartbeat); hb > 0 {
+			first = hb
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if first == 0 {
+		t.Fatal("startup heartbeat not written within 1s")
+	}
+	for time.Since(start) < 3300*time.Millisecond {
+		time.Sleep(20 * time.Millisecond)
+	}
+	hb := readHeartbeatEpoch(cfg.heartbeat)
+	now := time.Now().Unix()
+	if hb <= first {
+		t.Fatalf("heartbeat not refreshed before 5s main tick: first=%d current=%d", first, hb)
+	}
+	if age := now - hb; age > 2 {
+		t.Fatalf("heartbeat stale with tick=5s: age=%ds hb=%d now=%d (want <=2s)", age, hb, now)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runDNSWatch did not stop on ctx cancel")
+	}
+	if fileExists(cfg.heartbeat) {
+		t.Fatal("heartbeat must be removed on exit")
+	}
+}
+
 // 1.91：实时 config 的 NETMON/NETMON_DNS 开关（NETMON_DNS=0 时 Go 看门狗不得把 5353 拉回）。
 func TestDNSWatchConfigActive(t *testing.T) {
 	dir := t.TempDir()

@@ -1440,7 +1440,9 @@ probe_vip() {
 # 不可用/坏 KV/非 0（含旧 bin exit 2、timeout 124）→ 回落下面原 0.25s 循环。rc=0 即本次等待完成。
 wakewait_go() {
   local _out _rc _k _v _woke _reason
-  _out=$(timeout 10 "$MODDIR/bin/ah-netd" wakewait --wake-file "$AH_STATE_DIR/wake" \
+  # 2.01：直接调用（去掉每轮多 fork 的 `timeout 10` 壳）：Go wakewait 自身有 --timeout "$1"
+  #（1–2s，inotify/poll 到点返回）与 --poll-ms 250 上限，旧 timeout 10 只是额外进程/唤醒。
+  _out=$("$MODDIR/bin/ah-netd" wakewait --wake-file "$AH_STATE_DIR/wake" \
     --also-file "${CELL_CPU_REQ:-}" --timeout "$1" --poll-ms 250 2>/dev/null); _rc=$?
   [ "$_rc" -eq 0 ] || return 1
   _woke=""; _reason=""

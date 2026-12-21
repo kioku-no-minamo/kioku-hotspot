@@ -13,7 +13,7 @@
 //     追加 dns_stopped_watch 事件（events-YYYY-MM-DD.jsonl）、日志沿用
 //     `[stabilityd] ⚠ dnsstop-watch: ...`（便于现有 drill/grep 识别）、detached 调
 //     `netmon.sh dns restart`；
-//   - **心跳 / shell 兜底**：Go 每拍原子写 `ah_net/dns.watch_go`（epoch）；stabilityd 的
+//   - **心跳 / shell 兜底**：Go 原子写 `ah_net/dns.watch_go`（epoch）；stabilityd 的
 //     shell 看门狗看到 ≤3s 新鲜心跳就只 sleep 不检查；心跳过期/不存在时自动恢复原 shell
 //     逻辑。ah-netd 没跑/被 --check 回退到 shell netwatch 时，shell 看门狗照常工作。
 //   - 开关：AH_DNS_WATCH=0 关闭 Go watchdog（不写心跳 → shell 兜底立即接管）。
@@ -25,6 +25,14 @@
 //
 // 1.95（docs/57）：dns_watch_context 在既有字段末尾追加 dnslog_tail（dns.log 末尾 1–3 条 query/reply 行，
 // 空白压 "_"、行间 "|"、单 token；空/缺文件 "-"）；旧字段/顺序与 dns_stopped_watch detail 不变。
+//
+// 2.01（docs/69）：tick 节流（CPU 优化，不改变触发语义）——
+//   - config 实时 gate：启动读一次，之后距上次读 ≥2s 才重读（默认 250ms tick → 约每 8 拍）；
+//     NETMON/NETMON_DNS 变化最多延迟约 2s（+1 拍抖动）生效；
+//   - 心跳：启动写一次，之后距上次写 ≥1s 才写（默认 → 约每 4 拍）；退出删心跳不变；
+//   - 若 AH_DNS_WATCH_TICK_MS 被调到 >1s，另起 1s housekeeping ticker 只做“到期重读 config +
+//     到期写心跳”，step 仍按 cfg.tick，保证任意允许 tick 下心跳都远小于 shell 的 3s 新鲜窗口；
+//   - T/t、偶数拍 recvQ、guardEvery 的拍数与判定在 step 内原样保留（S-hang 时延不退化）。
 //
 // 测试：dnswatch_test.go 用 fake /proc、fake netDir 与注入的 now/spawn/ensure，不碰设备。
 // 设备验证由 lead 做（/proc/net/udp rx_queue 与 ss Recv-Q 的一致性已按设备实测格式：
@@ -54,6 +62,9 @@ const (
 	dnsWatchClaimWindow    = 3
 	dnsWatchHeartbeatFresh = 3
 	dnsWatchDefaultTickMS  = 250
+	// 2.01：config 重读 / 心跳写入的节流间隔（epoch 秒；按时间而非拍数，任意 tick 语义稳定）。
+	dnsWatchConfigReloadSec = 2
+	dnsWatchHeartbeatSec    = 1
 	// 1.87：S-hang 突发升级（3 次/5 分钟内 → 写 dns.force_fb 120s，切 223.5.5.5 直连上游）。
 	// 1.89：docs/42 lab 证实 strict-order 慢主上游可让 1s 探针连续失败；阈值下调为 2 次/5 分钟，
 	//       首对 23:10:25/23:13:40 就会升级（原阈值 3 次要等到 23:17:09，晚 ~3.5 分钟）。
@@ -642,6 +653,8 @@ type dnsWatchRuntime struct {
 type dnsWatch struct {
 	cfg            dnsWatchConfig
 	now            func() int64
+	configActive   func() bool
+	writeHeartbeat func(now int64)
 	readState      func() (int, string, bool)
 	recvQ          func() int
 	tetherRunning  func() bool
@@ -657,6 +670,16 @@ type dnsWatch struct {
 func newDNSWatch(cfg dnsWatchConfig, log *logger) *dnsWatch {
 	w := &dnsWatch{cfg: cfg}
 	w.now = func() int64 { return time.Now().Unix() }
+	// 1.91 实时 config gate（NETMON=1 且 NETMON_DNS=1）；2.01 起由 startPacing/housekeeping 按 2s 节流调用。
+	w.configActive = func() bool {
+		if dnsWatchConfigActive(cfg.configPath, cfg.netmonDNS) {
+			return true
+		}
+		return false
+	}
+	w.writeHeartbeat = func(now int64) {
+		_ = writeFileAtomic(cfg.heartbeat, []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
+	}
 	w.readState = func() (int, string, bool) {
 		pid := readDNSWatchPID(cfg.netDir)
 		if pid <= 0 {
@@ -694,10 +717,6 @@ func newDNSWatch(cfg dnsWatchConfig, log *logger) *dnsWatch {
 		}()
 	}
 	return w
-}
-
-func (w *dnsWatch) writeHeartbeat(now int64) {
-	_ = writeFileAtomic(w.cfg.heartbeat, []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
 }
 
 // noteSHangBurst 在 S-hang 触发成功时记录窗口；≥2 次/300s（1.89 下调）且无有效 force_fb 时写 dns.force_fb（120s）。
@@ -882,7 +901,60 @@ func (w *dnsWatch) step(rt *dnsWatchRuntime, now int64) {
 	}
 }
 
-// runDNSWatch 是 Go 看门狗 goroutine 入口：每 tick 调 step 并写心跳；ctx 取消时删心跳退出。
+// dnsWatchPacing 是 config 实时 gate 与心跳写入的节流状态（epoch 秒，来自 w.now，便于 fake now 单测）。
+// 2.01：旧版每拍都读 config.conf + 原子写心跳（250ms → 4 次/s）；现按时间节流：
+//   - config：启动读一次，之后距上次读 ≥dnsWatchConfigReloadSec（2s）才重读（默认约每 8 拍）；
+//   - 心跳：启动写一次，之后距上次写 ≥dnsWatchHeartbeatSec（1s）才写（默认约每 4 拍）；退出删心跳不变。
+//
+// 用时间而非固定拍数：AH_DNS_WATCH_TICK_MS 可在 20..5000 内调整，拍数阈值会随 tick 放大延迟。
+type dnsWatchPacing struct {
+	lastCfgRead int64
+	lastHB      int64
+	cfgActive   bool // 最近一次 gate 结果；config 变化最多延迟一个重读周期生效
+}
+
+// dnsWatchDue 报告距上次执行是否到期；时钟回拨也视为到期（最多重读/重写一次），避免缓存停更或心跳停写。
+func dnsWatchDue(last, now, everySec int64) bool {
+	return last == 0 || now < last || now-last >= everySec
+}
+
+// startPacing 做启动时的第一次：读一次 config（NETMON/NETMON_DNS gate）+ 写一次心跳。
+func (w *dnsWatch) startPacing(now int64) *dnsWatchPacing {
+	p := &dnsWatchPacing{lastCfgRead: now, lastHB: now}
+	p.cfgActive = w.configActive()
+	w.writeHeartbeat(now)
+	return p
+}
+
+// housekeeping 只做“到期重读 config / 到期写心跳”，不碰 step。
+// 默认 tick 时由 tick（主拍）调用；cfg.tick > 1s 时另由 1s housekeeping ticker 调用，保证心跳新鲜。
+func (w *dnsWatch) housekeeping(p *dnsWatchPacing, now int64) {
+	if dnsWatchDue(p.lastCfgRead, now, dnsWatchConfigReloadSec) {
+		p.cfgActive = w.configActive()
+		p.lastCfgRead = now
+	}
+	if dnsWatchDue(p.lastHB, now, dnsWatchHeartbeatSec) {
+		w.writeHeartbeat(now)
+		p.lastHB = now
+	}
+}
+
+// tick 是一拍：先做到期 housekeeping，再在 config active 时跑原有 step 逻辑。
+// 1.91 语义保留：NETMON/NETMON_DNS 关闭期间只维持心跳、不触发重启；重新打开后自动恢复 step。
+// step 内 T/t、偶数拍 recvQ、guardEvery 的拍数与判定完全不变（S-hang 时延不退化）。
+func (w *dnsWatch) tick(rt *dnsWatchRuntime, p *dnsWatchPacing, now int64) {
+	w.housekeeping(p, now)
+	if p.cfgActive {
+		w.step(rt, now)
+	}
+}
+
+// runDNSWatch 是 Go 看门狗 goroutine 入口：启动读一次 config + 写一次心跳；之后每拍按时间节流
+// （config 2s 重读、心跳 1s 写）；ctx 取消时删心跳退出。
+//
+// 心跳必须保持在 shell 兜底的 ≤3s 新鲜窗口内。cfg.tick 默认 250ms，此时主拍内的时间条件已足够；
+// 若 AH_DNS_WATCH_TICK_MS 被调到 >1s（最大 5s），主拍间隔本身会让心跳过期 → 额外起一个 1s 的
+// housekeeping ticker（只重读 config + 写心跳），step 仍严格按 cfg.tick，不改变触发拍数/时延。
 func runDNSWatch(ctx context.Context, cfg dnsWatchConfig, log *logger) {
 	w := newDNSWatch(cfg, log)
 	w.logInfo("dnswatch started tick=%s q=%dB/%d guard=%d netmon=%v/%v hb=%s",
@@ -892,21 +964,23 @@ func runDNSWatch(ctx context.Context, cfg dnsWatchConfig, log *logger) {
 		w.logInfo("dnswatch stopped hb_removed=%s", cfg.heartbeat)
 	}()
 	rt := &dnsWatchRuntime{}
-	w.writeHeartbeat(w.now())
+	p := w.startPacing(w.now())
 	ticker := time.NewTicker(cfg.tick)
 	defer ticker.Stop()
+	var housekeepingC <-chan time.Time
+	if cfg.tick > time.Second {
+		hk := time.NewTicker(time.Second)
+		defer hk.Stop()
+		housekeepingC = hk.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-housekeepingC:
+			w.housekeeping(p, w.now())
 		case <-ticker.C:
-			now := w.now()
-			// 1.91：每次 tick 重读 config 的 NETMON/NETMON_DNS；模块 DNS 被关闭时只维持心跳、不触发重启
-			// （心跳保新鲜 → shell 兜底也退避；重新打开后自动恢复 step，无需重启 netwatch）。
-			if dnsWatchConfigActive(cfg.configPath, cfg.netmonDNS) {
-				w.step(rt, now)
-			}
-			w.writeHeartbeat(now)
+			w.tick(rt, p, w.now())
 		}
 	}
 }

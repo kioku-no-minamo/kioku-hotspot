@@ -311,11 +311,12 @@ ensure() {
   msg=$(printf '%s\n' "$desired" | awk -F'|' 'NF==3 {printf "%s%s→%s(%s)", (n++ ? " " : ""), $2, $3, $1}')
 
   if [ "$changed" = "0" ] && [ "$old_sig" = "$sig" ] && [ "$old_lines" -gt 0 ]; then
-    # 意图未变：地址幂等补挂；规则漂移交给 netctl 常规对账（不 force，走 digest 节流）。
+    # 意图未变：地址幂等补挂；2.01：不再每轮 netctl reconcile（旧版 ~0.6s/轮；daemon 每 30s
+    # vip_guard → ensure，且与 stabilityd 周期对账抢锁）。地址缺失时 add_addr 触发 addr 事件由
+    # netwatch 对账；规则漂移由 stabilityd 周期 reconcile 兜底。
     printf '%s\n' "$desired" | while IFS='|' read -r ifc vip target; do
       [ -n "$ifc" ] && [ -n "$vip" ] && add_addr "$ifc" "$vip"
     done
-    sh "$NETCTL" reconcile >/dev/null 2>&1
     vip_log "on:$sig" "✓ vip: ${msg}"
     return 0
   fi

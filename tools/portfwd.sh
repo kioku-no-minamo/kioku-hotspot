@@ -84,7 +84,10 @@ write_reconcile() { # want iface rules
   if [ "$changed" = "1" ]; then
     sh "$NETCTL" reconcile --force >/dev/null 2>&1 || { log "✗ netctl reconcile failed"; return 1; }
   else
-    sh "$NETCTL" reconcile >/dev/null 2>&1 || { log "✗ netctl reconcile failed"; return 1; }
+    # 2.01：意图未变（changed=0）→ 跳过每轮 reconcile（旧版 daemon 每 30s 调 apply，即使
+    # portfwd.json want=0 也跑一次 netctl reconcile ~0.6s + 脚本解析 ~0.6s，且与周期对账抢锁）。
+    # 防漂移由 stabilityd 周期 reconcile / netwatch 事件兜底；变化时上面 --force 立即生效。
+    :
   fi
   return 0
 }

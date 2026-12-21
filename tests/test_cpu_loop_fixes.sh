@@ -141,6 +141,61 @@ t_eq "$(sh "$WORK/netmon_early.sh" 1 0 0)" "" "无共享+无 dns → 早退（�
 t_contains "REACHED_TICK" "$(sh "$WORK/netmon_early.sh" 1 1 0)" "有共享接口 → 继续 tick"
 t_contains "REACHED_TICK" "$(sh "$WORK/netmon_early.sh" 1 0 1)" "无共享但 dns 仍在跑 → 继续 tick（负责收尾）"
 
+echo "== 3b. 2.01：portfwd/vipmap 未变不再 reconcile、netmon 降频、wakewait 去 timeout、dnswatch pacing =="
+PF=$(cat "$ROOT/tools/portfwd.sh"); VM=$(cat "$ROOT/tools/vipmap.sh"); GO=$(cat "$ROOT/src/ahnetd/dnswatch.go")
+t_contains '2.01：意图未变（changed=0）→ 跳过每轮 reconcile' "$PF" "portfwd 未变跳 reconcile 注释"
+t_contains '2.01：不再每轮 netctl reconcile' "$VM" "vipmap 未变跳 reconcile 注释"
+VMB=$(printf '%s\n' "$VM" | sed -n '/^  if \[ "\$changed" = "0" \] && \[ "\$old_sig" = "\$sig" \]/,/^    return 0/p')
+t_not_contains 'sh "$NETCTL" reconcile' "$VMB" "vipmap changed=0 分支不再调用 reconcile"
+t_contains 'add_addr "$ifc" "$vip"' "$VMB" "vipmap changed=0 仍幂等补挂地址"
+
+# 运行时 portfwd write_reconcile：未变不调 netctl；变了调 --force
+cat > "$WORK/pf_stub.sh" <<'EOF'
+state_get() { case "$2" in want) echo 0 ;; iface) echo "" ;; rules) echo "" ;; esac; }
+state_write() { return 0; }
+log() { :; }
+NETCTL="$1"
+AH_STATE_DIR="$2"; mkdir -p "$AH_STATE_DIR"; : > "$AH_STATE_DIR/portfwd.json"
+EOF
+sed -n '/^write_reconcile() {/,/^}/p' "$ROOT/tools/portfwd.sh" >> "$WORK/pf_stub.sh"
+cat > "$WORK/fake_netctl.sh" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$PF_CALLS"
+EOF
+chmod +x "$WORK/fake_netctl.sh"
+PF_CALLS="$WORK/pf_calls"; : > "$PF_CALLS"; export PF_CALLS
+cat >> "$WORK/pf_stub.sh" <<'EOF'
+write_reconcile 0 "" ""
+echo "after_unchanged=$(cat "$PF_CALLS" 2>/dev/null | wc -l)"
+write_reconcile 1 wlan2 "tcp:80>1.2.3.4:80"
+echo "after_changed=$(cat "$PF_CALLS" 2>/dev/null | wc -l)"
+echo "changed_args=$(cat "$PF_CALLS" 2>/dev/null)"
+EOF
+PFOUT=$(sh "$WORK/pf_stub.sh" "$WORK/fake_netctl.sh" "$WORK/ahstate" 2>&1)
+t_contains "after_unchanged=0" "$PFOUT" "portfwd 未变化：不调用 netctl reconcile"
+t_contains "after_changed=1" "$PFOUT" "portfwd 变化：调用 netctl reconcile 一次"
+t_contains "reconcile --force" "$PFOUT" "portfwd 变化：--force"
+
+# netmon tick 最小间隔 60s（默认）：静态 + 顺序
+t_contains 'NETMON_TICK_MIN:-60' "$NM" "netmon tick 默认 60s 最小间隔"
+t_contains 'printf '\''%s\n'\'' "$_tnow" > "$DIR/.tick.last"' "$NM" "netmon tick 记 .tick.last"
+_m1=$(printf '%s\n' "$NM" | grep -n 'if \[ -z "$(share_ifaces)" \] && ! dns_alive; then exit 0; fi' | head -1 | cut -d: -f1)
+_m2=$(printf '%s\n' "$NM" | grep -n '_tmin=${NETMON_TICK_MIN:-60}' | head -1 | cut -d: -f1)
+_m3=$(printf '%s\n' "$NM" | grep -n 'dns_lock && { dns_start; dns_unlock; }' | head -1 | cut -d: -f1)
+[ -n "$_m1" ] && [ -n "$_m2" ] && [ -n "$_m3" ] && [ "$_m1" -lt "$_m2" ] && [ "$_m2" -lt "$_m3" ]; t_eq "$?" "0" "netmon：无共享早退 → 60s 节流 → dns_start 顺序"
+
+# wakewait：去掉每轮 timeout 10 外壳，Go 内建 --timeout 兜底
+t_contains '_out=$("$MODDIR/bin/ah-netd" wakewait --wake-file "$AH_STATE_DIR/wake"' "$SD" "wakewait_go 直接调用 ah-netd（无 timeout 壳）"
+t_not_contains 'timeout 10 "$MODDIR/bin/ah-netd" wakewait' "$SD" "wakewait_go 已移除 timeout 10"
+t_contains '--also-file "${CELL_CPU_REQ:-}" --timeout "$1" --poll-ms 250' "$SD" "wakewait 仍传 also/内建 timeout/poll-ms"
+
+# Go dnswatch pacing：常量/字段/函数 + 文档
+t_contains 'dnsWatchConfigReloadSec' "$GO" "Go dnswatch config 重读节流常量"
+t_contains 'dnsWatchHeartbeatSec' "$GO" "Go dnswatch 心跳节流常量"
+t_contains 'dnsWatchPacing' "$GO" "Go dnswatch pacing 状态"
+t_contains 'startPacing' "$GO" "Go dnswatch 启动即读 config + 写心跳"
+t_contains 'housekeeping' "$GO" "大 tick 时 housekeeping 保心跳新鲜"
+
 echo "== 4. 文档/配置/进程证据（可选，存在才断言） =="
 if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
   DOC=$(cat "$ROOT/docs/67-cpu-teardown-loop-fixes.md")
@@ -150,4 +205,7 @@ if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
 else
   t_ok "docs/67 尚未写（lead 稍后补；可选）"
 fi
+for _d in docs/68-cpu-helper-optimizations.md docs/69-go-dnswatch-tick.md; do
+  if [ -f "$ROOT/$_d" ]; then t_ok "$_d 已写"; else t_ok "$_d 尚未写（lead 稍后补；可选）"; fi
+done
 t_summary
