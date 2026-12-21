@@ -540,7 +540,7 @@ maybe_restart_proxy() {
   [ "$HEALTH_STATE" = "down" ] || return 0
   pkg=$(printf '%s' "$PROXY_PKG" | tr -d ' \r\n')
   case "$pkg" in
-    ''|android|com.android.systemui|com.android.settings|com.m.autohotspot)
+    ''|android|com.android.systemui|com.android.settings|com.kiokunominamo.autohotspot|com.m.autohotspot)
       [ "${PROXY_WARNED:-0}" = 1 ] || { log "! proxy package empty or unusable; skipping stale-proxy relaunch"; PROXY_WARNED=1; }
       return 0 ;;
   esac

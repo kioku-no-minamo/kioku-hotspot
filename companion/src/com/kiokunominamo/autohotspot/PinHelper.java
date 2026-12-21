@@ -1,4 +1,4 @@
-package com.m.autohotspot;
+package com.kiokunominamo.autohotspot;
 
 import android.content.Context;
 import android.content.Intent;

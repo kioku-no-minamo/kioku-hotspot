@@ -232,7 +232,8 @@ else
 fi
 
 APK="$MODPATH/companion/AutoHotspot.apk"
-PKG=com.m.autohotspot
+PKG=com.kiokunominamo.autohotspot
+LEGACY_PKG=com.m.autohotspot
 
 if [ ! -f "$APK" ]; then
   ui_print "! 未找到 companion/AutoHotspot.apk，跳过桌面图标"
@@ -264,9 +265,22 @@ if [ "$INSTALLED" = "1" ]; then
   cmd appops set "$PKG" POST_NOTIFICATION allow >/dev/null 2>&1
   # 别被系统的后台冻结掐掉通知刷新
   dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1
-  ui_print "- 已安装「自动热点」组件（应用抽屉里的图标即可打开 WebUI）"
+  ui_print "- 已安装「kioku hotspot」组件（应用抽屉里的图标即可打开 WebUI）"
   ui_print "  想把图标放到桌面：从抽屉拖出来，或跑 tools/pin.sh"
-  ui_print "  首次点图标若提示需要 root：KernelSU → 超级用户 → 给「自动热点」打开开关"
+  ui_print "  首次点图标若提示需要 root：KernelSU → 超级用户 → 给「kioku hotspot」打开开关"
+  # 2.04：包名改为 com.kiokunominamo.autohotspot；旧包（com.m.autohotspot）若还在，
+  # 升级时清理掉，避免桌面出现两个图标 / 旧通知残留（旧快捷方式会消失，需要重新钉）。
+  if [ "$PKG" != "$LEGACY_PKG" ]; then
+    lpm="|$(pm list packages 2>/dev/null | tr '\n' '|')"
+    case "$lpm" in
+      *"|package:$LEGACY_PKG|"*)
+        ui_print "- 清理旧包名组件 $LEGACY_PKG"
+        am stop-service -n "$LEGACY_PKG/.StatusService" >/dev/null 2>&1
+        dumpsys deviceidle whitelist -"$LEGACY_PKG" >/dev/null 2>&1
+        pm uninstall "$LEGACY_PKG" >/dev/null 2>&1
+        ;;
+    esac
+  fi
 else
   ui_print "! 图标组件安装失败，可手动安装：$APK"
 fi

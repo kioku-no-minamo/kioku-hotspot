@@ -1,4 +1,4 @@
-package com.m.autohotspot;
+package com.kiokunominamo.autohotspot;
 
 import android.app.Activity;
 import android.content.pm.PackageManager;
@@ -8,7 +8,7 @@ import android.os.Looper;
 import android.widget.Toast;
 
 /**
- * 只做一件事：请求把「自动热点」的图标钉到桌面。
+ * 只做一件事：请求把「kioku hotspot」的图标钉到桌面。
  * 由模块安装脚本 customize.sh 以 root 拉起（exported=false，root 可起）。
  */
 public class PinActivity extends Activity {
@@ -31,7 +31,7 @@ public class PinActivity extends Activity {
         } else if (PinHelper.requestPin(this)) {
             msg = "点一下「添加」，桌面就会出现直开 WebUI 的图标";
         } else {
-            msg = "当前桌面不支持自动添加，请把「自动热点」从应用抽屉拖到桌面";
+            msg = "当前桌面不支持自动添加，请把「kioku hotspot」从应用抽屉拖到桌面";
         }
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
 

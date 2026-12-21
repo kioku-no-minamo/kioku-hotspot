@@ -1,7 +1,7 @@
 id=auto_hotspot
-name=Auto Hotspot Trigger
-version=2.03 (2026-12-21)
-versionCode=203
+name=kioku hotspot
+version=2.04 (2026-12-21)
+versionCode=204
 buildId=dev
 author=kioku-no-minamo
 repo=https://github.com/kioku-no-minamo/kioku-hotspot

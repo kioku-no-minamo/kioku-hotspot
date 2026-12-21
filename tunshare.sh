@@ -122,7 +122,7 @@ load_cfg() {
   # 先恢复默认值：WebUI 删除某个键后，不能继续沿用上一轮全局变量里的旧值。
   SB_UID_RAW=0
   SB_UID=0
-  SB_COMPANION_PKG=com.m.autohotspot
+  SB_COMPANION_PKG=com.kiokunominamo.autohotspot
   CN_LIST_FILE="$MODDIR/conf/cn-domains.txt"
   SB_PATH_CHECK=1
   SB_PATH_PROBE=1
@@ -136,7 +136,7 @@ load_cfg() {
   [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
   nl_defaults
   # SB_UID 三种写法：0 = root；companion = 自动取模块自带 App 的 uid；其它数字直接用
-  SB_COMPANION_PKG=${SB_COMPANION_PKG:-com.m.autohotspot}
+  SB_COMPANION_PKG=${SB_COMPANION_PKG:-com.kiokunominamo.autohotspot}
   SB_UID_RAW=${SB_UID:-0}
   case "$SB_UID_RAW" in
     0|companion) : ;;

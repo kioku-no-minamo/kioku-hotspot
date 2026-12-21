@@ -1,4 +1,4 @@
-package com.m.autohotspot;
+package com.kiokunominamo.autohotspot;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

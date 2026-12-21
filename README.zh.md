@@ -47,11 +47,11 @@ ah loc        # 当前定位
 ah help       # 全部子命令
 ```
 
-详细用法见 [03 日常操作](docs/03-operations.md)；不想敲命令时，直接在 **KernelSU 管理器 → 模块 → Auto Hotspot Trigger → WebUI** 里点（WebUI 用法与排障见 § 6.2）。
+详细用法见 [03 日常操作](docs/03-operations.md)；不想敲命令时，直接在 **KernelSU 管理器 → 模块 → kioku hotspot → WebUI** 里点（WebUI 用法与排障见 § 6.2）。
 
-装完模块会安装「自动热点」组件，应用抽屉里出现图标；点它即打开 WebUI。
+装完模块会安装「kioku hotspot」组件，应用抽屉里出现图标；点它即打开 WebUI。
 不会主动弹「添加到主屏幕」——想把图标放到桌面，从抽屉里拖出来，或跑 `tools/pin.sh`。
-若提示需要 root，到管理器「超级用户」里给「自动热点」打开开关，之后就秒开。详见 § 6.3。
+若提示需要 root，到管理器「超级用户」里给「kioku hotspot」打开开关，之后就秒开。详见 § 6.3。
 
 > **从仓库自行安装时注意**：`companion/AutoHotspot.apk` 被 `.gitignore` 排除，clone 下来是没有的，上面那个桌面图标会**静默跳过**（模块本身照常工作）。需要图标就先编译一次：`cd companion && ./build.sh`，详见 [05 重新编译组件](docs/05-build.md) §9。
 

@@ -65,8 +65,11 @@ p=$(cat /data/local/tmp/ah_net/dns-cell.pid 2>/dev/null)
 
 # 5) 通知、DNS 代理（热点还开着也必须强制停）、VPN 共享规则
 [ -f "$MODDIR/tools/notify.sh" ] && sh "$MODDIR/tools/notify.sh" off >/dev/null 2>&1
-dumpsys deviceidle whitelist -"com.m.autohotspot" >/dev/null 2>&1
-pm uninstall com.m.autohotspot >/dev/null 2>&1
+# 2.04：新包名 + 旧包名都清理（升级/回退遗留；旧包已不再安装，但兼容历史设备）
+for _ah_pkg in com.kiokunominamo.autohotspot com.m.autohotspot; do
+  dumpsys deviceidle whitelist -"$_ah_pkg" >/dev/null 2>&1
+  pm uninstall "$_ah_pkg" >/dev/null 2>&1
+done
 [ -f "$MODDIR/tools/netmon.sh" ] && NETMON_FORCE_STOP=1 sh "$MODDIR/tools/netmon.sh" dns off >/dev/null 2>&1
 [ -f "$MODDIR/vpnshare.sh" ] && sh "$MODDIR/vpnshare.sh" teardown >/dev/null 2>&1
 

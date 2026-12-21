@@ -52,7 +52,7 @@ NOTIFY_HIDE_SYSTEM=0
 EOF
 cat > "$WORK/bin/pm" <<'EOF'
 #!/bin/sh
-[ "${1:-}" = "list" ] && [ "${2:-}" = "packages" ] && printf 'package:com.m.autohotspot\n'
+[ "${1:-}" = "list" ] && [ "${2:-}" = "packages" ] && printf 'package:com.kiokunominamo.autohotspot\n'
 exit 0
 EOF
 cat > "$WORK/bin/am" <<'EOF'

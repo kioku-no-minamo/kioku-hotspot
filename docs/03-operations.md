@@ -113,7 +113,7 @@ su -c 'rm -rf /data/adb/modules/auto_hotspot /data/local/tmp/getloc.* /data/loca
 
 ## 6.2 模块 WebUI（图形界面）
 
-KernelSU 管理器可以直接渲染模块自带的网页：**管理器 → 模块 → Auto Hotspot Trigger → WebUI**。
+KernelSU 管理器可以直接渲染模块自带的网页：**管理器 → 模块 → kioku hotspot → WebUI**。
 它和 `ah` 是同一套底层（动作全部转给 `tools/*.sh`、`vpnshare.sh`、`getloc`），判定逻辑没有第二份实现。
 
 | 页签 | 能做什么 | 等价命令 |
@@ -160,16 +160,16 @@ su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh log 50'
 ### 桌面图标
 
 安装模块时 `customize.sh` 会装一个约 **21 KB** 的小组件（`companion/AutoHotspot.apk`，只有通知 + 前台服务权限）。
-**不会自动弹「添加到主屏幕」**：应用抽屉里的「自动热点」点开就是 WebUI（等价于 `sh tools/ui.sh`）。
+**不会自动弹「添加到主屏幕」**：应用抽屉里的「kioku hotspot」点开就是 WebUI（等价于 `sh tools/ui.sh`）。
 
 | 想要桌面图标 | 做法 |
 | :--- | :--- |
-| 最省事 | 长按应用抽屉里的「自动热点」拖到桌面（桌面图标就是 App 图标本身） |
+| 最省事 | 长按应用抽屉里的「kioku hotspot」拖到桌面（桌面图标就是 App 图标本身） |
 | 钉一个快捷方式 | `su -c 'sh /data/adb/modules/auto_hotspot/tools/pin.sh'` → 系统弹窗点「添加」 |
 
 **为什么必须 root**：管理器的 `WebUIActivity` 是 `exported=false`，第三方应用 `startActivity` 会被
 `SecurityException: not exported` 拒（uid 2000 实测如此），只有 uid 0 能起。所以走图标这条路绕不开 root。
-第一次点会提示「需要 root」并自动跳到管理器：**超级用户 → 给「自动热点」打开开关**，之后就秒开。
+第一次点会提示「需要 root」并自动跳到管理器：**超级用户 → 给「kioku hotspot」打开开关**，之后就秒开。
 
 > **踩坑记录（v1.9 修复）**：KernelSU Next 的 `WebUIActivity` **不解析 `kernelsu://` 深链**。
 > 反编译 `onCreate` 可以看到它只读两个 extra：
@@ -178,7 +178,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh log 50'
 >
 > ```bash
 > am start -n com.rifsxd.ksunext/.ui.webui.WebUIActivity \
->   --es id auto_hotspot --es name "Auto Hotspot Trigger"
+>   --es id auto_hotspot --es name "kioku hotspot"
 > ```
 
 **要不要给这个 App root**：
@@ -198,12 +198,12 @@ su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh log 50'
 | 情况 | 处理 |
 | :--- | :--- |
 | 想要桌面图标 | 安装不会自动加：从应用抽屉拖，或 `su -c 'sh /data/adb/modules/auto_hotspot/tools/pin.sh'` |
-| 提示需要 root | 管理器 → 超级用户 → 打开「自动热点」的开关 |
-| 不想要图标 | `pm uninstall com.m.autohotspot`（卸载模块时 `uninstall.sh` 也会清） |
+| 提示需要 root | 管理器 → 超级用户 → 打开「kioku hotspot」的开关 |
+| 不想要图标 | `pm uninstall com.kiokunominamo.autohotspot`（卸载模块时 `uninstall.sh` 也会清） |
 
 ### 常驻通知（原生，不依赖 Termux:API）
 
-守护每轮（默认 30s）把状态 `am broadcast` 给 `com.m.autohotspot`，由它用 `Notification.Builder` 画：
+守护每轮（默认 30s）把状态 `am broadcast` 给 `com.kiokunominamo.autohotspot`，由它用 `Notification.Builder` 画：
 
 ```
 强制模式 · 1 台

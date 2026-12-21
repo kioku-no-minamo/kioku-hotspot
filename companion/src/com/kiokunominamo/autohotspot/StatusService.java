@@ -1,4 +1,4 @@
-package com.m.autohotspot;
+package com.kiokunominamo.autohotspot;
 
 import android.app.Notification;
 import android.app.Service;
@@ -13,7 +13,7 @@ import android.os.Looper;
  * 前台服务进程不会被冻，通知才刷得动。
  *
  * 守护进程每轮：
- *   am start-foreground-service -n com.m.autohotspot/.StatusService --es title .. --es text ..
+ *   am start-foreground-service -n com.kiokunominamo.autohotspot/.StatusService --es title .. --es text ..
  */
 public class StatusService extends Service {
 

@@ -527,6 +527,7 @@ do_about() {
   sloc=$(cat "$MOD"/*.sh "$MOD"/tools/*.sh 2>/dev/null | wc -l | tr -d ' ')
   kb=$(cat "$MOD"/webroot/assets/*.js 2>/dev/null | wc -c | awk '{printf "%d", $1/1024}')
   kv name "$(sed -n 's/^name=//p' "$np" 2>/dev/null | head -1)"
+  kv tagline "An Auto Hotspot Trigger."
   kv author "$(sed -n 's/^author=//p' "$np" 2>/dev/null | head -1)"
   kv repo "$(sed -n 's/^repo=//p' "$np" 2>/dev/null | head -1)"
   kv version "$ver"

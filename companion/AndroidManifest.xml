@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.m.autohotspot"
+    package="com.kiokunominamo.autohotspot"
     android:versionCode="1"
     android:versionName="1.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
@@ -36,8 +36,8 @@
             android:name=".StatusReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.m.autohotspot.STATUS" />
-                <action android:name="com.m.autohotspot.CANCEL" />
+                <action android:name="com.kiokunominamo.autohotspot.STATUS" />
+                <action android:name="com.kiokunominamo.autohotspot.CANCEL" />
             </intent-filter>
         </receiver>
 

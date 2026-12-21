@@ -4,14 +4,14 @@
 #   sh tools/notify.sh tick    发/更新通知（守护每轮调用，幂等）
 #   sh tools/notify.sh off     撤掉通知并解除 snooze（卸载前调用）
 #
-# 不依赖 Termux:API：状态通过 am start-foreground-service 推给 com.m.autohotspot。
+# 不依赖 Termux:API：状态通过 am start-foreground-service 推给 com.kiokunominamo.autohotspot。
 # 通知文案跟随系统语言（zh / ja / en），可用 AH_LANG 强制指定。
 MODDIR=$(cd "${0%/*}/.." && pwd)
 [ -f "$MODDIR/config.conf" ] && . "$MODDIR/config.conf" 2>/dev/null
 : "${NOTIFY:=1}"
 : "${NOTIFY_HIDE_SYSTEM:=1}"
 
-PKG=com.m.autohotspot
+PKG=com.kiokunominamo.autohotspot
 NETT=/data/local/tmp/auto_hotspot.net
 SYSKEY="0|android|0|null|1000"
 

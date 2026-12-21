@@ -37,7 +37,7 @@ read_cfg() {
 
 valid_pkg() {
   case "$1" in
-    ''|android|com.android.systemui|com.android.settings|com.m.autohotspot) return 1 ;;
+    ''|android|com.android.systemui|com.android.settings|com.kiokunominamo.autohotspot|com.m.autohotspot) return 1 ;;
   esac
   case "$1" in
     *..*|.*|*.|*[!A-Za-z0-9._]*) return 1 ;;

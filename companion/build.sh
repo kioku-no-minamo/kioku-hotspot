@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# 构建 AutoHotspot.apk（桌面图标组件）
+# 构建 AutoHotspot.apk（kioku hotspot 桌面图标组件；APK 文件名沿用历史名，应用名/包名见 AndroidManifest.xml）
 # 依赖：aapt2、d8、apksigner、openjdk（pkg install aapt2 d8 apksigner openjdk-17）
 set -e
 cd "$(dirname "$0")"
@@ -20,7 +20,7 @@ else
     fi
     keytool -genkeypair -keystore "$KS" -alias ah -keyalg RSA -keysize 2048 \
         -validity 36500 -storepass "$KS_PASS" -keypass "$KS_PASS" \
-        -dname "CN=Auto Hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
+        -dname "CN=kioku hotspot, OU=module, O=M, C=CN" >/dev/null 2>&1
 fi
 
 OUT=build

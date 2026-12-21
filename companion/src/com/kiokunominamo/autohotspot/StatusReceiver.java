@@ -1,4 +1,4 @@
-package com.m.autohotspot;
+package com.kiokunominamo.autohotspot;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -7,14 +7,14 @@ import android.content.Intent;
 /**
  * 守护进程（root）每轮把状态广播过来，这里负责画通知。
  *
- *   am broadcast -a com.m.autohotspot.STATUS -p com.m.autohotspot -f 0x20 \
+ *   am broadcast -a com.kiokunominamo.autohotspot.STATUS -p com.kiokunominamo.autohotspot -f 0x20 \
  *      --es title .. --es text .. --es big .. --es b1 .. --es b1a .. --es b2 .. --es b2a ..
- *   am broadcast -a com.m.autohotspot.CANCEL -p com.m.autohotspot -f 0x20
+ *   am broadcast -a com.kiokunominamo.autohotspot.CANCEL -p com.kiokunominamo.autohotspot -f 0x20
  */
 public class StatusReceiver extends BroadcastReceiver {
 
-    public static final String ACTION_STATUS = "com.m.autohotspot.STATUS";
-    public static final String ACTION_CANCEL = "com.m.autohotspot.CANCEL";
+    public static final String ACTION_STATUS = "com.kiokunominamo.autohotspot.STATUS";
+    public static final String ACTION_CANCEL = "com.kiokunominamo.autohotspot.CANCEL";
 
     @Override
     public void onReceive(Context context, Intent intent) {
