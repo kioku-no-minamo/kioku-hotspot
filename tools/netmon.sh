@@ -965,7 +965,8 @@ case "${1:-tick}" in
     case "$_tlast" in ''|*[!0-9]*) _tlast=0 ;; esac
     _tmin=${NETMON_TICK_MIN:-60}
     case "$_tmin" in ''|*[!0-9]*|0) _tmin=60 ;; esac
-    if [ "$_tlast" -gt 0 ] && [ $((_tnow - _tlast)) -lt "$_tmin" ]; then exit 0; fi
+    # 2.03 审计：时钟回拨时 _tnow < _tlast（差为负）不能当作“还没到间隔”而长期跳过 tick。
+    if [ "$_tlast" -gt 0 ] && [ "$_tnow" -ge "$_tlast" ] && [ $((_tnow - _tlast)) -lt "$_tmin" ]; then exit 0; fi
     printf '%s\n' "$_tnow" > "$DIR/.tick.last" 2>/dev/null
     # DNS 的两段动作都在控制面锁内：避免与 stabilityd 的 dns restart / dns on 并发 spawn 多个 5353。
     dns_lock && { dns_start; dns_unlock; }

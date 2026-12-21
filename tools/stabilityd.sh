@@ -1565,7 +1565,8 @@ dns_stop_watch_loop() {
       ''|*[!0-9]*) sleep 0.25 2>/dev/null || sleep 1 ;;
       # 2.02：心跳新鲜（≤3s）时 shell 兜底改为 2s 醒一次（Go 死掉后最坏 ~4–5s 接管，仍远小于探针/S-hang 窗口）；
       # 旧 1s 仍有 1×/s 基础唤醒。心跳过期/缺失立即回 0.25s 细粒度。
-      *) if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 2 2>/dev/null || sleep 1; else sleep 0.25 2>/dev/null || sleep 1; fi ;;
+      # 2.03 审计：时钟回拨时 now-hb 为负 → 不能当作“心跳新鲜”而长期不回 0.25s 兜底。
+      *) if [ $(( $(date +%s) - _hb0 )) -ge 0 ] && [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 2 2>/dev/null || sleep 1; else sleep 0.25 2>/dev/null || sleep 1; fi ;;
     esac
     hb=$(cat "$NETMON_DIR/dns.watch_go" 2>/dev/null | tr -d ' \r\n')
     case "$hb" in ''|*[!0-9]*) hb=0 ;; esac

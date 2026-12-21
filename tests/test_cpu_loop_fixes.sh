@@ -63,7 +63,7 @@ t_contains 'vip probe recovered (target $VIP_TARGET)' "$SD" "恢复日志仍保�
 
 # ---- stabilityd dns_stop_watch_loop：心跳新鲜 1s，过期/缺失 0.25s ----
 t_contains '_hb0=$(cat "$NETMON_DIR/dns.watch_go"' "$SD" "dns_watch 兜底循环先读心跳"
-t_contains 'if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 2' "$SD" "心跳新鲜 → sleep 2（4×/s → 0.5×/s；2.02）"
+t_contains 'if [ $(( $(date +%s) - _hb0 )) -ge 0 ] && [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 2' "$SD" "心跳新鲜 → sleep 2（4×/s → 0.5×/s；2.02；2.03 时钟回拨防呆）"
 t_contains 'else sleep 0.25 2>/dev/null || sleep 1; fi' "$SD" "心跳过期 → sleep 0.25 细粒度"
 t_contains '旧版无论 Go 是否接管都 4×/s 唤醒' "$SD" "dns_watch 唤醒注释（2.00）"
 
@@ -234,6 +234,13 @@ t_contains '_force_hs_on=1' "$DM" "force 分支记录 hotspot 已 on"
 t_contains 'if [ "$_force_hs_on" != 1 ]; then apply_alias; vpn_ensure; fi' "$DM" "force 分支不重复 apply_alias/vpn_ensure"
 t_contains '_VPN_ENSURE_LAST=0; _VPN_ENSURE_SIG=""; _DHCP_ENSURE_LAST=0; _CLIENTS_APPLY_LAST=0' "$DM" "enable_hotspot 清零 TTL（立即补一次）"
 t_contains 'sleep 2 9>&-' "$SUP" "supervisor 主循环 2s"
+
+# 2.03 审计：TTL/节流/心跳的新鲜判断必须防时钟回拨（now<last 不得当成仍在冷却/新鲜）
+t_contains '[ "${_VPN_ENSURE_LAST:-0}" -le "$_now" ]' "$DM" "vpn_ensure TTL 防时钟回拨"
+t_contains '[ "${_DHCP_ENSURE_LAST:-0}" -le "$_now" ]' "$DM" "dhcp_dns_guard TTL 防时钟回拨"
+t_contains '[ "${_CLIENTS_APPLY_LAST:-0}" -le "$_now" ]' "$DM" "clients_apply TTL 防时钟回拨"
+t_contains '[ "$_tlast" -gt 0 ] && [ "$_tnow" -ge "$_tlast" ]' "$NM" "netmon 60s 节流防时钟回拨"
+t_contains 'if [ $(( $(date +%s) - _hb0 )) -ge 0 ] && [ $(( $(date +%s) - _hb0 )) -le 3 ]' "$SD" "dns-watch 心跳新鲜判断防时钟回拨"
 
 echo "== 4. 文档/配置/进程证据（可选，存在才断言） =="
 if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then

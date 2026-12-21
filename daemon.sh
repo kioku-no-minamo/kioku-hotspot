@@ -473,7 +473,10 @@ vpn_ensure() {
   _now=$(date +%s)
   _st="${AH_STATE_DIR:-/data/local/tmp/ah_state}"
   _sig="$(state_get "$_st/net.json" vpn 2>/dev/null)|$(state_get "$_st/tun.json" phase 2>/dev/null)|$(state_get "$_st/tun.json" ready 2>/dev/null)|$(state_get "$_st/dns.json" proxy_alive 2>/dev/null)|$(state_get "$_st/dns.json" addr 2>/dev/null)"
+  # 2.03 审计：时钟回拨（NTP/手动改时间）时 now-last 为负，绝不能因此把 TTL 当成“还在冷却”
+  # 而永久跳过 ensure；要求 last <= now 才走 TTL 快路径（否则立即重跑）。
   if [ -f "$_vpnjson" ] && [ "$_sig" = "$_VPN_ENSURE_SIG" ] \
+     && [ "${_VPN_ENSURE_LAST:-0}" -le "$_now" ] \
      && [ $((_now - ${_VPN_ENSURE_LAST:-0})) -lt "${VPN_ENSURE_EVERY:-60}" ]; then
     return 0
   fi
@@ -487,7 +490,8 @@ _DHCP_ENSURE_LAST=0
 dhcp_dns_guard() {
   [ -x "$DHCPDNS_SH" ] || return 0
   local _now; _now=$(date +%s)
-  if [ $((_now - ${_DHCP_ENSURE_LAST:-0})) -lt "${DHCP_DNS_ENSURE_EVERY:-60}" ]; then return 0; fi
+  if [ "${_DHCP_ENSURE_LAST:-0}" -le "$_now" ] \
+     && [ $((_now - ${_DHCP_ENSURE_LAST:-0})) -lt "${DHCP_DNS_ENSURE_EVERY:-60}" ]; then return 0; fi
   if sh "$DHCPDNS_SH" ensure >/dev/null 2>&1; then _DHCP_ENSURE_LAST=$_now; fi
 }
 vip_guard() {
@@ -515,7 +519,8 @@ _CLIENTS_APPLY_LAST=0
 clients_apply() {
   [ -x "$MODDIR/tools/clients.sh" ] || return 0
   local _now; _now=$(date +%s)
-  if [ $((_now - ${_CLIENTS_APPLY_LAST:-0})) -lt "${CLIENTS_APPLY_EVERY:-60}" ]; then return 0; fi
+  if [ "${_CLIENTS_APPLY_LAST:-0}" -le "$_now" ] \
+     && [ $((_now - ${_CLIENTS_APPLY_LAST:-0})) -lt "${CLIENTS_APPLY_EVERY:-60}" ]; then return 0; fi
   if sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; then _CLIENTS_APPLY_LAST=$_now; fi
 }
 clients_clear() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" clear >/dev/null 2>&1; }
