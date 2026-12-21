@@ -1571,7 +1571,9 @@ dns_stop_watch_loop() {
     hb=$(cat "$NETMON_DIR/dns.watch_go" 2>/dev/null | tr -d ' \r\n')
     case "$hb" in ''|*[!0-9]*) hb=0 ;; esac
     now=$(date +%s)
-    if [ "$hb" -gt 0 ] && [ "$now" -le $((hb + 3)) ] && [ $((now - hb)) -le 3 ]; then
+    # 2.03 审计（audit-review）：时钟回拨时 now<hb（hb 在未来）也必须立刻进入 shell 兜底，
+    # 不能因为 now<=hb+3 / now-hb 为负而 continue 跳过 T 冻结/S-hang/tether 检查。
+    if [ "$hb" -gt 0 ] && [ "$now" -ge "$hb" ] && [ $((now - hb)) -le 3 ]; then
       # Go 看门狗接管中：shell 退避（保留 last/tether_last，回退后不重置节流状态）。
       i=0; hi=0
       continue

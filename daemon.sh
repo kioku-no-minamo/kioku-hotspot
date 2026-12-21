@@ -524,7 +524,20 @@ clients_apply() {
   if sh "$MODDIR/tools/clients.sh" apply >/dev/null 2>&1; then _CLIENTS_APPLY_LAST=$_now; fi
 }
 clients_clear() { [ -x "$MODDIR/tools/clients.sh" ] && sh "$MODDIR/tools/clients.sh" clear >/dev/null 2>&1; }
-portfwd_apply() { [ "${PORTFWD_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" apply >/dev/null 2>&1; }
+portfwd_apply() {
+  if [ "${PORTFWD_ENABLE:-0}" = "1" ]; then
+    [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" apply >/dev/null 2>&1
+    return 0
+  fi
+  # 2.03 审计（历史遗留）：PORTFWD_ENABLE=0 时必须撤掉既有转发意图/规则；
+  # 旧版 disabled 直接不执行、无人 clear → portfwd.json 仍 want=1，netctl 继续保留 AHCTL_PFWD/FWD。
+  # 只在确实有 want=1 时调 clear（clear 后 want=0，后续每轮 0 成本）；用 case 判定，不新增 grep 判定。
+  case "$(cat "${AH_STATE_DIR:-/data/local/tmp/ah_state}/portfwd.json" 2>/dev/null)" in
+    *'"want":"1"'*)
+      [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1 ;;
+  esac
+  return 0
+}
 portfwd_clear() { [ -x "$MODDIR/tools/portfwd.sh" ] && sh "$MODDIR/tools/portfwd.sh" clear >/dev/null 2>&1; }
 stats_tick()    { [ "${STATS_ENABLE:-0}" = "1" ] && [ -x "$MODDIR/tools/stats.sh" ] && sh "$MODDIR/tools/stats.sh" tick >/dev/null 2>&1; }
 # 流量统计：L0 每客户端 / L1 按域名（近似），见 tools/netmon.sh

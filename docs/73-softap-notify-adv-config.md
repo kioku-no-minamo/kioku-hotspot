@@ -54,7 +54,7 @@
 
 - `tests/test_softap_notify.sh`：本地 **54/0**（WSL 53/0 —— WSL 无 node 时走 `t_ok` 分支）。
 - 计数更新：`test_config_validate` **158/0**（114 键）；`test_config_migrate` 35/0；`test_webui_schema` 25/0；`check-schema` 114 键 / 22 组 / 48 ranges；`check-i18n` 22 标题 / 114 标签 / 101 提示 / 5 选项。
-- **WSL 全量 48 文件 / 6576 断言 / 0 失败**；CI Ubuntu 同（见 README）；Go 128 未变。
+- **WSL 全量 48 文件 / 6588 断言 / 0 失败**；CI Ubuntu 同（见 README）；Go 128 未变。
 - 相关回归：`test_daphase` 512、`test_hotpolicy` 430、`test_features` 54、`test_save_validate`、`test_webui_range` 等（WSL 全量覆盖）。
 
 ## 5. 残留 / 边界

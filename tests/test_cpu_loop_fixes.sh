@@ -242,6 +242,43 @@ t_contains '[ "${_CLIENTS_APPLY_LAST:-0}" -le "$_now" ]' "$DM" "clients_apply TT
 t_contains '[ "$_tlast" -gt 0 ] && [ "$_tnow" -ge "$_tlast" ]' "$NM" "netmon 60s 节流防时钟回拨"
 t_contains 'if [ $(( $(date +%s) - _hb0 )) -ge 0 ] && [ $(( $(date +%s) - _hb0 )) -le 3 ]' "$SD" "dns-watch 心跳新鲜判断防时钟回拨"
 
+# 2.03 审计（audit-review）：Go 看门狗心跳门 itself 必须防未来 hb（否则回拨时 continue 跳过整个 shell 兜底）
+t_not_contains '[ "$now" -le $((hb + 3)) ]' "$SD" "旧 Go 心跳门（now<=hb+3）已移除"
+t_contains '[ "$now" -ge "$hb" ] && [ $((now - hb)) -le 3 ]' "$SD" "Go 心跳门要求 now>=hb 且差<=3"
+HGATE=$(printf '%s\n' "$SD" | grep -F 'if [ "$hb" -gt 0 ]' | head -1 | sed 's/^[[:space:]]*if //; s/; then[[:space:]]*$//')
+hgate() { sh -c "hb=$1; now=$2; if $HGATE; then echo FRESH; else echo STALE; fi"; }
+t_eq "$(hgate 200 100)" "STALE" "运行时：hb 在未来（时钟回拨）→ 不当作新鲜，进 shell 兜底"
+t_eq "$(hgate 99 100)" "FRESH" "运行时：心跳 age=1s → Go 接管"
+t_eq "$(hgate 95 100)" "STALE" "运行时：心跳 age=5s → 过期，进 shell 兜底"
+
+# 2.03 审计（audit-review）：PORTFWD_ENABLE=0 必须清掉既有 want=1 转发（历史 bug），启用时仍 apply
+PFA=$(printf '%s\n' "$DM" | sed -n '/^portfwd_apply() {/,/^}/p')
+t_contains 'portfwd.sh" clear' "$PFA" "portfwd_apply disabled 分支会 clear"
+t_contains '"want":"1"' "$PFA" "只在 want=1 时 clear（幂等）"
+t_contains 'case "$(cat' "$PFA" "用 case 判定，不新增 grep -q"
+mkdir -p "$WORK/fa/tools" "$WORK/fa/state"
+cat > "$WORK/fa/tools/portfwd.sh" <<'EOF'
+#!/bin/sh
+echo "$1" >> "$PF_LOG"
+EOF
+chmod +x "$WORK/fa/tools/portfwd.sh"
+printf '%s\n' "$PFA" > "$WORK/fa/pf.sh"
+cat > "$WORK/fa/run.sh" <<'EOF'
+#!/bin/sh
+MODDIR="$1"; AH_STATE_DIR="$2"; PORTFWD_ENABLE="$3"; PF_LOG="$4"
+. "$1/pf.sh"
+portfwd_apply
+EOF
+pf_run() { PORTFWD_ENABLE="$1" PF_LOG="$WORK/fa/calls" sh "$WORK/fa/run.sh" "$WORK/fa" "$WORK/fa/state" "$1" "$WORK/fa/calls" >/dev/null 2>&1; }
+: > "$WORK/fa/calls"; printf '{"want":"0"}\n' > "$WORK/fa/state/portfwd.json"; pf_run 1
+t_eq "$(cat "$WORK/fa/calls")" "apply" "enabled=1 → apply"
+: > "$WORK/fa/calls"; printf '{"want":"1"}\n' > "$WORK/fa/state/portfwd.json"; pf_run 0
+t_eq "$(cat "$WORK/fa/calls")" "clear" "enabled=0 + want=1 → clear（撤既有规则）"
+: > "$WORK/fa/calls"; printf '{"want":"0"}\n' > "$WORK/fa/state/portfwd.json"; pf_run 0
+t_eq "$(cat "$WORK/fa/calls")" "" "enabled=0 + want=0 → 不再调用（幂等）"
+: > "$WORK/fa/calls"; rm -f "$WORK/fa/state/portfwd.json"; pf_run 0
+t_eq "$(cat "$WORK/fa/calls")" "" "enabled=0 + 无 portfwd.json → 不调用"
+
 echo "== 4. 文档/配置/进程证据（可选，存在才断言） =="
 if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
   DOC=$(cat "$ROOT/docs/67-cpu-teardown-loop-fixes.md")
