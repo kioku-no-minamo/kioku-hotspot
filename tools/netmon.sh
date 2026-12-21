@@ -944,6 +944,9 @@ detail() {
 case "${1:-tick}" in
   tick)
     [ "$NETMON" = "1" ] || exit 0
+    # 2.00：无共享接口且 5353 代理未运行（热点/USB 共享都关）→ 没有采集/守护对象，直接返回。
+    # 旧版热点关闭时 daemon 每轮仍跑完整 tick（~3s real / ~1.3s CPU，含 DNS 扫描/conntrack/清理）。
+    if [ -z "$(share_ifaces)" ] && ! dns_alive; then exit 0; fi
     # DNS 的两段动作都在控制面锁内：避免与 stabilityd 的 dns restart / dns on 并发 spawn 多个 5353。
     dns_lock && { dns_start; dns_unlock; }
     acct_ensure

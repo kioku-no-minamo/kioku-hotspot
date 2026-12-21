@@ -230,7 +230,9 @@ vs_ensure() {
   if [ "$force" = "1" ]; then
     sh "$NETCTL" reconcile --force >/dev/null 2>&1; rc=$?
   else
-    sh "$NETCTL" reconcile >/dev/null 2>&1; rc=$?
+    # 2.00：意图未变（force=0）且上次已成功回填 → 跳过每轮无谓 reconcile（旧版每次 ~0.6s CPU）。
+    # 防漂移仍由 stabilityd 周期 reconcile / netwatch 事件 / daemon ensure_firewall 兜底。
+    rc=0
   fi
   [ "$rc" = "0" ] || vs_log "! netctl reconcile failed (rc=$rc)"
 
@@ -391,6 +393,17 @@ case "${1:-status}" in
     fi
     ;;
   teardown)
+    # 2.00：已处于 off/absent/disabled 且 netctl 不在 VPN 模式 → 幂等直接返回。
+    # 旧行为每次 teardown 都 VS_FORCE=1 写意图 + reconcile --force；热点关闭时 daemon 每轮
+    # 调用 vpn_teardown → teardown 死循环（日志 130+ 次/18min、lock busy、CPU 燃烧）。
+    _tw=$(state_get "$AH_STATE_DIR/vpn.json" want 2>/dev/null)
+    _ts=$(state_get "$AH_STATE_DIR/vpn.json" state 2>/dev/null)
+    _tm=$(state_get "$AH_STATE_DIR/netctl.json" mode 2>/dev/null)
+    if [ "$_tw" = "0" ]; then
+      case "$_ts" in off|absent|disabled) ;; *) _tw="" ;; esac
+      case "$_tm" in off|none|'') ;; *) _tw="" ;; esac
+      [ "$_tw" = "0" ] && exit 0
+    fi
     VS_TEARDOWN=1
     VS_FORCE=1
     vs_ensure

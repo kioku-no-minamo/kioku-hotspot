@@ -1,0 +1,153 @@
+#!/system/bin/sh
+# tests/test_cpu_loop_fixes.sh —— 2.00：热点关闭时 teardown 死循环 / VIP 告警刷屏 / netmon 空转 / dns-watch 唤醒
+#
+# 对应事故（2026-12-21）：force 被关 + 低电/定位失败 → hotspot 合法 off；随后
+#   1) daemon 每轮无共享接口都调 vpn_teardown → vpnshare teardown 每次 VS_FORCE=1 reconcile --force
+#      → `[vpn] sharing off (teardown); netctl mode=off` 130 次/18min、netctl lock busy、CPU 燃烧；
+#   2) stabilityd 每 15s 探 VIP → 每次 `⚠ vip probe: VIP DNAT rule missing`（237 次/2h）；
+#   3) netmon tick 每轮仍跑全量（~3s real / ~1.3s CPU），无共享接口也没有采集对象；
+#   4) dns_stop_watch_loop 子进程在 Go 看门狗心跳新鲜时仍 0.25s 唤醒（19h ~277s CPU）。
+# 本测试：源码静态契约 + 可安全独立执行的小运行时（VIP 转换日志 / netmon 跳过 / vpnshare 幂等分支逻辑）。
+set -u
+TESTDIR=$(cd "${0%/*}" && pwd)
+ROOT=$(cd "$TESTDIR/.." && pwd)
+. "$TESTDIR/lib/testlib.sh"
+
+DAEMON="$ROOT/daemon.sh"
+VPNSHARE="$ROOT/vpnshare.sh"
+STAB="$ROOT/tools/stabilityd.sh"
+NETMON="$ROOT/tools/netmon.sh"
+WORK="${TMPDIR:-/tmp}/ah_test_cpu_loop.$$"
+rm -rf "$WORK"; mkdir -p "$WORK"
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+echo "== 1. 语法 / 静态契约 =="
+for f in "$DAEMON" "$VPNSHARE" "$STAB" "$NETMON"; do
+  sh -n "$f" 2>/dev/null; t_eq "$?" "0" "$(basename "$f") sh -n 通过"
+done
+VS=$(cat "$VPNSHARE"); SD=$(cat "$STAB"); NM=$(cat "$NETMON"); DM=$(cat "$DAEMON")
+
+# ---- vpnshare teardown 幂等 ----
+t_contains '2.00：已处于 off/absent/disabled 且 netctl 不在 VPN 模式 → 幂等直接返回' "$VS" "vpnshare teardown 幂等注释"
+t_contains '_tw=$(state_get "$AH_STATE_DIR/vpn.json" want 2>/dev/null)' "$VS" "teardown 读 want"
+t_contains '_ts=$(state_get "$AH_STATE_DIR/vpn.json" state 2>/dev/null)' "$VS" "teardown 读 state"
+t_contains '_tm=$(state_get "$AH_STATE_DIR/netctl.json" mode 2>/dev/null)' "$VS" "teardown 读 netctl mode"
+t_contains 'case "$_ts" in off|absent|disabled)' "$VS" "teardown 接受 off/absent/disabled"
+t_contains 'case "$_tm" in off|none|'"''"')' "$VS" "teardown 接受 netctl off/none/空"
+t_contains '[ "$_tw" = "0" ] && exit 0' "$VS" "三者均 off → 直接 exit 0（不写意图/不 reconcile/不日志）"
+# 顺序：幂等判断必须在 VS_TEARDOWN=1 之前，否则仍会走 vs_ensure
+_i1=$(printf '%s\n' "$VS" | grep -n '_tw=$(state_get "$AH_STATE_DIR/vpn.json" want' | head -1 | cut -d: -f1)
+_i2=$(printf '%s\n' "$VS" | grep -n 'VS_TEARDOWN=1' | tail -1 | cut -d: -f1)
+[ -n "$_i1" ] && [ -n "$_i2" ] && [ "$_i1" -lt "$_i2" ]; t_eq "$?" "0" "幂等判断在 VS_TEARDOWN=1 之前"
+# ensure 在意图未变(force=0)时不再每轮 reconcile
+t_contains '2.00：意图未变（force=0）且上次已成功回填 → 跳过每轮无谓 reconcile' "$VS" "vpnshare ensure force=0 跳过 reconcile 注释"
+_ef=$(printf '%s\n' "$VS" | sed -n '/if \[ "\$force" = "1" \]; then/,/^  fi$/p' | tail -8)
+t_contains 'rc=0' "$_ef" "force=0 分支 rc=0（不调 netctl）"
+t_not_contains 'sh "$NETCTL" reconcile >/dev/null 2>&1; rc=$?' "$VS" "旧 force=0 reconcile 行已移除"
+# teardown 仍走 VS_FORCE=1 + ensure（首次从 on→off 必须收回规则）
+_te=$(printf '%s\n' "$VS" | sed -n '/^  teardown)/,/^    ;;/p')
+t_contains 'VS_TEARDOWN=1' "$_te" "首次 teardown 仍设 VS_TEARDOWN=1"
+t_contains 'VS_FORCE=1' "$_te" "首次 teardown 仍 VS_FORCE=1"
+t_contains 'vs_ensure' "$_te" "首次 teardown 仍调 vs_ensure"
+
+# ---- stabilityd VIP：无共享接口跳过 + 只在转换时告警 ----
+t_contains 'if [ -z "$IFACES" ]; then' "$SD" "stabilityd 主循环按 IFACES 判断 VIP 不适用"
+t_contains 'VIP_OK=1; VIP_TARGET=""; VIP_LAST_OK=1' "$SD" "无共享接口：安静置 N/A（不复用旧告警状态）"
+t_contains 'elif [ $((now - VIP_TS)) -ge "$VIP_PROBE_EVERY" ]; then' "$SD" "有共享接口才按间隔 probe_vip"
+t_eq "$(printf '%s\n' "$SD" | grep -c 'if \[ "$VIP_LAST_OK" != 0 \]; then')" "2" "rule missing 转换判断：Go 路径 + shell 回落各 1"
+t_eq "$(printf '%s\n' "$SD" | grep -c 'VIP_OK=0; log "⚠ vip probe: VIP DNAT rule missing')" "0" "旧版每次无条件 VIP rule missing 日志已移除"
+t_contains '旧版每 15s 重复告警' "$SD" "VIP 转换告警注释（2.00）"
+# 保持原有事件/状态语义：首次缺失仍 event vip_degraded，恢复仍 log recovered
+t_contains 'event vip_degraded "rule missing"' "$SD" "首次缺失仍发 vip_degraded 事件"
+t_contains 'vip probe recovered (target $VIP_TARGET)' "$SD" "恢复日志仍保留"
+
+# ---- stabilityd dns_stop_watch_loop：心跳新鲜 1s，过期/缺失 0.25s ----
+t_contains '_hb0=$(cat "$NETMON_DIR/dns.watch_go"' "$SD" "dns_watch 兜底循环先读心跳"
+t_contains 'if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 1' "$SD" "心跳新鲜 → sleep 1（4×/s → 1×/s）"
+t_contains 'else sleep 0.25 2>/dev/null || sleep 1; fi' "$SD" "心跳过期 → sleep 0.25 细粒度"
+t_contains '旧版无论 Go 是否接管都 4×/s 唤醒' "$SD" "dns_watch 唤醒注释（2.00）"
+
+# ---- netmon tick：无共享接口且 DNS 未运行 → 早退 ----
+t_contains 'if [ -z "$(share_ifaces)" ] && ! dns_alive; then exit 0; fi' "$NM" "netmon tick 无共享且 dns 未运行早退"
+t_contains '2.00：无共享接口且 5353 代理未运行' "$NM" "netmon tick 早退注释"
+# 早退必须在 dns_lock/dns_start 之前（否则仍会 restart/扫描）
+_n1=$(printf '%s\n' "$NM" | grep -n 'if \[ -z "$(share_ifaces)" \] && ! dns_alive; then exit 0; fi' | head -1 | cut -d: -f1)
+_n2=$(printf '%s\n' "$NM" | grep -n 'dns_lock && { dns_start; dns_unlock; }' | head -1 | cut -d: -f1)
+[ -n "$_n1" ] && [ -n "$_n2" ] && [ "$_n1" -lt "$_n2" ]; t_eq "$?" "0" "netmon 早退在 dns_start 之前"
+
+# ---- daemon vip_guard：无共享且无 VIP 意图/状态 → 跳过 ensure ----
+t_contains 'if [ -z "$(share_ifaces)" ] && [ ! -f /data/local/tmp/ah_vip.state ]' "$DM" "vip_guard 无共享且无 ah_vip.state 判断"
+t_contains '2.00：无共享接口且无 VIP 意图/状态' "$DM" "vip_guard 跳过注释"
+t_contains '&& [ "$_vip_want" = 0 ]; then' "$DM" "vip_guard 无 want=1 判断（case，不新增 grep -q）"
+t_contains 'case "$(cat "$vipjson" 2>/dev/null)" in *'"'"'"want":"1"'"'"'*) _vip_want=1' "$DM" "vip_guard 用 case 读 want=1"
+# 有共享接口/VIP 状态时仍走原 ensure
+t_contains 'sh "$VIP_SH" ensure >/dev/null 2>&1' "$DM" "vip_guard 有意图时仍 ensure"
+
+# ---- 原有行为不回归：旧 teardown 日志文案/旧 VIP 告警文案/旧 0.25s 仍存在 ----
+t_contains '· sharing off (${why}); netctl mode=${nmode:-?}' "$VS" "首次 teardown 仍打 sharing off"
+t_contains '⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)' "$SD" "首次 VIP rule missing 仍告警"
+t_contains 'sleep 0.25 2>/dev/null || sleep 1' "$SD" "shell 看门狗细粒度 0.25s 原文保留"
+
+echo "== 2. 运行时：vpnshare teardown 幂等分支（纯状态判断） =="
+# 从 vpnshare.sh 抽 teardown) 分支里的状态判断（到 VS_TEARDOWN=1 之前），用假 state_get/exit 验证只在该跳时跳。
+CASE=$(printf '%s\n' "$VS" | sed -n '/^  teardown)/,/VS_TEARDOWN=1/p' | sed '1d;$d')
+t_contains '[ "$_tw" = "0" ] && exit 0' "$CASE" "抽取到 teardown 幂等判定"
+cat > "$WORK/teardown_probe.sh" <<'EOF'
+#!/bin/sh
+# $1=want $2=state $3=mode；$4=want2(optional for second run)
+state_get() {
+  case "$1/$2" in
+    */want) printf '%s\n' "$W" ;;
+    */state) printf '%s\n' "$S" ;;
+  esac
+}
+[ "$(basename "$1")" = netctl.json ] && printf '%s\n' "$M"
+AH_STATE_DIR=/tmp/x
+EOF
+# 直接重写为函数式探针：把 CASE 中 state_get 对 vpn.json/netctl.json 的取值换成变量
+cat > "$WORK/teardown_case.sh" <<'EOF'
+#!/bin/sh
+W="$1"; S="$2"; M_="$3"
+state_get() {
+  case "$1" in
+    */vpn.json) [ "$2" = want ] && { printf '%s\n' "$W"; return; }; printf '%s\n' "$S" ;;
+    */netctl.json) printf '%s\n' "$M_" ;;
+  esac
+}
+EOF
+printf '%s\n' "$CASE" >> "$WORK/teardown_case.sh"
+printf '%s\n' 'echo NO_SKIP' >> "$WORK/teardown_case.sh"
+teardown_run() { sh "$WORK/teardown_case.sh" "$1" "$2" "$3"; }
+out=$(teardown_run 0 off off); t_eq "$out" "" "want=0 state=off netctl=off → 幂等跳过（无输出）"
+out=$(teardown_run 0 absent none); t_eq "$out" "" "want=0 state=absent netctl=none → 跳过"
+out=$(teardown_run 0 disabled ''); t_eq "$out" "" "want=0 state=disabled netctl 空 → 跳过"
+out=$(teardown_run 0 on tun); t_contains "NO_SKIP" "$out" "want=0 state=on → 不跳过（需清理）"
+out=$(teardown_run 0 off tun); t_contains "NO_SKIP" "$out" "want=0 state=off 但 netctl=tun → 不跳过（清理残留）"
+out=$(teardown_run 1 off off); t_contains "NO_SKIP" "$out" "want=1 → 不跳过（hotspot on 时不能被误判）"
+out=$(teardown_run 1 absent none); t_contains "NO_SKIP" "$out" "want=1 absent → 不跳过"
+
+echo "== 3. 运行时：netmon tick 无共享早退（fake share_ifaces/dns_alive） =="
+# 抽 tick) 的前 3 个判断（NETMON=0 退出 / 无共享且 dns 未运行退出），fake 两个函数。
+cat > "$WORK/netmon_early.sh" <<'EOF'
+#!/bin/sh
+NETMON="$1"; SHARE="$2"; ALIVE="$3"
+share_ifaces() { [ "$SHARE" = 1 ] && echo wlan2; }
+dns_alive() { [ "$ALIVE" = 1 ]; }
+EOF
+sed -n '/^  tick)/,/dns_lock && { dns_start; dns_unlock; }/p' "$NETMON" | sed '1d;$d' >> "$WORK/netmon_early.sh"
+printf '%s\n' 'echo REACHED_TICK' >> "$WORK/netmon_early.sh"
+t_eq "$(sh "$WORK/netmon_early.sh" 0 0 0)" "" "NETMON=0 → 不 tick"
+t_eq "$(sh "$WORK/netmon_early.sh" 1 0 0)" "" "无共享+无 dns → 早退（不 tick）"
+t_contains "REACHED_TICK" "$(sh "$WORK/netmon_early.sh" 1 1 0)" "有共享接口 → 继续 tick"
+t_contains "REACHED_TICK" "$(sh "$WORK/netmon_early.sh" 1 0 1)" "无共享但 dns 仍在跑 → 继续 tick（负责收尾）"
+
+echo "== 4. 文档/配置/进程证据（可选，存在才断言） =="
+if [ -f "$ROOT/docs/67-cpu-teardown-loop-fixes.md" ]; then
+  DOC=$(cat "$ROOT/docs/67-cpu-teardown-loop-fixes.md")
+  t_contains "teardown" "$DOC" "docs/67 记录 teardown 修复"
+  t_contains "NETCTL_EVERY" "$DOC" "docs/67 记录 NETCTL_EVERY 调优"
+  t_contains "cpuwatch" "$DOC" "docs/67 记录调试进程清理"
+else
+  t_ok "docs/67 尚未写（lead 稍后补；可选）"
+fi
+t_summary

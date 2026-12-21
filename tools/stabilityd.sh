@@ -1384,7 +1384,13 @@ probe_vip() {
           VIP_OK=1; VIP_TARGET=""; return 0 ;;
         "rule missing")
           # 旧 shell 此时不更新 VIP_TARGET（保持上一拍值），只置 VIP_OK=0 并记日志/事件。
-          VIP_OK=0; log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0 ;;
+          VIP_OK=0
+          # 2.00：只在状态从正常→缺失时记一次；旧版每 15s 重复告警（热点关闭时 237 次/2h）。
+          if [ "$VIP_LAST_OK" != 0 ]; then
+            log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"
+            [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"
+          fi
+          VIP_LAST_OK=0; return 0 ;;
       esac
       VIP_TARGET=$VIP_GO_TARGET; VIP_OK=$VIP_GO_OK
       if [ "$VIP_OK" = 1 ] && [ "$VIP_LAST_OK" != 1 ]; then
@@ -1404,7 +1410,12 @@ probe_vip() {
   fi
   rules=$(iptables -w 5 -t nat -S 2>/dev/null | tr -d '"')
   if ! vip_rule_present "$rules"; then
-    VIP_OK=0; log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"; [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"; VIP_LAST_OK=0; return 0
+    VIP_OK=0
+    if [ "$VIP_LAST_OK" != 0 ]; then
+      log "⚠ vip probe: VIP DNAT rule missing (comment ahctl-vip/ah-vip)"
+      [ "$VIP_LAST_OK" = 1 ] && event vip_degraded "rule missing"
+    fi
+    VIP_LAST_OK=0; return 0
   fi
   target=$(head -1 "$VIP_STATE" 2>/dev/null | cut -d'|' -f3)
   VIP_TARGET=$target
@@ -1545,7 +1556,13 @@ dns_tether_running() {
 dns_stop_watch_loop() {
   local now last=0 i=0 q hi=0 tether_last=0 hb
   while :; do
-    sleep 0.25 2>/dev/null || sleep 1
+    # 2.00：Go 看门狗心跳新鲜时 shell 兜底 1s 醒来确认即可；心跳过期/缺失才回到 0.25s 细粒度。
+    # 旧版无论 Go 是否接管都 4×/s 唤醒（该子进程 19h 累计 ~277s CPU）。
+    _hb0=$(cat "$NETMON_DIR/dns.watch_go" 2>/dev/null | tr -d ' \r\n')
+    case "$_hb0" in
+      ''|*[!0-9]*) sleep 0.25 2>/dev/null || sleep 1 ;;
+      *) if [ $(( $(date +%s) - _hb0 )) -le 3 ]; then sleep 1 2>/dev/null || sleep 1; else sleep 0.25 2>/dev/null || sleep 1; fi ;;
+    esac
     hb=$(cat "$NETMON_DIR/dns.watch_go" 2>/dev/null | tr -d ' \r\n')
     case "$hb" in ''|*[!0-9]*) hb=0 ;; esac
     now=$(date +%s)
@@ -1744,7 +1761,13 @@ while true; do
   if [ $((now - PATH_TS)) -ge "$PATH_PROBE_EVERY" ]; then probe_path; fi
 
   # ---- VIP 探针 ----
-  if [ $((now - VIP_TS)) -ge "$VIP_PROBE_EVERY" ]; then probe_vip; fi
+  # 2.00：无共享接口（热点/USB 都关）→ VIP 不适用：跳过探测，视为 N/A（安静置 VIP_OK=1）。
+  # 旧版热点关闭时仍每 15s 探测并反复刷 "VIP DNAT rule missing"（237 次/2h，且拉起 ah-netd vipprobe）。
+  if [ -z "$IFACES" ]; then
+    VIP_OK=1; VIP_TARGET=""; VIP_LAST_OK=1
+  elif [ $((now - VIP_TS)) -ge "$VIP_PROBE_EVERY" ]; then
+    probe_vip
+  fi
 
   # ---- 决策表（纯函数）：fail_open / dns_failover / latch ----
   dns_hint=$DNS_PROBE_HINT
