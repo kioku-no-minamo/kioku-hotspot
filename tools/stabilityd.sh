@@ -279,11 +279,15 @@ start_cell_dns() {
   mkdir -p "$NETMON_DIR" 2>/dev/null
   : > "$CELLLOG" 2>/dev/null
   command -v dnsmasq >/dev/null 2>&1 || { log "! dnsmasq not found; cannot start the DNS fallback instance"; return 1; }
-  # dnsmasq 2.51 --no-daemon 会把 stdin 放进 select；stdin 是 /dev/null 时
-  # 立刻 EOF 并 100% CPU 空转。用写端常开的 FIFO（netmon 5353 同款）。
+  # 2.05：不用 --no-daemon（debug 模式会在唯一主循环同步处理 TCP DNS，TCP 读阻塞时
+  # 5354 也会 S-hang）。--keep-in-foreground 才是正常前台模式，TCP 连接由 dnsmasq
+  # fork 子进程处理。FIFO 写端常开保留（旧 2.51 回退兼容，防 stdin EOF 空转）；
+  # 系统 2.51 Android 版不支持 --log-facility（日志走 Android log），这里不传。
+  # --pid-file 用独立文件：Android 没有 /var/run，也不能和 shell 的 dns-cell.pid 混用。
   [ -p "$CELLFIFO" ] || { rm -f "$CELLFIFO"; mkfifo "$CELLFIFO" 2>/dev/null; }
   chmod 600 "$CELLFIFO" 2>/dev/null
-  setsid dnsmasq --no-daemon --port="$CELLPORT" --listen-address="$ALIAS" \
+  setsid dnsmasq --keep-in-foreground --pid-file="$NETMON_DIR/dnsmasq-cell.pid" \
+    --port="$CELLPORT" --listen-address="$ALIAS" \
     --bind-interfaces --no-resolv --server="${DNS_FALLBACK}#53" \
     --cache-size=1000 --user=root 0<>"$CELLFIFO" >>"$CELLLOG" 2>&1 &
   p=$!

@@ -372,15 +372,34 @@ dns_server_args() { # $1=primary upstream
 
 # 找我们自己的 dnsmasq：用「端口 + 监听地址」两个相邻参数精确匹配，
 # 再把 /proc/<pid>/cmdline 的 argv[0] 复核一遍 —— pgrep -f 会连调用它的
-# shell（命令行里带着同样的字符串）一起命中，直接 kill 会杀掉自己
-dns_procs() {
-  local p cmd
+# shell（命令行里带着同样的字符串）一起命中，直接 kill 会杀掉自己。
+# 2.05：--keep-in-foreground 正常模式下 dnsmasq 会为每个 TCP DNS 连接 fork 子进程，
+# 子进程继承同一 cmdline（也带 --port=5353），所以这里返回「主实例 + TCP 子进程」。
+# 收尸/清理必须覆盖它们；判断重复实例（dns_dedupe）只能用下面的 dns_procs（仅主实例）。
+dns_procs_all() {
+  local p cmd proc="${NETMON_PROC:-/proc}"
   command -v pgrep >/dev/null 2>&1 || return 0
   for p in $(pgrep -f -- "--port=${NETMON_DNS_PORT} --listen-address=" 2>/dev/null); do
-    cmd=$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
+    cmd=$(cat "$proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')
     case "$cmd" in
       */dnsmasq*"--port=${NETMON_DNS_PORT}"*) echo "$p" ;;
     esac
+  done
+}
+
+# 仅主 dnsmasq：排除 PPID 仍指向同一端口 dnsmasq 的 TCP fork 子进程。
+# 否则 dns_dedupe 会把 TCP 子进程当「另一个实例」，可能杀掉主实例留下短命子进程。
+dns_procs() {
+  local p ppid pcmd all proc="${NETMON_PROC:-/proc}"
+  all=$(dns_procs_all)
+  for p in $all; do
+    ppid=$(awk '{print $4}' "$proc/$p/stat" 2>/dev/null)
+    case "$ppid" in ''|*[!0-9]*|0|"$p") ppid="" ;; esac
+    if [ -n "$ppid" ]; then
+      pcmd=$(cat "$proc/$ppid/cmdline" 2>/dev/null | tr '\0' ' ')
+      case "$pcmd" in */dnsmasq*"--port=${NETMON_DNS_PORT}"*) continue ;; esac
+    fi
+    echo "$p"
   done
 }
 
@@ -483,7 +502,7 @@ dns_stop() {
     rm -f "$DNSPID"
   fi
   # pid 文件丢了 / 进程换了 pid，也要能收尸（按端口+监听地址认）
-  for p in $(dns_procs); do dns_kill "$p"; done
+  for p in $(dns_procs_all); do dns_kill "$p"; done
   rm -f "$DNSFIFO" "$DNSUP" "$DNSADDR" "$DNSSPLIT" "$DNSFB"
   dns_write_state 0 "" "$NETMON_DNS_PORT" "" "" stopped 0
   return 0
@@ -522,14 +541,19 @@ dns_split_count() {
 # 5353 dnsmasq 的完整参数（纯函数，便于 tests/test_dns_single.sh 离线断言）：
 #   现代（内置 2.93）：--no-resolv --strict-order --server=<主>#53 [--server=<备>#53] + CN 分流 … --user=
 #   旧系统 2.51 回退：单主上游、无 strict-order、--user=root（1.77 旧行为）。
+# 2.05：不能用 --no-daemon —— 它是 debug 模式，不会为 TCP DNS 查询 fork，会让唯一
+# 主循环阻塞在 TCP recv（tcp_recvmsg）等上游回包，UDP Recv-Q 堆积被看门狗判为 S-hang。
+# --keep-in-foreground 才是「正常前台模式」，TCP 查询由子进程处理，主循环继续 poll。
+# 内置 2.93 加 --log-facility=- 保持 dns.log 查询日志；系统 2.51 Android 版不支持该选项。
+# --pid-file 必须显式指定：Android 没有 /var/run，且不能与 netmon 自己的 dns.pid 混用。
 #   国内域名单独走国内 DNS：Astrill 的 DNS 会把 deepseek 等解析到代理侧地址，随后 cn 直连
 #   就会超时。dnsmasq 的 /domain/server 规则只覆盖匹配后缀，其余仍走主/备上游。
 dns_build_args() { # $1=listen addr  $2=primary upstream
-  local split_args extra="" user="--user=root"
+  local split_args extra="" user="--user=root" logopt=""
   split_args=$(dns_split_args)
   if dns_engine_modern; then extra="--strict-order "; fi
-  if dns_engine_bundled; then user="--user="; fi
-  printf '%s\n' "--no-daemon --port=$NETMON_DNS_PORT --listen-address=$1 --bind-interfaces --no-resolv $extra$(dns_server_args "$2")$split_args--cache-size=1000 --log-queries $user"
+  if dns_engine_bundled; then user="--user="; logopt="--log-facility=- "; fi
+  printf '%s\n' "--keep-in-foreground $logopt--pid-file=$DIR/dnsmasq.pid --port=$NETMON_DNS_PORT --listen-address=$1 --bind-interfaces --no-resolv $extra$(dns_server_args "$2")$split_args--cache-size=1000 --log-queries $user"
 }
 
 # 等新 dnsmasq 真正就绪（pid/cmdline/端口都 OK），最多 ~1.8s。
@@ -607,8 +631,9 @@ dns_spawn() { # $1=listen addr  $2=upstream
   chmod 600 "$DNSFIFO" 2>/dev/null
   local args
   args=$(dns_build_args "$1" "$2")
-  # 注意：--no-daemon 不写 pid-file，得自己记 $!（2.51 与 2.93 都一样）
-  # 2.51 前台会把 stdin 放 select 集（fifo 防 EOF 空转）；2.93 不需要但保留 FIFO 无害（回退兼容）。
+  # 自己记 $! → dns.pid（主实例，即 shell 直接启动的那个进程）；dnsmasq 另有自己的
+  # $DIR/dnsmasq.pid（--pid-file），两者不是同一个文件。
+  # 保留 FIFO 作 stdin 的写端常开（2.51 前台/回退兼容，防 EOF 空转）。
   # 2.93 在 Android 无 root passwd 条目 → netmon 对内置引擎传 --user=（见 dns_build_args）。
   # shellcheck disable=SC2086
   "$DNSMASQ_BIN" $args 0<>"$DNSFIFO" >> "$DNSLOG" 2>&1 &
@@ -714,7 +739,7 @@ dns_restart() {
   [ -n "$p" ] && dns_kill "$p"
   rm -f "$DNSPID"
   # pidfile 丢了 / 进程换了 pid / 多实例：按端口+监听地址认出来全部收掉
-  for p in $(dns_procs); do dns_kill "$p"; done
+  for p in $(dns_procs_all); do dns_kill "$p"; done
   rm -f "$DNSFIFO" "$DNSFB"
   # 已按端口把旧实例全收掉：dns_start 里再 dedupe / 再扫一遍 dns_procs 是重复的（各 ~0.1s），
   # 快恢复路径跳过（DNS_FAST=1）；tick 的常规 dns_start 仍保留双检。
@@ -769,7 +794,7 @@ dns_start() {
   fi
   # 没有认领的 5353 进程（例如旧 stabilityd 直补实例）也要收掉，否则两个 dnsmasq 抢 5353。
   if [ "${DNS_FAST:-0}" != 1 ]; then
-    for p in $(dns_procs); do dns_kill "$p"; done
+    for p in $(dns_procs_all); do dns_kill "$p"; done
   fi
   rm -f "$DNSPID"
   [ -x "$DNSMASQ_BIN" ] || { log "dnsmasq binary missing: $DNSMASQ_BIN"; dns_stop; return 0; }

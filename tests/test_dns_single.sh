@@ -110,6 +110,15 @@ has "$A" "--log-queries --user=" "DNSMASQ_MULTI=0：仍是内置二进制 → --
 t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=[0-9][^ /]*' | wc -l | tr -d ' ')" "1" "DNSMASQ_MULTI=0：仅 1 个 default --server"
 DNSMASQ_MULTI=1
 
+# ---- 1c2. 2.05：前台参数不能用 --no-daemon（debug 模式 TCP 会阻塞主循环）----
+echo "== 1c2. 2.05 dnsmasq 前台/TCP 参数修复 =="
+A=$(dns_build_args 192.168.1.1 198.19.255.254)
+has "$A" "--keep-in-foreground" "内置 2.93：--keep-in-foreground（正常前台模式，TCP 由子进程处理）"
+lacks "$A" "--no-daemon" "内置 2.93：不再用 --no-daemon（debug 模式同步处理 TCP → S-hang）"
+has "$A" "--log-facility=- " "内置 2.93：--log-facility=- 保留 dns.log 查询日志"
+has "$A" "--pid-file=$DIR/dnsmasq.pid" "内置 2.93：显式独立 --pid-file（Android 无 /var/run）"
+has "$A" "--port=5353 --listen-address=192.168.1.1" "内置 2.93：保留 --port/--listen-address 相邻（dns_procs 按此匹配）"
+
 # ---- 1d. 回退系统 2.51（bin/dnsmasq 缺失 / DNSMASQ_BIN=/system/bin/dnsmasq）：1.77 单上游旧参数 ----
 ODD_BIN="$DNSMASQ_BIN"; ODD_MULTI="$DNSMASQ_MULTI"; DNSMASQ_BIN=/system/bin/dnsmasq; DNSMASQ_MULTI=auto
 t_eq "$(dns_engine_label)" "system-2.51-single" "系统回退 → system-2.51-single"
@@ -117,6 +126,10 @@ A=$(dns_build_args 192.168.1.1 198.19.255.254)
 lacks "$A" "--strict-order" "系统 2.51：无 --strict-order（旧行为）"
 lacks "$A" "--server=223.5.5.5#53" "系统 2.51：不生成 default fallback（避免 Recv-Q 卡死）"
 has "$A" "--log-queries --user=root" "系统 2.51：仍 --user=root"
+has "$A" "--keep-in-foreground" "系统 2.51：同样用 --keep-in-foreground 修 TCP 阻塞"
+lacks "$A" "--no-daemon" "系统 2.51：不再用 --no-daemon"
+lacks "$A" "--log-facility" "系统 2.51 Android 版不支持 --log-facility（不能传）"
+has "$A" "--pid-file=$DIR/dnsmasq.pid" "系统 2.51：也传显式 --pid-file"
 t_eq "$(printf '%s\n' "$A" | grep -o -- '--server=' | wc -l | tr -d ' ')" "2" "系统 2.51：主 + CN 分流 = 2 个 --server"
 t_eq "$(dns_fb_sig 198.19.255.254)" "single" "系统 2.51：dns.fallback=single"
 DNSMASQ_BIN="$ODD_BIN"; DNSMASQ_MULTI="$ODD_MULTI"
@@ -135,6 +148,13 @@ has "$NETMON_SRC" 'oldfb=$(cat "$DNSFB" 2>/dev/null)' "dns_start 读取上次 fa
 has "$NETMON_SRC" '[ "$oldfb" = "$fb" ]' "dns_start 把 fallback 纳入是否重启的比较"
 has "$NETMON_SRC" '_aw "$DNSFB" "$(dns_fb_sig "$2")"' "dns_spawn 写 dns.fallback=签名（IP#53 或 single）"
 has "$NETMON_SRC" '$1 ~ /^dnsmasq(\[[0-9]+\])?:$/' "tick_dns 解析同时接受 dnsmasq: 与 dnsmasq[pid]:"
+
+# 5354 应急实例：同一 S-hang 根因（--no-daemon debug 模式），必须一起修。
+SC_SRC=$(fn "$STAB" start_cell_dns | sed 's/#.*$//')
+has "$SC_SRC" "--keep-in-foreground" "stabilityd 5354：--keep-in-foreground"
+lacks "$SC_SRC" "--no-daemon" "stabilityd 5354：不再用 --no-daemon"
+has "$SC_SRC" '--pid-file="$NETMON_DIR/dnsmasq-cell.pid"' "stabilityd 5354：独立 pid-file"
+lacks "$SC_SRC" "--log-facility" "stabilityd 5354：系统 2.51 Android 版不传 --log-facility"
 # ---- 1b. netmon dns_upstream：健康 failover 覆盖（dns.force_fb）----
 echo "== 1b. netmon dns_upstream：fail_open / dns.force_fb =="
 eval "$(fn "$NETMON" dns_upstream)"
@@ -757,5 +777,31 @@ t_eq "$(grep -c 'dns_stopped_watch' "$EV_LOG")" "1" "看门狗：占位过期后
 t_eq "$(grep -c 'dns restart' "$WORK/watch-netmon.log" 2>/dev/null)" "1" "看门狗：调用 netmon dns restart 一次"
 t_file "$DNS_WATCH_RESTART" "看门狗：触发时写 dns.watch_restart 标记"
 PATH="$_old_path2"; NETMON_SH="$_old_netmon_sh"
+
+# ---- 11. 2.05：正常模式 TCP fork 子进程不参与 5353 重复实例判定 ----
+echo "== 11. 2.05 dns_procs 排除 TCP fork 子进程 =="
+eval "$(fn "$NETMON" dns_procs_all)"
+eval "$(fn "$NETMON" dns_procs)"
+TCPPROC="$WORK/tcpproc"; mkdir -p "$TCPPROC/100" "$TCPPROC/101" "$TCPPROC/102"
+for _tp in 100 101 102; do
+  printf '/data/adb/modules/auto_hotspot/bin/dnsmasq\0--keep-in-foreground\0--port=5353\0--listen-address=192.168.1.1\0' > "$TCPPROC/$_tp/cmdline"
+done
+printf '100 (dnsmasq) S 1 100 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n' > "$TCPPROC/100/stat"
+printf '101 (dnsmasq) S 100 101 101 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n' > "$TCPPROC/101/stat"
+printf '102 (dnsmasq) S 1 102 102 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n' > "$TCPPROC/102/stat"
+_dns_port_save="$NETMON_DNS_PORT"; _netmon_proc_save="${NETMON_PROC:-}"
+NETMON_DNS_PORT=5353; NETMON_PROC="$TCPPROC"
+mkdir -p "$WORK/tcpbin"
+cat > "$WORK/tcpbin/pgrep" <<'EOF'
+#!/bin/sh
+printf '%s\n' 100 101 102
+EOF
+chmod +x "$WORK/tcpbin/pgrep"
+_old_path_tcp="$PATH"; PATH="$WORK/tcpbin:$PATH"
+t_eq "$(dns_procs_all | tr '\n' ' ')" "100 101 102 " "dns_procs_all 包含主实例与 TCP 子进程（供收尸）"
+t_eq "$(dns_procs | tr '\n' ' ')" "100 102 " "dns_procs 只列主实例：排除 PPID=100 的 TCP 子进程，保留两个真主实例"
+PATH="$_old_path_tcp"
+NETMON_DNS_PORT="$_dns_port_save"
+if [ -n "$_netmon_proc_save" ]; then NETMON_PROC="$_netmon_proc_save"; else unset NETMON_PROC; fi
 
 t_summary
