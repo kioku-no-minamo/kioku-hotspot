@@ -284,6 +284,7 @@ async function refreshStatus() {
       'dns_engine_path=/data/adb/modules/auto_hotspot/bin/dnsmasq',
       'dns_upstream=198.19.255.254', 'dns_fallback=223.5.5.5#53',
       'dns_uptime=3600', 'dns_restarts_today=2', 'dns_restarts_1h=1',
+      'dns_restarts_unexpected_1h=1', 'dns_restarts_switch_1h=0',
       'dns_last_restart_ts=' + (dn - 180),
       'dns_last_restart_reason=dns_stopped_watch:state=T pid=22886',
       'dns_force_fb_left=0', 'dns_tether=stopped', 'dns_alert=0', 'dns_alert_reason=',
@@ -943,7 +944,10 @@ function availCard() {
 // 1.83 DNS 可观测性：把 dns-report/API 的告警原因翻成人话（原始 reason 仍在告警条里显示）。
 function dnsAlertText(reason) {
   const r = String(reason || '').trim();
-  let m = r.match(/^restarts_1h=(\d+)>=(\d+)$/);
+  let m = r.match(/^unexpected_restarts_1h=(\d+)>=(\d+)$/);
+  if (m) return `${t('近 1 小时意外失败重启达到阈值')}: ${m[1]} / ${m[2]}`;
+  // 兼容旧后端/旧事件里仍使用 restarts_1h= 的告警原因。
+  m = r.match(/^restarts_1h=(\d+)>=(\d+)$/);
   if (m) return `${t('近 1 小时重启次数达到阈值')}: ${m[1]} / ${m[2]}`;
   m = r.match(/^force_fb=(\d+)s$/);
   if (m) return `${t('force_fb 生效中：已切到备用上游，剩余')} ${m[1]}s`;
@@ -1016,6 +1020,9 @@ function stabilityCard() {
   const fallback = (!fbRaw || fbRaw === 'none' || fbRaw === 'single') ? t('无') : fbRaw;
   const today = num(s.dns_restarts_today, 0);
   const h1 = num(s.dns_restarts_1h, 0);
+  const u1 = num(s.dns_restarts_unexpected_1h, -1);
+  const s1 = num(s.dns_restarts_switch_1h, -1);
+  const hasSplit = u1 >= 0 && s1 >= 0;
   const lastTs = num(s.dns_last_restart_ts, 0);
   const lastReason = s.dns_last_restart_reason || '';
   const fbLeft = num(s.dns_force_fb_left, 0);
@@ -1034,6 +1041,7 @@ function stabilityCard() {
         ${kvRow(t('引擎'), html`<span class="mono">${engine}</span>${enginePath ? html`<div class="small muted mono" style="word-break:break-all">${enginePath}</div>` : nothing}<div class="small muted">${t('已运行')} ${fmtDur(uptime)} · ${t('严格顺序')} ${strict ? '1' : '0'} · ${t('运行用户')} ${userMode}</div>`)}
         ${kvRow(t('主上游 / 备上游'), html`<span class="mono">${upstream} / ${fallback}</span>`)}
         ${kvRow(t('重启统计'), html`<span class="mono">${t('今日')} ${today} · ${t('近 1 小时')} ${h1}</span>`)}
+        ${hasSplit ? kvRow(t('重启分类'), html`<span class="mono">${t('意外失败重启')} ${u1} · ${t('正常上游切换')} ${s1}</span><div class="small muted">${t('近 1 小时')}</div>`) : nothing}
         ${kvRow(t('最近重启'), lastTs > 0 ? html`<span class="mono">${fmtClock(lastTs)}</span>${lastReason ? html`<div class="small muted mono" style="word-break:break-word">${lastReason}</div>` : nothing}` : html`<span class="small muted">${t('暂无重启记录')}</span>`)}
         ${kvRow(t('force_fb 剩余'), fbLeft > 0 ? html`<span class="mono">${fbLeft}s</span>` : html`<span class="small muted">${t('未生效')}</span>`)}
         ${kvRow(t('系统 dns_tether'), html`${badge(tether === 'stopped' ? 'ok' : (String(tether).indexOf('running:') === 0 ? 'bad' : 'info'), dnsTetherText(tether))}`)}

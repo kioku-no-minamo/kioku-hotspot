@@ -186,6 +186,8 @@ for kv in \
   "dns_uptime=3600" \
   'dns_restarts_today=4' \
   'dns_restarts_1h=2' \
+  'dns_restarts_unexpected_1h=2' \
+  'dns_restarts_switch_1h=0' \
   "dns_last_restart_ts=$((NOW - 50))" \
   'dns_last_restart_reason=dns_stopped_watch:state=T pid=4321' \
   'dns_force_fb_left=95' \
@@ -248,7 +250,7 @@ for want in \
   '备上游: 223.5.5.5#53' \
   'strict_order=1' \
   'user_mode=empty' \
-  '重启: 今日 4 次 / 近 1 小时 2 次' \
+  '重启: 今日 4 次 / 近 1 小时 2 次 (意外失败 2 / 正常上游切换 0)' \
   '原因=dns_stopped_watch:state=T pid=4321' \
   'force_fb 剩余: 95s' \
   'tether: stopped' \
@@ -293,12 +295,14 @@ done
 run_report
 rq dns_restarts_today 6 "阈值场景：今日 6 次"
 rq dns_restarts_1h 6 "阈值场景：1h 6 次"
+rq dns_restarts_unexpected_1h 6 "阈值场景：6 次都是无触发事件的意外失败重启"
+rq dns_restarts_switch_1h 0 "阈值场景：正常上游切换 0 次"
 rq dns_engine unknown "无 pid → dns_engine=unknown"
 rq dns_pid 0 "无 dns.pid → dns_pid=0"
 rq dns_force_fb_left 40 "force_fb 剩余 40s"
 rq dns_tether running:7788 "dns_tether 归一化 running:7788"
 rq dns_alert 1 "6 次 ≥ 默认阈值 6 → dns_alert=1"
-rq dns_alert_reason 'restarts_1h=6>=6' "优先级 1：restarts_1h=6>=6 压过 force_fb 与 tether"
+rq dns_alert_reason 'unexpected_restarts_1h=6>=6' "优先级 1：意外失败重启 6>=6 压过 force_fb 与 tether"
 
 new_case B2
 set_net ok 0 0
@@ -306,12 +310,42 @@ export DNS_RESTART_ALERT_PER_HOUR=3
 for i in 1 2 3; do ev $((NOW - i * 10)) dns_proxy_start "pid=$((200 + i)) engine=x"; done
 run_report
 rq dns_alert 1 "DNS_RESTART_ALERT_PER_HOUR=3：3 次即告警"
-rq dns_alert_reason 'restarts_1h=3>=3' "阈值覆盖后 reason=restarts_1h=3>=3"
+rq dns_alert_reason 'unexpected_restarts_1h=3>=3' "阈值覆盖后 reason=unexpected_restarts_1h=3>=3"
 unset DNS_RESTART_ALERT_PER_HOUR
 run_report
 rq dns_alert 0 "同一事件在默认阈值 6 下不告警"
 rq dns_alert_reason '' "未告警时 alert_reason 为空"
 RPT_B2_DEFAULT="$RPT"
+
+# 2.05 后续：正常上游切换（dns_upstream_switch 触发）不计入告警；总数≥阈值但意外失败<阈值不告警。
+new_case B3
+set_net ok 0 0
+export DNS_REPORT_TETHER=stopped
+for i in 5 4 3 2 1; do
+  ev $((NOW - i * 20 - 1)) dns_upstream_switch "fail_open=$((i % 2))"
+  ev $((NOW - i * 20)) dns_proxy_start "pid=$((500 + i)) engine=x"
+done
+ev $((NOW - 5)) dns_probe_restart 'one.one.one.one'
+ev $((NOW - 4)) dns_proxy_start 'pid=600 engine=x'
+run_report
+rq dns_restarts_1h 6 "B3：总数 6（正常切换 5 + 意外失败 1）"
+rq dns_restarts_switch_1h 5 "B3：dns_restarts_switch_1h=5（dns_upstream_switch 触发）"
+rq dns_restarts_unexpected_1h 1 "B3：dns_restarts_unexpected_1h=1（dns_probe_restart 触发）"
+rq dns_alert 0 "B3：1h 总数 6 但意外失败只有 1 → 不告警"
+rq dns_alert_reason '' "B3：正常上游切换不触发 DNS 告警"
+
+new_case B4
+set_net ok 0 0
+export DNS_REPORT_TETHER=stopped
+for i in 6 5 4 3 2 1; do
+  ev $((NOW - i * 20 - 1)) dns_upstream_switch 'fail_open=1'
+  ev $((NOW - i * 20)) dns_proxy_start "pid=$((700 + i)) engine=x"
+done
+run_report
+rq dns_restarts_1h 6 "B4：6 次全是正常上游切换"
+rq dns_restarts_switch_1h 6 "B4：switch=6"
+rq dns_restarts_unexpected_1h 0 "B4：unexpected=0"
+rq dns_alert 0 "B4：正常上游切换达到 6 次也不触发 DNS 告警"
 
 new_case C
 set_net ok 0 0
@@ -430,8 +464,8 @@ NETMON_SRC=$(cat "$NETMON")
 t_contains 'DNS_RESTART_ALERT_PER_HOUR=${DNS_RESTART_ALERT_PER_HOUR:-6}' "$NETMON_SRC" "netmon：阈值 env 默认 6"
 t_contains 'state_event dns_proxy_start "pid=' "$NETMON_SRC" "netmon：dns_proxy_start 事件（pid/engine/upstream/fallback）"
 t_contains 'dns_note_proxy_start' "$NETMON_SRC" "netmon：成功启动后调用 dns_note_proxy_start"
-t_contains 'state_event dns_restart_storm "count_1h=$n threshold=$thr"' "$NETMON_SRC" "netmon：dns_restart_storm detail 形状"
-t_contains 'DNS restart storm' "$NETMON_SRC" "netmon：风暴日志"
+t_contains 'state_event dns_restart_storm "unexpected_1h=$un switch_1h=$sw total_1h=$n threshold=$thr"' "$NETMON_SRC" "netmon：dns_restart_storm detail 含意外/正常切换/总数"
+t_contains 'DNS unexpected restart storm' "$NETMON_SRC" "netmon：只对意外失败重启发风暴日志"
 t_contains 'dns_recent_event_count dns_restart_storm' "$NETMON_SRC" "netmon：近 1h 已有 storm 则不再发"
 t_contains '. "$MODDIR/tools/state.sh"' "$NETMON_SRC" "netmon 已 source state.sh（state_event 可用）"
 
@@ -443,6 +477,7 @@ t_eq "$POS_OK" "ok" "dns_proxy_start 在所有失败 return 与 dns_wake/日志�
 
 eval "$(fn "$NETMON" dns_restart_alert_threshold)"
 eval "$(fn "$NETMON" dns_recent_event_count)"
+eval "$(fn "$NETMON" dns_restart_split)"
 eval "$(fn "$NETMON" dns_note_proxy_start)"
 log() { printf '%s\n' "$*" >> "$NMLOG"; }
 dns_engine_label() { printf 'bundled-2.93-failover\n'; }
@@ -467,12 +502,33 @@ t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 0 "低于�
 dns_note_proxy_start 102 198.19.255.254 '223.5.5.5#53'
 t_eq "$(dns_recent_event_count dns_proxy_start "$(date +%s)" 3600)" 2 "第 2 次后 1h 计数=2（含当前这条）"
 t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 1 "达到阈值 2：写 1 条 dns_restart_storm"
-t_contains '"detail":"count_1h=2 threshold=2"' "$(cat "$NM_EVT" 2>/dev/null)" "storm detail=count_1h=2 threshold=2（当前事件计入）"
-t_contains 'DNS restart storm: 2 restarts in 1h (threshold=2)' "$(cat "$NMLOG" 2>/dev/null)" "风暴日志含次数与阈值"
+t_contains '"detail":"unexpected_1h=2 switch_1h=0 total_1h=2 threshold=2"' "$(cat "$NM_EVT" 2>/dev/null)" "storm detail 列出意外/正常切换/总数（当前事件计入）"
+t_contains 'DNS unexpected restart storm: 2 unexpected + 0 normal upstream switches in 1h (total=2, threshold=2)' "$(cat "$NMLOG" 2>/dev/null)" "风暴日志只统计意外失败重启并列出正常切换"
 dns_note_proxy_start 103 198.19.255.254 '223.5.5.5#53'
 t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 1 "1h 内已有 storm → 第 3 次不重复发"
 t_eq "$(dns_recent_event_count dns_proxy_start "$(date +%s)" 3600)" 3 "第 3 次后计数=3"
-t_eq "$(printf '%s\n' "$(cat "$NMLOG" 2>/dev/null)" | grep -c 'DNS restart storm')" 1 "风暴日志也只 1 条"
+t_eq "$(printf '%s\n' "$(cat "$NMLOG" 2>/dev/null)" | grep -c 'DNS unexpected restart storm')" 1 "风暴日志也只 1 条"
+t_eq "$(printf '%s\n' "$(cat "$NMLOG" 2>/dev/null)" | grep -c 'DNS restart storm')" 0 "旧的总重启风暴日志不再输出"
+
+# 2.05 后续：dns_upstream_switch（fail-open 正常切上游）不计入 storm；意外失败仍单独计数。
+NMS="$WORK/nm_split"; NMLOG="$NMS/log"; mkdir -p "$NMS/state"
+AH_STATE_DIR="$NMS/state"; export AH_STATE_DIR
+NMSPLIT_EVT="$NMS/state/events-$(date +%Y-%m-%d).jsonl"
+DNS_RESTART_ALERT_PER_HOUR=2
+state_event dns_upstream_switch 'fail_open=1'
+dns_note_proxy_start 401 223.5.5.5 none
+state_event dns_upstream_switch 'fail_open=0'
+dns_note_proxy_start 402 198.19.255.254 '223.5.5.5#53'
+t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 0 "两次正常上游切换（总数=阈值2）不触发 storm"
+t_eq "$(dns_restart_split "$(date +%s)" 3600)" "0 2 2" "dns_restart_split：意外0 / 正常切换2 / 总数2"
+state_event dns_probe_restart 'one.one.one.one'
+dns_note_proxy_start 403 198.19.255.254 '223.5.5.5#53'
+t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 0 "意外 1 + 切换 2 = 总数3，但意外<阈值2 → 仍不 storm"
+state_event dns_probe_restart 'one.one.one.one'
+dns_note_proxy_start 404 198.19.255.254 '223.5.5.5#53'
+t_eq "$(dns_restart_split "$(date +%s)" 3600)" "2 2 4" "达到意外阈值2：split=2 2 4"
+t_eq "$(dns_recent_event_count dns_restart_storm "$(date +%s)" 3600)" 1 "意外失败达到阈值2 → 发 storm"
+t_contains '"detail":"unexpected_1h=2 switch_1h=2 total_1h=4 threshold=2"' "$(cat "$NMSPLIT_EVT" 2>/dev/null)" "storm detail 同时记录 2 次正常切换与 2 次意外失败"
 
 # 1h 窗口与边界：now-3600 含、now-3601 不含、未来不含
 NM2="$WORK/nm_window"; mkdir -p "$NM2/state"
@@ -505,7 +561,8 @@ echo "== 8. WebUI：app.js 新字段 / alert / 事件过滤 + i18n 词条 + 构�
 APP_SRC=$(cat "$APP")
 I18N_SRC=$(cat "$I18N")
 for f in dns_alert dns_engine dns_engine_path dns_upstream dns_fallback dns_uptime \
-         dns_restarts_today dns_restarts_1h dns_last_restart_ts dns_last_restart_reason \
+         dns_restarts_today dns_restarts_1h dns_restarts_unexpected_1h dns_restarts_switch_1h \
+         dns_last_restart_ts dns_last_restart_reason \
          dns_force_fb_left dns_tether dns_strict_order dns_user_mode \
          dns_cache_queries dns_cache_queries_a dns_cache_cached dns_cache_forwarded \
          dns_cache_hit_pct dns_cache_size dns_cache_ttl dns_cache_min_ttl; do
@@ -517,6 +574,9 @@ t_contains 'note warn' "$APP_SRC" "app.js：DNS 告警用 note warn 提示条"
 t_contains "ln.split('|')[1] !== 'dns_proxy_start'" "$APP_SRC" "app.js：最近事件过滤 dns_proxy_start"
 t_contains 'DNS 可观测性' "$APP_SRC" "app.js：DNS 状态块标题"
 t_contains 'DNS 告警' "$APP_SRC" "app.js：DNS 告警文案"
+t_contains 'unexpected_restarts_1h=' "$APP_SRC" "app.js：新告警原因 unexpected_restarts_1h"
+t_contains '意外失败重启' "$APP_SRC" "app.js：展示意外失败重启分类"
+t_contains '正常上游切换' "$APP_SRC" "app.js：展示正常上游切换分类"
 # 1.94 缓存/TTL：旧后端无键不渲染；ttl=0→未限制；size=0/缺失→-；展示块接进稳定性卡
 t_contains 'DNS_CACHE_KEYS' "$APP_SRC" "app.js：缓存键清单"
 t_contains 'DNS_CACHE_KEYS.some((k) => k in s)' "$APP_SRC" "app.js：旧后端无缓存键时不渲染缓存块"
@@ -526,9 +586,9 @@ t_contains 'DNS 缓存' "$APP_SRC" "app.js：DNS 缓存小节标题"
 t_contains '${dnsCacheBlock(s)}' "$APP_SRC" "app.js：稳定性卡渲染缓存块"
 
 for k in 'DNS 可观测性' 'DNS 告警' 'DNS 状态异常' '引擎' '已运行' '严格顺序' '运行用户' \
-         '主上游 / 备上游' '重启统计' '今日' '近 1 小时' '最近重启' '暂无重启记录' \
+         '主上游 / 备上游' '重启统计' '重启分类' '意外失败重启' '正常上游切换' '今日' '近 1 小时' '最近重启' '暂无重启记录' \
          'force_fb 剩余' '未生效' '已停止' '系统 dns_tether' '系统 dns_tether 正在运行' \
-         '近 1 小时重启次数达到阈值' 'force_fb 生效中：已切到备用上游，剩余' \
+         '近 1 小时重启次数达到阈值' '近 1 小时意外失败重启达到阈值' 'force_fb 生效中：已切到备用上游，剩余' \
          'DNS 缓存' '缓存命中率' '日志行级近似' '查询数' '缓存大小' '缓存 TTL' '未限制' \
          'TTL 上限 / 下限（0 = 未限制）'; do
   t_contains "'$k': [" "$I18N_SRC" "i18n.js 有词条：$k"
@@ -537,7 +597,7 @@ done
 if command -v node >/dev/null 2>&1; then
   NODE_CHK=$(cd "$ROOT/webui" && node --input-type=module -e '
     import { DICT } from "./src/lib/i18n.js";
-    const keys = ["DNS 可观测性","DNS 告警","DNS 状态异常","引擎","已运行","严格顺序","运行用户","主上游 / 备上游","重启统计","今日","近 1 小时","最近重启","暂无重启记录","force_fb 剩余","未生效","已停止","系统 dns_tether","系统 dns_tether 正在运行","近 1 小时重启次数达到阈值","force_fb 生效中：已切到备用上游，剩余","dns_proxy_start","dns_stopped_watch","dns_restart_storm","DNS 缓存","缓存命中率","日志行级近似","查询数","缓存大小","缓存 TTL","未限制","TTL 上限 / 下限（0 = 未限制）"];
+   const keys = ["DNS 可观测性","DNS 告警","DNS 状态异常","引擎","已运行","严格顺序","运行用户","主上游 / 备上游","重启统计","重启分类","意外失败重启","正常上游切换","今日","近 1 小时","最近重启","暂无重启记录","force_fb 剩余","未生效","已停止","系统 dns_tether","系统 dns_tether 正在运行","近 1 小时重启次数达到阈值","近 1 小时意外失败重启达到阈值","force_fb 生效中：已切到备用上游，剩余","dns_proxy_start","dns_stopped_watch","dns_restart_storm","DNS 缓存","缓存命中率","日志行级近似","查询数","缓存大小","缓存 TTL","未限制","TTL 上限 / 下限（0 = 未限制）"];
     const bad = keys.filter((k) => {
       const v = DICT[k];
       if (!Array.isArray(v) || v.length < 2) return true;
@@ -557,6 +617,7 @@ ASSET=$(ls "$ROOT"/webroot/assets/*.js 2>/dev/null | sed -n '1p')
 t_file "$ASSET" "webroot/assets 有构建 JS 产物"
 if [ -n "$ASSET" ]; then
   for s in dns_alert dns_engine dns_restarts_1h dns_last_restart_reason dns_force_fb_left dns_tether 'DNS 可观测性' \
+           'dns_restarts_unexpected_1h' 'dns_restarts_switch_1h' '重启分类' '意外失败重启' '正常上游切换' \
            'dns_cache_hit_pct' 'dns_cache_min_ttl' 'DNS 缓存' '缓存命中率' '日志行级近似' '未限制'; do
     if grep -qF -- "$s" "$ASSET" 2>/dev/null; then t_ok "构建产物含 [$s]（已重建）"; else t_bad "构建产物缺 [$s]（未重建？）"; fi
   done

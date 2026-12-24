@@ -17,6 +17,9 @@
 #   $AH_STATE_DIR/net.json（dns_probe / fail_open / dns_failover）
 #   $AH_STATE_DIR/events-*.jsonl（今日 / 近 1 小时重启；最近重启原因 = 最后一条
 #       dns_proxy_start 前 15s 内最新的触发类事件，否则回落 dns_proxy_start:<detail>）
+#       2.05 后续：近 1 小时重启拆成「意外失败重启」（触发类事件为 dns_stopped_watch /
+#       dns_probe_restart / dns_upstream_fallback，或无触发事件的启动/手动重启）与
+#       「正常上游切换」（触发类事件是 dns_upstream_switch，即 fail-open 切换主上游）。
 #
 # 环境覆盖（离线测试用；设备上不要设置）：
 #   AH_STATE_DIR       事件/状态目录（默认 /data/local/tmp/ah_state）
@@ -29,7 +32,7 @@
 #   DNS_RESTART_ALERT_PER_HOUR  1h 重启告警阈值（默认 6）
 #
 # 告警优先级（首个命中即止）：
-#   1) dns_restarts_1h >= 阈值            → dns_alert_reason=restarts_1h=<n>>=<thr>
+#   1) dns_restarts_unexpected_1h >= 阈值 → dns_alert_reason=unexpected_restarts_1h=<n>>=<thr>
 #   2) dns_force_fb_left > 0（force_fb 生效）→ dns_alert_reason=force_fb=<秒>s
 #   3) dns_tether=running:*               → dns_alert_reason=tether=running
 #   否则 dns_alert=0、dns_alert_reason 为空。
@@ -193,7 +196,7 @@ event_scan() {
     [ -f "$f" ] && set -- "$@" "$f"
   done
   if [ "$#" -eq 0 ]; then
-    printf '0\n0\n\n'
+    printf '0\n0\n\n0\n0\n'
     return 0
   fi
   awk -v now="$REPORT_NOW" -v since="$((REPORT_NOW - 3600))" -v win=15 '
@@ -223,7 +226,13 @@ event_scan() {
         de = unesc(de)
       }
       if (ev == "dns_proxy_start") {
-        if (ts >= since) h1++
+        if (ts >= since) {
+          h1++
+          # 2.05 后续：按「最近一条 trigger 事件」分类（仅看当前 start 之前的事件，
+          # 15s 窗口与上面 last_restart_reason 同口径）。
+          if (ltrg_ts > 0 && ts >= ltrg_ts && (ts - ltrg_ts) <= win && ltrg_ev == "dns_upstream_switch") sw1++
+          else un1++
+        }
         if (ts > last_ts || (ts == last_ts && seq > last_seq)) {
           last_ts = ts; last_seq = seq; last_detail = de
         }
@@ -231,6 +240,7 @@ event_scan() {
       }
       if (ev == "dns_stopped_watch" || ev == "dns_probe_restart" || ev == "dns_upstream_fallback" || ev == "dns_upstream_switch") {
         trg_ts[seq] = ts; trg_ev[seq] = ev; trg_de[seq] = de
+        if (ts >= ltrg_ts) { ltrg_ts = ts; ltrg_ev = ev }
       }
     }
     END {
@@ -259,6 +269,7 @@ event_scan() {
       } else {
         printf "\n"
       }
+      printf "%d\n%d\n", un1 + 0, sw1 + 0
     }
   ' "$@" 2>/dev/null
 }
@@ -267,10 +278,16 @@ scan=$(event_scan)
 dns_restarts_1h=$(printf '%s\n' "$scan" | sed -n '1p')
 dns_last_restart_ts=$(printf '%s\n' "$scan" | sed -n '2p')
 dns_last_restart_reason=$(printf '%s\n' "$scan" | sed -n '3p')
+dns_restarts_unexpected_1h=$(printf '%s\n' "$scan" | sed -n '4p')
+dns_restarts_switch_1h=$(printf '%s\n' "$scan" | sed -n '5p')
 [ -n "$dns_restarts_1h" ] || dns_restarts_1h=0
 [ -n "$dns_last_restart_ts" ] || dns_last_restart_ts=0
+[ -n "$dns_restarts_unexpected_1h" ] || dns_restarts_unexpected_1h=0
+[ -n "$dns_restarts_switch_1h" ] || dns_restarts_switch_1h=0
 dns_restarts_1h=$(uint_or_zero "$dns_restarts_1h")
 dns_last_restart_ts=$(uint_or_zero "$dns_last_restart_ts")
+dns_restarts_unexpected_1h=$(uint_or_zero "$dns_restarts_unexpected_1h")
+dns_restarts_switch_1h=$(uint_or_zero "$dns_restarts_switch_1h")
 
 # ---------------------------------------------------------------- force_fb ----
 dns_force_fb_left=0
@@ -457,9 +474,9 @@ case "$thr" in ''|*[!0-9]*) thr=6 ;; esac
 
 dns_alert=0
 dns_alert_reason=""
-if [ "$dns_restarts_1h" -ge "$thr" ] 2>/dev/null; then
+if [ "$dns_restarts_unexpected_1h" -ge "$thr" ] 2>/dev/null; then
   dns_alert=1
-  dns_alert_reason="restarts_1h=$dns_restarts_1h>=$thr"
+  dns_alert_reason="unexpected_restarts_1h=$dns_restarts_unexpected_1h>=$thr"
 elif [ "$dns_force_fb_left" -gt 0 ] 2>/dev/null; then
   dns_alert=1
   dns_alert_reason="force_fb=${dns_force_fb_left}s"
@@ -485,6 +502,8 @@ rkv dns_fail_open "$dns_fail_open"
 rkv dns_failover "$dns_failover"
 rkv dns_restarts_today "$dns_restarts_today"
 rkv dns_restarts_1h "$dns_restarts_1h"
+rkv dns_restarts_unexpected_1h "$dns_restarts_unexpected_1h"
+rkv dns_restarts_switch_1h "$dns_restarts_switch_1h"
 rkv dns_last_restart_ts "$dns_last_restart_ts"
 rkv dns_last_restart_reason "$dns_last_restart_reason"
 rkv dns_force_fb_left "$dns_force_fb_left"

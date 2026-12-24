@@ -161,7 +161,7 @@ has_text "$STATUS_OUT" '缓存: 命中率 60% (cached=3 / forwarded=2)  查询 4
   "status 输出缓存/TTL 行（非零值：60% / 查询 4 / size 1000 / 600s / 30s）"
 # 旧行仍按原样存在（只追加一行，不改旧输出）
 for _want in '== DNS / 看门狗 ==' '引擎: bundled-2.93-failover' 'PID: 4321' \
-             '重启: 今日 0 次 / 近 1 小时 0 次' '告警: 无 (alert=0)'; do
+             '重启: 今日 0 次 / 近 1 小时 0 次 (意外失败 0 / 正常上游切换 0)' '告警: 无 (alert=0)'; do
   has_text "$STATUS_OUT" "$_want" "status 旧输出保留：[$_want]"
 done
 

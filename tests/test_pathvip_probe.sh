@@ -159,7 +159,8 @@ has "$STAB_SRC" 'vip_probe_go()' "stabilityd 新增 vip_probe_go 助手"
 has "$PG_SRC" '"$MODDIR/bin/ah-netd" pathprobe --ifaces "$IFACES"' "优先调 ah-netd pathprobe --ifaces"
 has "$PG_SRC" '--health "${HEALTH_STATE:-unknown}"' "传 --health（当前 HEALTH_STATE）"
 has "$PG_SRC" '--tun-ready "${P_TUN_READY:-0}"' "传 --tun-ready（当前 P_TUN_READY）"
-has "$PG_SRC" '--latch "${FAILOPEN_LATCH:-1}"' "传 --latch（当前 FAILOPEN_LATCH；空值按非 0→direct）"
+has "$PG_SRC" 'pl="${1:-${FAILOPEN_LATCH:-1}}"' "path_probe_go 可用参数覆盖 latch（恢复确认时传 0）"
+has "$PG_SRC" '--latch "$pl"' "传 --latch（默认当前 FAILOPEN_LATCH；空值按非 0→direct）"
 has "$PG_SRC" 'timeout 10 "$MODDIR/bin/ah-netd" pathprobe' "pathprobe 外层 timeout 10 兜底"
 has "$PG_SRC" '126|127) return 1' "pathprobe 不可执行（126/127）→ 回落"
 has "$PG_SRC" "while IFS='=' read -r k v" "pathprobe 解析 4 行 KV（IFS='=' read）"
@@ -321,6 +322,7 @@ reset_logs() { : > "$FAKE_LOG"; : > "$IP_LOG"; : > "$SRC_LOG"; : > "$IPT_LOG"; :
 reset_path() {
   PATH_TS=0; PATH_OK=1; PATH_WHY=""; CLIENT_PATH=unknown; CLIENT_SRC=""; PATH_FAILS=0
   HEALTH_STATE=up; P_TUN_READY=1; FAILOPEN_LATCH=0; IFACES=wlan2
+  FAILOPEN_RECOVERING=0
   FAKE_PATH_MODE=relay; FAKE_SRC=10.133.16.207
   FAKE_RULES="20450:	from all iif wlan2 lookup 2001 "
   FAKE_ROUTE="1.1.1.1 from 10.133.16.207 dev sb0 table 2001"
@@ -355,6 +357,16 @@ t_eq "$PATH_OK|$CLIENT_PATH|$CLIENT_SRC|$PATH_FAILS" "1|direct|10.133.16.207|0" 
 t_eq "$PATH_WHY" "wlan2: 10.133.16.207 → rmnet_data1 (直连兜底)" "Go direct 的 PATH_WHY 原样写入"
 t_contains 'pathprobe --ifaces wlan2 usb0 --health absent --tun-ready 0 --latch 1' "$(go_log)" "多 iface 与健康/latch 状态原样传给 Go"
 t_eq "$(ip_calls)|$(src_calls)" "0|0" "Go direct 时也不调 shell ip / nl_client_src"
+
+# fail-open 恢复确认期间：latch 仍为 1（DNS 仍走 223），但路径按 relay 期望探测，
+# 防止 netctl 还没把 20450 装回就误判恢复。
+reset_path; FAILOPEN_LATCH=1; FAILOPEN_RECOVERING=1
+probe_path
+t_contains 'pathprobe --ifaces wlan2 --health up --tun-ready 1 --latch 0' "$(go_log)" "FAILOPEN_RECOVERING=1 → 传给 pathprobe 的 latch=0（期望 relay）"
+t_eq "$PATH_OK|$CLIENT_PATH|$PATH_FAILS" "1|relay|0" "恢复确认按 relay 探测成功 → relay/PATH_OK=1"
+reset_path; FAILOPEN_LATCH=1; FAILOPEN_RECOVERING=1; FAKE_PATH_MODE=weak
+probe_path
+t_eq "$PATH_OK|$CLIENT_PATH|$PATH_FAILS" "0|weak|1" "恢复确认期间路由未复原 → weak/PATH_FAILS 增加"
 
 echo "== 4. pathprobe：Go weak/unknown 的状态机仍在 shell =="
 reset_path; FAKE_PATH_MODE=weak; PATH_FAILS=0
@@ -404,6 +416,15 @@ probe_path
 t_eq "$PATH_OK|$CLIENT_PATH|$PATH_WHY" "1|direct|wlan2: 10.133.16.207 → rmnet_data1 (直连兜底)" "PATH_PROBE_GO=0 → 走旧 shell 且结果正确"
 t_eq "$(go_calls)" "0" "PATH_PROBE_GO=0：不调用 ah-netd"
 t_eq "$(ip_calls)|$(src_calls)" "2|1" "PATH_PROBE_GO=0：旧 shell 调 ip×2 + nl_client_src"
+
+# 旧 shell 回退路径也必须遵守恢复确认的 relay 期望。
+reset_path; PATH_PROBE_GO=0; FAILOPEN_LATCH=1; FAILOPEN_RECOVERING=1
+probe_path
+t_eq "$PATH_OK|$CLIENT_PATH|$PATH_FAILS" "1|relay|0" "FAILOPEN_RECOVERING=1 + PATH_PROBE_GO=0：旧 shell 按 relay 期望并通过"
+reset_path; PATH_PROBE_GO=0; FAILOPEN_LATCH=1; FAILOPEN_RECOVERING=1
+FAKE_RULES="20500:	from all iif wlan2 lookup rmnet_data1 "; FAKE_ROUTE="1.1.1.1 from 10.133.16.207 dev rmnet_data1 table rmnet_data1"
+probe_path
+t_eq "$PATH_OK|$CLIENT_PATH|$PATH_FAILS" "0|weak|1" "FAILOPEN_RECOVERING=1 + PATH_PROBE_GO=0：缺 20450 仍判 weak"
 
 reset_path
 mv "$MODDIR/bin/ah-netd" "$MODDIR/bin/ah-netd.off"

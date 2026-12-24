@@ -607,19 +607,58 @@ dns_recent_event_count() { # $1=event $2=now $3=window_sec
     END { print n + 0 }' 2>/dev/null
 }
 
+# 2.05 后续：近 $2 秒窗口内 dns_proxy_start 按触发事件拆成
+#   "<unexpected> <normal_upstream_switch> <total>"。
+# 最近触发事件 = 当前 start 之前 15s 内最新一条 dns_stopped_watch / dns_probe_restart /
+# dns_upstream_fallback / dns_upstream_switch（与 dns-report last_restart_reason 同口径）：
+#   dns_upstream_switch → 正常上游切换（fail-open 切主上游）；其它触发或无触发 → 意外失败重启。
+# 只用 events-*.jsonl；文件按日期升序读取，文件内按写入顺序扫描。
+dns_restart_split() { # $1=now $2=window_sec
+  local now="$1" win="$2" since f
+  case "$now" in ''|*[!0-9]*) now=$(date +%s) ;; esac
+  case "$win" in ''|*[!0-9]*) win=3600 ;; esac
+  since=$((now - win))
+  for f in "$AH_STATE_DIR"/events-*.jsonl; do
+    [ -f "$f" ] && cat "$f" 2>/dev/null
+  done | awk -v since="$since" -v now="$now" '
+    {
+      ts = 0
+      if (match($0, /"ts":[0-9]+/)) ts = substr($0, RSTART + 5, RLENGTH - 5) + 0
+      if (ts <= 0 || ts > now) next
+      ev = ""
+      if (match($0, /"event":"[^"]*"/)) ev = substr($0, RSTART + 9, RLENGTH - 10)
+      if (ev == "dns_proxy_start") {
+        if (ts >= since) {
+          total++
+          if (ltrg_ts > 0 && ts >= ltrg_ts && (ts - ltrg_ts) <= 15 && ltrg_ev == "dns_upstream_switch") sw++
+          else un++
+        }
+        next
+      }
+      if (ev == "dns_stopped_watch" || ev == "dns_probe_restart" || ev == "dns_upstream_fallback" || ev == "dns_upstream_switch") {
+        if (ts >= ltrg_ts) { ltrg_ts = ts; ltrg_ev = ev }
+      }
+    }
+    END { printf "%d %d %d\n", un + 0, sw + 0, total + 0 }' 2>/dev/null
+}
+
 dns_note_proxy_start() { # $1=pid $2=upstream $3=fallback
-  local pid="$1" up="$2" fb="$3" now n thr storm
+  local pid="$1" up="$2" fb="$3" now n thr storm un sw
   state_event dns_proxy_start "pid=$pid engine=$(dns_engine_label) upstream=$up fallback=$fb"
   now=$(date +%s)
-  n=$(dns_recent_event_count dns_proxy_start "$now" 3600)
+  # 2.05 后续：只有意外失败重启计入告警；正常上游切换（fail-open）单独报告，不触发 storm。
+  set -- $(dns_restart_split "$now" 3600)
+  un=${1:-0}; sw=${2:-0}; n=${3:-0}
+  case "$un" in ''|*[!0-9]*) un=0 ;; esac
+  case "$sw" in ''|*[!0-9]*) sw=0 ;; esac
   case "$n" in ''|*[!0-9]*) n=0 ;; esac
   thr=$(dns_restart_alert_threshold)
-  if [ "$n" -ge "$thr" ]; then
+  if [ "$un" -ge "$thr" ]; then
     storm=$(dns_recent_event_count dns_restart_storm "$now" 3600)
     case "$storm" in ''|*[!0-9]*) storm=0 ;; esac
     if [ "$storm" -eq 0 ]; then
-      state_event dns_restart_storm "count_1h=$n threshold=$thr"
-      log "⚠ DNS restart storm: $n restarts in 1h (threshold=$thr); check upstream/probe/force_fb"
+      state_event dns_restart_storm "unexpected_1h=$un switch_1h=$sw total_1h=$n threshold=$thr"
+      log "⚠ DNS unexpected restart storm: $un unexpected + $sw normal upstream switches in 1h (total=$n, threshold=$thr); check upstream/probe/force_fb"
     fi
   fi
 }

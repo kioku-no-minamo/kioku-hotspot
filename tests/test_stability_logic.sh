@@ -683,4 +683,49 @@ EOF
   fi
 fi
 
+# ---------- 9. fail-open 恢复确认门（2.05 后续）----------
+echo "== 9. fail-open 恢复确认：先等隧道路由确认，再清 latch =="
+eval "$(sed -n '/^failopen_recovery_gate()/,/^}/p' "$ROOT/tools/stabilityd.sh")"
+gate_reset() {
+  FAILOPEN_LATCH=1; FAILOPEN_RECOVERING=0; FAILOPEN_RECOVER_START=0; FAILOPEN_RECOVER_TIMEOUT=120
+  FO=0; DNSFO=0; LATCH_NEXT=0; DNOTE=""; FAILOPEN_RECOVER_EVENT=""
+}
+# 1) decide 给出 latch 1→0、FO=0：不能直接恢复，先进入 pending；DNS 仍不切（DNSFO=1）
+gate_reset
+failopen_recovery_gate 1000 0 0 0 "recovered" up 1 1 1 relay 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_START|$FAILOPEN_RECOVER_EVENT" "0|1|1|1|1000|pending" "latch 1→0 先进入恢复等待（FO=0/latch=1/DNS 仍 fallback）"
+# 2) 等待期间 netctl 还没装回 20450（path weak，raw 又被 hard 判成 fail-open）：保持请求 FO=0，
+#    不重新 fail-open、不宣称 recovered、不切 DNS。
+failopen_recovery_gate 1003 1 1 1 "fail_open:client_path_wrong(2)" up 1 1 0 weak 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "0|1|1|1|" "等待隧道路由期间 path weak 不重新 fail-open"
+failopen_recovery_gate 1006 1 1 1 "fail_open:client_path_wrong(3)" up 1 1 0 weak 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "0|1|1|1|" "path weak 计数到 3 仍保持恢复等待（不被 hard 拉回）"
+# 3) 只有 path_ok=1 且 client_path=relay（20450→sb0 实际生效）才清 latch/宣告 confirmed。
+failopen_recovery_gate 1009 0 0 0 "recovered" up 1 1 1 relay 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_START|$FAILOPEN_RECOVER_EVENT" "0|0|0|0|0|confirmed" "relay 路由实际确认后才清 latch 并允许切回隧道 DNS"
+# 4) path_ok=1 但只是 direct（20450 未恢复）不算确认。
+gate_reset; FAILOPEN_RECOVERING=1; FAILOPEN_RECOVER_START=1000
+failopen_recovery_gate 1009 0 0 0 "recovered" up 1 1 1 direct 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "0|1|1|1|" "direct 不算隧道路由恢复（仍 waiting）"
+# 5) 等待期间 VPN/tunshare/sing-box 又不健康 → 立即回到 fail-open（DNS 仍 fallback，不重启）。
+gate_reset; FAILOPEN_RECOVERING=1; FAILOPEN_RECOVER_START=1000
+failopen_recovery_gate 1009 0 0 0 "recovered" down 1 1 0 weak 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_START|$FAILOPEN_RECOVER_EVENT" "1|1|1|0|0|aborted" "恢复等待期间 VPN down → 立刻回 fail-open"
+gate_reset; FAILOPEN_RECOVERING=1; FAILOPEN_RECOVER_START=1000
+failopen_recovery_gate 1009 0 0 0 "recovered" up 1 0 1 relay 1
+t_eq "$FO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "1|1|0|aborted" "恢复等待期间 sing-box dead → 立刻回 fail-open"
+# 6) 超时仍未确认（netctl 永远不恢复）→ 退避回 fail-open，避免长期停在等待态。
+gate_reset; FAILOPEN_RECOVERING=1; FAILOPEN_RECOVER_START=1000; FAILOPEN_RECOVER_TIMEOUT=120
+failopen_recovery_gate 1120 1 1 1 "fail_open:client_path_wrong(2)" up 1 1 0 weak 1
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_START|$FAILOPEN_RECOVER_EVENT" "1|1|1|0|0|timeout" "120s 内未确认隧道路由 → 回 fail-open（timeout）"
+# 7) 正常 path 失败/latch=1 保持 fail-open；非 latch 场景 gate 不改写 decide 结果。
+gate_reset; FAILOPEN_LATCH=0; FAILOPEN_RECOVERING=0
+failopen_recovery_gate 2000 1 1 1 "fail_open:path" up 1 1 0 weak 0
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "1|1|1|0|" "普通 fail-open 判定原样通过 gate"
+gate_reset; FAILOPEN_LATCH=0; FAILOPEN_RECOVERING=0
+failopen_recovery_gate 2000 0 0 0 "ok" up 1 1 1 relay 0
+t_eq "$FO|$DNSFO|$LATCH_NEXT|$FAILOPEN_RECOVERING|$FAILOPEN_RECOVER_EVENT" "0|0|0|0|" "正常健康态原样通过 gate"
+t_contains 'failopen_recovery_gate "$now" "$FO" "$DNSFO" "$LATCH_NEXT" "$DNOTE"' "$(cat "$ROOT/tools/stabilityd.sh")" "主循环已接入 fail-open 恢复门"
+t_contains 'FAILOPEN_RECOVERING:-0}' "$(cat "$ROOT/tools/stabilityd.sh")" "主循环在恢复确认期间跳过 recovered 分支"
+
 t_summary

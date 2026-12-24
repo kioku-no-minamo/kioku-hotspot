@@ -72,6 +72,9 @@ DNS_RESTART_COOLDOWN=${DNS_RESTART_COOLDOWN:-30}
 # 宽限期内首次失败只记一条日志并下一拍重试；不计数、不 fallback、不重启。
 DNS_RESTART_GRACE=${DNS_RESTART_GRACE:-5}
 DNS_FO_DEBOUNCE=${DNS_FO_DEBOUNCE:-3}      # fail_open 0↔1 引起的 5353 重启去抖（秒）；与探针冷却独立
+# fail-open 退出确认（2.05 后续）：decide 允许退出 latch 时先写 fail_open=0 让 netctl 装回隧道路由，
+# 但保持 latch 并用 relay 期望复测路径；确认 20450+sb0 生效后才宣告 recovered/切回隧道 DNS。
+FAILOPEN_RECOVER_TIMEOUT=${FAILOPEN_RECOVER_TIMEOUT:-120}
 # 健康驱动的上游 failover（dnsmasq 2.51 多 default server 会卡死，不能用多 --server）：
 # 探针连续失败 ≥ DNS_FALLBACK_AFTER 次 → 写 ah_net/dns.force_fb（now+TTL）→ 重启 5353，
 # netmon dns_upstream() 改返回 VPN_SHARE_DNS_FALLBACK；TTL 过期后下一次 tick/重启回隧道 DNS。
@@ -136,6 +139,9 @@ VIP_TARGET=""
 VIP_LAST_OK=1
 
 FAILOPEN_LATCH=0
+FAILOPEN_RECOVERING=0
+FAILOPEN_RECOVER_START=0
+FAILOPEN_RECOVER_EVENT=""
 LAST_FAILOPEN=0
 LAST_DNSFO=0
 LAST_NC_TS=0
@@ -168,7 +174,8 @@ read_cfg() {
     LAST_DNS_RESTART DNS_RESTART_PENDING DNS_RESTART_GRACE DNS_GRACE_UNTIL LAST_DNS_FO_RESTART LAST_DNS_OK_LOG DNS_FORCE_FB PROC \
     DNS_WATCH_RESTART DNS_WATCH_PID DNS_WATCH_Q_BYTES DNS_WATCH_Q_CHECKS DNS_TETHER_GUARD_EVERY \
     LAST_DNS_ON PATH_TS PATH_OK PATH_WHY CLIENT_PATH CLIENT_SRC PATH_FAILS \
-    VIP_TS VIP_OK VIP_TARGET VIP_LAST_OK FAILOPEN_LATCH LAST_FAILOPEN LAST_DNSFO \
+    VIP_TS VIP_OK VIP_TARGET VIP_LAST_OK FAILOPEN_LATCH FAILOPEN_RECOVERING FAILOPEN_RECOVER_START \
+    FAILOPEN_RECOVER_TIMEOUT FAILOPEN_RECOVER_EVENT LAST_FAILOPEN LAST_DNSFO \
     LAST_NC_TS LAST_NC_SIG LAST_CFG_TS CFG_SIG WOKE EDGE_OKS PROXY_WARNED
   SB_PATH_PROBE=1
   SB_PATH_PROBE_FAILS=2
@@ -1227,6 +1234,48 @@ dns_failopen_switch() { # $1=new fail_open (0|1) [$2=now]
   return 0
 }
 
+# fail-open 退出门（2.05 后续）：decide 的 latch 1→0 不能直接宣告恢复（旧逻辑在 netctl 还没
+# 把 20450/2001 装回来时就切回隧道 DNS；pathprobe 仍按 direct 期望 → 恢复后又被判 weak，
+# 于是 fail-open 在数秒内来回振荡、反复重启 DNS 并误触 restart storm 告警）。
+# 现在分两段：
+#   1) pending：FO=0 写入 net.json 让 netctl 恢复隧道路由；但 latch 保持 1、DNS 仍用 223.5.5.5；
+#      probe_path 在 FAILOPEN_RECOVERING=1 时改按 relay 期望，确认 20450→sb0 实际生效；
+#   2) confirmed：path_ok=1 且 client_path=relay 才清 latch/记录 recovered/重启切回隧道 DNS。
+# 若期间 VPN/tunshare/sing-box 又不健康，或超时（默认 120s），回到 fail-open（不重启 DNS）。
+# 参数：now raw_fo raw_dnsfo raw_latch raw_note health ts_ok sb_ok path_ok client_path old_latch
+# 结果写回全局 FO DNSFO LATCH_NEXT DNOTE FAILOPEN_RECOVERING FAILOPEN_RECOVER_START FAILOPEN_RECOVER_EVENT。
+failopen_recovery_gate() {
+  local now="$1" rfo="$2" rdnsfo="$3" rlatch="$4" rnote="$5" health="$6" tsok="$7" sbok="$8" pok="$9" cpath="${10}" oldlatch="${11:-0}"
+  local timeout="${FAILOPEN_RECOVER_TIMEOUT:-120}"
+  case "$timeout" in ''|*[!0-9]*|0) timeout=120 ;; esac
+  FO="$rfo"; DNSFO="$rdnsfo"; LATCH_NEXT="$rlatch"; DNOTE="$rnote"
+  FAILOPEN_RECOVER_EVENT=""
+  if [ "${FAILOPEN_RECOVERING:-0}" = 1 ]; then
+    FO=0; DNSFO=1; LATCH_NEXT=1; DNOTE="waiting for tunnel route confirmation"
+    if [ "$health" != "up" ] || [ "$tsok" != 1 ] || [ "$sbok" != 1 ]; then
+      FO=1; DNSFO=1; LATCH_NEXT=1; FAILOPEN_RECOVERING=0; FAILOPEN_RECOVER_START=0
+      DNOTE="tunnel prerequisites lost ($health/$tsok/$sbok)"
+      FAILOPEN_RECOVER_EVENT="aborted"
+    elif [ "$pok" = 1 ] && [ "$cpath" = "relay" ]; then
+      FO="$rfo"; DNSFO="$rdnsfo"; LATCH_NEXT=0
+      FAILOPEN_RECOVERING=0; FAILOPEN_RECOVER_START=0
+      DNOTE="tunnel route confirmed"
+      FAILOPEN_RECOVER_EVENT="confirmed"
+    elif [ $((now - ${FAILOPEN_RECOVER_START:-0})) -ge "$timeout" ]; then
+      FO=1; DNSFO=1; LATCH_NEXT=1
+      FAILOPEN_RECOVERING=0; FAILOPEN_RECOVER_START=0
+      DNOTE="tunnel route not confirmed within ${timeout}s"
+      FAILOPEN_RECOVER_EVENT="timeout"
+    fi
+  elif [ "$oldlatch" = 1 ] && [ "$rlatch" = 0 ] && [ "$rfo" = 0 ]; then
+    FAILOPEN_RECOVERING=1; FAILOPEN_RECOVER_START="$now"
+    FO=0; DNSFO=1; LATCH_NEXT=1
+    DNOTE="waiting for tunnel route confirmation"
+    FAILOPEN_RECOVER_EVENT="pending"
+  fi
+  return 0
+}
+
 # ---------------- 客户端视角路径探针 ----------------
 # 用真实客户端源地址做一次内核路由查询：
 #   ip route get 1.1.1.1 from <client> iif <iface> → dev ?
@@ -1239,10 +1288,10 @@ dns_failopen_switch() { # $1=new fail_open (0|1) [$2=now]
 path_probe_go() {
   # 调 ah-netd pathprobe 并解析 stdout；rc=0 且 KV 合法 → 写 PATH_GO_OK/CLIENT_PATH/CLIENT_SRC/WHY 并返回 0；
   # 其余（126/127 不可执行、非 0、超时、输出不合法）返回 1 → probe_path 回落旧 shell 实现。
-  local out rc k v ok cp cs why
+  local out rc k v ok cp cs why pl="${1:-${FAILOPEN_LATCH:-1}}"
   ok=""; cp=""; cs=""; why=""
   out=$(timeout 10 "$MODDIR/bin/ah-netd" pathprobe --ifaces "$IFACES" \
-    --health "${HEALTH_STATE:-unknown}" --tun-ready "${P_TUN_READY:-0}" --latch "${FAILOPEN_LATCH:-1}" 2>/dev/null); rc=$?
+    --health "${HEALTH_STATE:-unknown}" --tun-ready "${P_TUN_READY:-0}" --latch "$pl" 2>/dev/null); rc=$?
   # 上面 latch 缺省 1（不是 0）：旧 shell 只在 latch 恰为 "0" 时期望 relay，空值按 direct 处理。
   case "$rc" in
     0) ;;
@@ -1271,15 +1320,19 @@ EOF
 }
 
 probe_path() {
-  local now ifc src out dev rules has204 weak=0 any=0 expected path word
+  local now ifc src out dev rules has204 weak=0 any=0 expected path word expect_latch
   now=$(date +%s)
   PATH_TS=$now
   PATH_OK=1; PATH_WHY=""; CLIENT_PATH=unknown; CLIENT_SRC=""
   [ -n "$IFACES" ] || { PATH_WHY="no share iface"; return 0; }
+  # fail-open 恢复确认期间（FAILOPEN_RECOVERING=1）按 relay 期望探测实际隧道路由；
+  # 平时沿用 FAILOPEN_LATCH 的 direct/relay 期望，与原行为一致。
+  expect_latch="${FAILOPEN_LATCH:-1}"
+  [ "${FAILOPEN_RECOVERING:-0}" = 1 ] && expect_latch=0
   # 1.93（阶段 2d）：Go 优先（ip rule/neigh/addr/route get + relay/direct/weak 判定）。
   # 旧 shell 实现原样保留在下面作回落；Go 正常完成时以它的结论为准（path_ok=0 也是有效结果）。
   if [ -x "$MODDIR/bin/ah-netd" ] && [ "${PATH_PROBE_GO:-1}" = "1" ] && command -v path_probe_go >/dev/null 2>&1; then
-    if path_probe_go; then
+    if path_probe_go "$expect_latch"; then
       PATH_OK=$PATH_GO_OK; CLIENT_PATH=$PATH_GO_CLIENT_PATH; CLIENT_SRC=$PATH_GO_CLIENT_SRC; PATH_WHY=$PATH_GO_WHY
       if [ "$PATH_OK" = 1 ]; then PATH_FAILS=0; else PATH_FAILS=$((PATH_FAILS + 1)); fi
       return 0
@@ -1288,7 +1341,7 @@ probe_path() {
   rules=$(ip -4 rule show 2>/dev/null)
   # 期望：前一拍的决策 + tunshare ready 都为"该走隧道"时，才要求 20450→sb0。
   expected=direct
-  if [ "$HEALTH_STATE" = "up" ] && [ "${P_TUN_READY:-0}" = "1" ] && [ "$FAILOPEN_LATCH" = "0" ]; then expected=relay; fi
+  if [ "$HEALTH_STATE" = "up" ] && [ "${P_TUN_READY:-0}" = "1" ] && [ "$expect_latch" = "0" ]; then expected=relay; fi
   for ifc in $IFACES; do
     src=$(nl_client_src "$ifc")
     [ -n "$src" ] || continue
@@ -1797,6 +1850,9 @@ while true; do
   done <<EOF
 $out
 EOF
+  # fail-open 退出门：decide 允许从 latch=1 退出时先进入恢复确认阶段（见 failopen_recovery_gate）。
+  failopen_recovery_gate "$now" "$FO" "$DNSFO" "$LATCH_NEXT" "$DNOTE" \
+    "$HEALTH_STATE" "$ts_ok" "$sb_ok" "$PATH_OK" "$CLIENT_PATH" "$FAILOPEN_LATCH"
   FAILOPEN_LATCH=$LATCH_NEXT
 
   # ---- 写 net.json（唯一 writer；schema 见 conf/schema/net.schema）----
@@ -1810,7 +1866,15 @@ EOF
     || log "! state_write net.json failed (schema?)"
 
   # ---- 状态变化：日志 + JSONL 事件 ----
-  if [ "$FO" != "$LAST_FAILOPEN" ]; then
+  case "${FAILOPEN_RECOVER_EVENT:-}" in
+    pending) log "fail-open recovery pending: waiting for tunnel route confirmation (fail_open=0 latch=1)" ;;
+    aborted|timeout) log "⚠ fail-open recovery aborted: $DNOTE (vpn=$HEALTH_STATE path=$CLIENT_PATH path_fails=$PATH_FAILS)" ;;
+  esac
+  # 恢复确认中（FAILOPEN_RECOVERING=1）不宣告 recovered、也不切 DNS 上游；net.json 的 fail_open=0
+  # 只是请求 netctl 把 20450/2001 装回；确认 tunnel route 后才走下面正常的 1→0 恢复分支。
+  if [ "${FAILOPEN_RECOVERING:-0}" = 1 ]; then
+    :
+  elif [ "$FO" != "$LAST_FAILOPEN" ]; then
     if [ "$FO" = 1 ]; then
       log "⚠ fail-open ON ($DNOTE; vpn=$HEALTH_STATE ts_ok=$ts_ok sb_ok=$sb_ok path=$CLIENT_PATH)"
       event failopen_on "$DNOTE"

@@ -58,6 +58,7 @@ else
   d_strict=$(dr dns_strict_order); d_user=$(dr dns_user_mode)
   d_probe=$(dr dns_probe); d_fo=$(dr dns_fail_open); d_failover=$(dr dns_failover)
   d_today=$(dr dns_restarts_today); d_1h=$(dr dns_restarts_1h)
+  d_u1=$(dr dns_restarts_unexpected_1h); d_s1=$(dr dns_restarts_switch_1h)
   d_last_ts=$(dr dns_last_restart_ts); d_reason=$(dr dns_last_restart_reason)
   d_ff=$(dr dns_force_fb_left); d_tether=$(dr dns_tether)
   d_log=$(dr dns_log_bytes); d_alert=$(dr dns_alert); d_alert_reason=$(dr dns_alert_reason)
@@ -68,7 +69,7 @@ else
   echo "  引擎: ${d_engine:-unknown}  ${d_path:-}"
   echo "  PID: ${d_pid:-0}  运行: ${d_uptime:-0}s  主上游: ${d_up:--}  备上游: ${d_fb:--}"
   echo "  strict_order=${d_strict:-0}  user_mode=${d_user:-unknown}  探针: ${d_probe:-unknown}  fail_open=${d_fo:-0}  failover=${d_failover:-0}"
-  echo "  重启: 今日 ${d_today:-0} 次 / 近 1 小时 ${d_1h:-0} 次"
+  echo "  重启: 今日 ${d_today:-0} 次 / 近 1 小时 ${d_1h:-0} 次 (意外失败 ${d_u1:-0} / 正常上游切换 ${d_s1:-0})"
   if [ "${d_last_ts:-0}" != 0 ] || [ -n "${d_reason:-}" ]; then
     echo "  最近重启: ts=${d_last_ts:-0} 原因=${d_reason:-}"
   else
