@@ -4,6 +4,8 @@
 
 Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「上一篇 / 下一篇」导航。
 
+> 当前版本 **2.07**（2026-12-24）。01–16、19–20、22、24–26 为常青参考；18、21、27–79 多为当轮审计/调查记录，按日期保留作历史证据（结论以文内标注的版本为准）。最近更新：[79 README 五语 + WebUI 西语 l10n + 语言按钮循环](79-multilingual-readmes-spanish-l10n-language-cycle.md)、[78 fail-open 恢复确认 + DNS 告警拆分](78-failopen-recovery-confirm-and-dns-alert-split.md)、[77 许可变更](77-license-mit-mixed.md)、[76 2.05 DNS S-hang 根因](76-dns-s-hang-tcp-no-daemon-fix.md)。旧版逐版记录已归档到 [docs/CHANGELOG.md](CHANGELOG.md)。
+
 ## 按用途查找
 
 | 我想… | 看这篇 |
@@ -21,6 +23,8 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 换 ROM / 换设备能不能用 | [14 跨 ROM / 跨设备兼容性](14-portability.md) |
 | 限制谁能连、给不给提示页、做端口映射、看耗电统计 | [15 客户端管控 / 受限提示页 / 端口转发 / 统计 / 备份](15-advanced.md) |
 | **让热点里的设备走手机 VPN** | [12 热点流量走 VPN](12-vpn-share.md) · [16 热点中转（sing-box）](16-tunshare.md) |
+| **看最近两次 DNS 故障与修复** | [76 S-hang 根因](76-dns-s-hang-tcp-no-daemon-fix.md) · [78 fail-open 恢复确认 / DNS 告警拆分](78-failopen-recovery-confirm-and-dns-alert-split.md) |
+| **多语言 / README / 许可** | [README](../README.md)（English） · [Español](../README.es.md) · [Latina](../README.la.md) · [79 多语言与西语 l10n](79-multilingual-readmes-spanish-l10n-language-cycle.md) · [77 许可](77-license-mit-mixed.md) |
 | **看这个仓库的历史是怎么来的** | [13 版本控制与提交历史](13-git-history.md) |
 | **改代码前先看上次审计** | [21 1.73/1.74 审计记录](21-audit-1.74.md) · [18 1.59/1.60 审计记录](18-audit-1.59.md) · [27 架构审计（2026-12-16）](27-architecture-audit-2026-12-16.md) |
 | **网络策略谁在写 / 状态机 / 23 号审计的整改结果** | [28 网络策略所有权与 netctl](28-net-policy-ownership.md) · [29 整改记录（2026-12-17）](29-rectification-2026-12-17.md) · [30 遗留项收敛（第二轮）](30-leftovers-2026-12-17.md) · [31 第三轮（单解析器/netd/日志/UI schema）](31-round3-2026-12-17.md) · [32 第四轮（冻结恢复/停 tether/i18n/时区）](32-round4-2026-12-17.md) · [33 第五轮（DNS 稳定性/CI）](33-round5-2026-12-17.md) · [34 第六轮（内置 dnsmasq 2.93）](34-round6-2026-12-17.md) · [35 第七轮（tunshare 采用 / T 双触发去重）](35-round7-2026-12-17.md) · [36 第八轮（可观测性/配置迁移/native/soak）](36-round8-2026-12-17.md) · [37 第九轮（Go 看门狗阶段1/WebUI 归档/迁移落地/VPN 保活）](37-round9-2026-12-18.md) · [38 第十轮（保存后端校验/决策表入 Go/native 深测/soak 自启）](38-round10-2026-12-18.md) · [39 第十一轮（DNS 探测入 Go/备份排除/soak 跨午夜/24h 观测）](39-round11-2026-12-18.md) · [40 S-hang 突发调查（23:10–23:33）+ 突发升级](40-shang-burst-2026-12-19.md) · [41 上游 RTT 采样 / soak CPU 修正 / 1.87 后观察](41-rtt-soak-cpu-2026-12-19.md) · [42 strict-order 慢主上游实验室 + 突发阈值 2](42-strict-order-lab-2026-12-19.md) · [43 15:08 自然 S-hang（RTT 正常）+ VIP addr churn 修复](43-natural-shang-vip-churn-2026-12-19.md) · [44 NETMON_DNS=0 实测 + gating 修复 + native tether 失败](44-netmon-dns0-2026-12-19.md) · [45 Go 阶段 2c vpnprobe](45-vpnprobe-phase2c.md) · [46 dns_watch_context + 多域名 RTT](46-shang-context-multidomain-rtt.md) · [47 缓存指标 + witness/CI/VPN 审计](47-cache-witness-vpn-audit.md) · [48 clients 协议化（diy 审计）](48-clients-diy-protocolization.md) · [49 native tether ERR18 重建](49-native-tether-rebuild-2026-12-19.md) · [50 path/VIP 探针入 Go](50-path-vip-probes-go.md) · [51 diy 防火墙协议化](51-diy-protocolization.md) · [52 DHCP option6 实测闭环](52-dhcp-option6-toggle-2026-12-19.md) · [53 witness 加固](53-witness-hardening.md) · [54 缓存指标入 API/WebUI](54-cache-metrics-ui.md) · [55 vpnstate Go 状态机](55-vpnstate-go.md) · [56 S-hang 与多域名 RTT 相关性](56-shang-correlation-2026-12-19.md) · [57 probe 失败上下文 + dnslog tail](57-shang-probe-evidence.md) · [58 直连上游 RTT 采样](58-rtt-direct-upstream.md) · [59 wake 等待入 Go](59-wakewait-go.md) · [60 dnsstate Go 状态机](60-dnsstate-go.md) · [61 S-hang 关联报告工具](61-shang-correlate.md) · [62 probe-fail 安全演练脚本](62-probe-fail-drill.md) · [63 daemon hotpolicy Go](63-hotpolicy-go.md) · [64 过夜观察/VPN absent/soak 跨日/GitHub CI](64-overnight-vpn-absent-soak-rollover-2026-12-20.md) · [65 daemon daphase Go](65-daphase-go.md) · [66 hotpolicy/clients/diy 真机演练](66-daemon-clients-diy-live-drills-2026-12-20.md) · [67 2.00 teardown 死循环/CPU 修复](67-cpu-teardown-loop-fixes.md) · [68 2.01 helper 降载/netd 核查](68-cpu-helper-optimizations.md) · [69 Go dnswatch 节拍](69-go-dnswatch-tick.md) · [70 2.02 state_get/看门狗/TTL](70-cpu-cache-netmon-watchdog.md) · [71 netd 系统侧排查](71-netd-system-side-audit.md) · [72 netd 3s 配额轮询根因](72-netd-quota-poll-root-cause.md) |
@@ -49,6 +53,11 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 18 | [1.59/1.60 代码审计记录](18-audit-1.59.md) | 那次审计的致命/高危项、修复方式与已知边界 |
 | 19 | [DHCP DNS 下发](19-dhcp-dns.md) | `ndc tether dns`、option6 下发与恢复、USB-only 场景 |
 | 20 | [VIP 固定入口](20-vip.md) | VIP 是什么、DNAT + 反向 SNAT 怎么走、`.2` 偶发不通的排查 |
+| 21 | **[1.73/1.74 代码审计记录](21-audit-1.74.md)** | 本次改动的审计：轮转只在启动执行、i18n 漏规则、vipmap 残留规则等；附可复用检查清单 |
+| 22 | [连接记录与分流规则](22-connections.md) | 采集来源（Clash API）、connlog.sh / rules.tsv 格式、规则如何渲染成 sing-box route、API 与验证方法、已知边界 |
+| 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |
+| 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
+| 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
 | 26 | [BLE 信标（位置条件的 OR 分支）](26-beacon.md) | BEACON_* 配置、GetBeacon 扫描器（app_process + BluetoothServiceManager 补初始化）、daemon 的 check_beacon / check_location、日志与边界 |
 | 27 | **[架构审计与交接（2026-12-16）](27-architecture-audit-2026-12-16.md)** | 两天事故后的架构问题清单（P0/P1/P2）+ 建议整改顺序 + 交接（设备/IP、日志、坑、遗留项） |
 | 28 | **[网络策略所有权与单一写入者（netctl）](28-net-policy-ownership.md)** | 所有权矩阵、`tools/netctl.sh` 设计、状态 JSON/决策表、客户端探针、部署与回滚 |
@@ -100,15 +109,17 @@ Auto Hotspot Trigger 的全部文档。每篇顶部都有「← 返回」与「�
 | 74 | **[2.03 收尾审计 + main 合并 / 分支清理](74-audit-and-merge.md)** | 2.03：审计 40 commits；修时钟回拨 TTL（daemon vpn/dhcp/clients）/netmon 节流/dns-watch 心跳；state_get fuzz 18 值一致；113 shell sh -n；do_save 退出码已在 4cb5b78 修；test_cpu_loop 106/0；WSL 48/6576；main fast-forward；删除 feat/webui-lit-rewrite·fix/ap-mac-pin·feature/diy·dsh 旧分支；只留 main |
 | 75 | **[2.04 桌面组件品牌迁移：Kioku Hotspot / com.kiokunominamo.autohotspot](75-companion-rebrand-kioku-hotspot.md)** | 包名全链路改新包（Java/metadata/action/notify/pin/tunshare/proxy/stabilityd/customize/uninstall；升级清旧包）；三语应用名/快捷方式 Kioku Hotspot；About=Kioku Hotspot + 副标题 An Auto Hotspot Trigger.（module.prop/do_about/app.js/bundle）；APK 重编+真机换包、FGS/通知/About 核过；test_companion_rebrand 64/0；WSL 49/6652；首字母大写修正 Kioku Hotspot / App 1.1 |
 | 76 | **[2.05：DNS S-hang 根因——`--no-daemon` 让 dnsmasq 在主循环同步处理 TCP DNS](76-dns-s-hang-tcp-no-daemon-fix.md)** | 真机 `/proc` 抓到主进程 `wchan=wait_woken`、`readv fd=10`（上游 VPN DNS TCP）阻塞；`--no-daemon` 是 debug 模式（不为 TCP 查询 fork），改 `--keep-in-foreground` + bundled `--log-facility=-` + 显式 `--pid-file`；5354 同修；`dns_procs` 排除 TCP fork 子进程；test_dns_single +14；2.05 |
-| 78 | **[2.06：fail-open 恢复先确认隧道路由 + DNS 重启告警拆分](78-failopen-recovery-confirm-and-dns-alert-split.md)** | fail-open 退出先 pending（写 fail_open=0 让 netctl 装回路由，保持 latch、DNS 仍 223）；pathprobe 按 relay 期望确认 20450→sb0 后才清 latch/宣告 recovered；120s 超时或依赖丢失回退；`dns_restarts_unexpected_1h` / `dns_restarts_switch_1h` 拆分（`dns_upstream_switch`=正常切换，其余=意外失败重启），告警只数意外失败；netmon storm/API/status/WebUI/i18n 同步 |
 | 77 | **[许可变更：自有代码 MIT + 第三方组件保留原许可证](77-license-mit-mixed.md)** | 自有代码改 MIT（旧版本仍 GPL-3.0）；sing-box GPL-3.0-or-later / dnsmasq GPL-2.0-or-later 不变；THIRD-PARTY 一次补齐 WebUI 前端依赖（lit BSD-3-Clause、Material Apache-2.0、qrcode-generator MIT、tslib 0BSD 等）；发布白名单纳入根 LICENSE 与新增许可全文；test_license |
-| 25 | [平板 / 横屏适配](25-wide-layout.md) | 断点、底栏变侧栏的做法、保存栏/提示条的固定定位补偿、配置页双列的条件、smoke 静态检查 |
-| 24 | [管道卫生：不要 … | grep -q](24-pipe-sweep.md) | 4KB cmdline 与提前退出读端互等的真实故障、等价写法的规则、本轮 75 处改写与保留项、smoke 防回归 |
-| 23 | [展示模式](23-demo-mode.md) | 临时演示状态：假数据覆盖面、停功能/恢复的实现与顺序、自动退出的触发点、边界（不是安全边界） |
-| 22 | [连接记录与分流规则](22-connections.md) | 采集来源（Clash API）、connlog.sh / 
-ules.tsv 格式、规则如何渲染成 sing-box route、API 与验证方法、已知边界 |
-| 21 | **[1.73/1.74 代码审计记录](21-audit-1.74.md)** | 本次改动的审计：轮转只在启动执行、i18n 漏规则、vipmap 残留规则等；附可复用检查清单 |
+| 78 | **[2.06：fail-open 恢复先确认隧道路由 + DNS 重启告警拆分](78-failopen-recovery-confirm-and-dns-alert-split.md)** | fail-open 退出先 pending（写 fail_open=0 让 netctl 装回路由，保持 latch、DNS 仍 223）；pathprobe 按 relay 期望确认 20450→sb0 后才清 latch/宣告 recovered；120s 超时或依赖丢失回退；`dns_restarts_unexpected_1h` / `dns_restarts_switch_1h` 拆分（`dns_upstream_switch`=正常切换，其余=意外失败重启），告警只数意外失败；netmon storm/API/status/WebUI/i18n 同步 |
+| 79 | **[2.07：README 五语 + WebUI 西语 l10n + 语言按钮循环修复](79-multilingual-readmes-spanish-l10n-language-cycle.md)** | 整理 README/文档：新增 Español / Latina；旧版逐版记录归档到 docs/CHANGELOG*.md；docs 索引按编号重排；docs/03/04/13/23 过时说明修正。WebUI 西语完整 l10n（773 词条/46 规则/207 日志/16 单位），check-i18n 扩 en/ja/es，smoke 验西语全页+日志；语言按钮循环改为 中文 → 日本語 → Español → Latina → English（不再重复系统英文）；test_i18n_docs 新增；2.07 |
 | — | [WebUI 美化方案](UI-BEAUTIFY-PLAN.md) | 现状诊断（D1–D10）、间距/字号/动效 token、图标体系、验收清单与回滚方式 |
+
+## 历史归档
+
+- [docs/CHANGELOG.md](CHANGELOG.md) — 英文完整版本记录（1.0–2.06，2026-12-24 从根 README 移入）。
+- [docs/CHANGELOG.zh.md](CHANGELOG.zh.md) — 中文版本记录归档（截至 1.75；后续摘要见根 README.zh.md）。
+- [docs/CHANGELOG.ja.md](CHANGELOG.ja.md) — 日本語変更履歴アーカイブ（1.75 まで；以降の要約は README.ja.md）。
+- [UI-BEAUTIFY-PLAN.md](UI-BEAUTIFY-PLAN.md) — 1.27 的视觉整改方案，仅作历史参考；当前 UI 以其后记录与 WebUI 源码为准。
 
 ## 推荐阅读顺序
 
@@ -139,4 +150,4 @@ README → 01 → 02 → 03
 
 ---
 
-*最后更新：2026-12-12（1.74）*
+*最后更新：2026-12-24（2.07）*

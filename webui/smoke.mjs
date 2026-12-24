@@ -92,7 +92,7 @@ function cjkNodes() {
   }
   return out;
 }
-const tabBtns = document.querySelectorAll('.nav-tab');
+let tabBtns = document.querySelectorAll('.nav-tab');
 const leaks = [];
 const tabBroken = [];
 for (let i = 0; i < tabBtns.length; i++) {
@@ -111,9 +111,31 @@ if (tabBroken.length) process.exitCode = 1;
 console.log('本地化:', leaks.length ? `✗ 英文界面残留中文 ${leaks.length} 处` : `✓ ${tabBtns.length} 个页面均无中文残留`);
 if (leaks.length) { leaks.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
 
+// ---- 语言按钮循环：auto(系统) → 中文 → 日本語 → Español → Latina → English ----
+// 不把 auto 当独立一档；系统是英文时旧顺序会看到 English→中文→English 的重复。
+const langBtn = () => document.querySelectorAll('.top-bar md-icon-button')[0];
+const navLabels = () => [...document.querySelectorAll('.nav-tab')]
+  .map((b) => b.querySelector('.label')?.textContent.trim() || b.textContent.trim());
+const nextLang = async () => { langBtn().click(); await new Promise((r) => setTimeout(r, 300)); };
+async function auditPages(label) {
+  const tabsNow = [...document.querySelectorAll('.nav-tab')];
+  const bad = [];
+  const broken = [];
+  for (let i = 0; i < tabsNow.length; i++) {
+    const want = tabsNow[i].querySelector('.label')?.textContent.trim();
+    tabsNow[i].click();
+    await new Promise((r) => setTimeout(r, 250));
+    const got = document.querySelector('.top-bar h1')?.textContent.trim();
+    if (!got || got !== want) broken.push(`${want} → ${got}`);
+    for (const x of cjkNodes()) bad.push(`${label}: ${JSON.stringify(x)}`);
+  }
+  console.log(`本地化(${label}):`, bad.length ? `✗ 残留中文 ${bad.length} 处` : `✓ ${tabsNow.length} 个页面均无中文残留`);
+  if (bad.length) { bad.slice(0, 8).forEach((x) => console.log('   ', x)); process.exitCode = 1; }
+  if (broken.length) { console.log(`页签(${label}): ✗ ${broken.join(', ')}`); process.exitCode = 1; }
+}
+
 // 中文界面必须还是中文（换语言是整棵树重建，静态文案也要跟着回中文）
-document.querySelector('.top-bar md-icon-button').click(); // auto -> zh
-await new Promise((r) => setTimeout(r, 300));
+await nextLang(); // auto(en) -> zh
 const zhOk = /[\u4e00-\u9fff]/.test(document.getElementById('app').textContent);
 // 日志行是英文源文，中文界面下必须被 LOG_RULES 翻回来
 const logTab = document.querySelectorAll('.nav-tab');
@@ -123,12 +145,36 @@ const zhLog = document.querySelector('.log-box')?.textContent || '';
 const zhLogOk = /[\u4e00-\u9fff]/.test(zhLog);
 // 带组件前缀的日志行（[vipmap] …）也必须命中规则：trLog 要先剥掉 [tag] 再匹配
 const tagLogOk = zhLog.includes('固定入口') && !zhLog.includes('✓ vip:');
-document.querySelector('.top-bar md-icon-button').click(); // zh -> en
-await new Promise((r) => setTimeout(r, 300));
 console.log('中文界面:', zhOk ? '✓ 为中文' : '✗ 没有中文');
 console.log('中文日志:', zhLogOk ? '✓ 日志行已译成中文' : '✗ 日志行还是英文');
 console.log('组件日志:', tagLogOk ? '✓ 带 [vipmap] 前缀的行也译成中文' : '✗ 组件前缀行未被翻译');
 if (!zhOk || !zhLogOk || !tagLogOk) process.exitCode = 1;
+
+await nextLang(); // zh -> ja
+const jaOk = navLabels().includes('設定') && !navLabels().includes('Config');
+console.log('日本語界面:', jaOk ? '✓ 日本語' : `✗ ${navLabels().join(' / ')}`);
+
+await nextLang(); // ja -> es
+const esNavOk = navLabels().includes('Configuración');
+await auditPages('es');
+const esLog = document.querySelector('.log-box')?.textContent || '';
+const esLogOk = esLog.includes('conectado al cargador') && esLog.includes('batería') && !esLog.includes('✓ on charger');
+console.log(' Español界面:', esNavOk ? '✓ 西语' : `✗ ${navLabels().join(' / ')}`);
+console.log(' Español日志:', esLogOk ? '✓ 日志行已译成西语' : '✗ 日志行仍是英文/中文');
+if (!esNavOk || !esLogOk) process.exitCode = 1;
+
+await nextLang(); // es -> la
+const laNavOk = navLabels().includes('Configuratio');
+await auditPages('la');
+console.log(' Latina界面:', laNavOk ? '✓ 拉丁语' : `✗ ${navLabels().join(' / ')}`);
+
+await nextLang(); // la -> en
+tabBtns = document.querySelectorAll('.nav-tab');
+const backEnOk = navLabels().includes('Config');
+await auditPages('en');
+const langCycleOk = zhOk && jaOk && esNavOk && laNavOk && backEnOk;
+console.log('语言循环:', langCycleOk ? '✓ auto(en) → 中文 → 日本語 → Español → Latina → English（无重复 English）' : '✗ 顺序不符合预期');
+if (!langCycleOk) process.exitCode = 1;
 // ---- 连接页：列表渲染 + 点按生成规则表单 ----
 tabBtns[3].click();
 await new Promise((r) => setTimeout(r, 350));
@@ -236,18 +282,6 @@ const eggLeaks = eggCard ? cjkNodes() : [];
 const eggOk = !!eggCard && eggLeaks.length === 0;
 console.log('彩蛋:', eggOk ? '✓ 连点 7 下出现「关于」，且无中文残留' : (eggCard ? `✗ 文案残留 ${JSON.stringify(eggLeaks)}` : '✗ 没出来'));
 if (!eggOk) process.exitCode = 1;
-
-// ---- 拉丁语覆盖层（玩梗，但也不能夹中文）----
-const langBtn = () => document.querySelectorAll('.top-bar md-icon-button')[0];
-let laOk = false;
-for (let i = 0; i < 6; i++) {
-  langBtn().click();
-  await new Promise((r) => setTimeout(r, 200));
-  if ([...document.querySelectorAll('.nav-tab')].some((b) => b.textContent.trim() === 'Configuratio')) { laOk = true; break; }
-}
-const laLeaks = laOk ? cjkNodes() : ['<没切到拉丁语>'];
-console.log('拉丁语:', laOk && laLeaks.length === 0 ? '✓ 页签为拉丁语且无中文残留' : `✗ ${JSON.stringify(laLeaks).slice(0, 80)}`);
-if (!laOk || laLeaks.length) process.exitCode = 1;
 
 /* ---- 静态：UI 里的中文单引号字面量必须都在 DICT 里 ----
    页面级 smoke 只看得到「渲染出来」的文字；busy overlay / snack / 确认框这类瞬时文案

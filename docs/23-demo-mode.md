@@ -92,7 +92,7 @@ sh $M/webroot/api.sh demo off           # 约 25 秒后 daemon / tunshare / conn
 | `DEMO_CLIENT_n` | `MAC|信号|空闲秒` | 设备页 / 客户端详情 |
 | `DEMO_CONN_n` | `域名|端口|协议|出口[|目标IP]` | 连接页（出口填 `vpn` 或 `cn`） |
 | `DEMO_RULE_n` | `动作|域名后缀|端口|协议|备注` | 规则列表（动作 `block`/`direct`/`vpn`） |
-| `DEMO_LOG_n` | 整行原文 | 日志卡（会走中/日/拉丁翻译） |
+| `DEMO_LOG_n` | 整行原文 | 日志卡（会走中/日/西/拉丁翻译） |
 | `DEMO_AP_n` | 整行原文 | AP 详情（给了就整段替换内置 dumpsys 样式） |
 | `DEMO_NET_n` | `cli|名字|上行|下行` 或 `dom|域名|上行|下行` 或 `sum|上行|下行` | 流量统计（设备页/关于页） |
 | `DEMO_CFG_n` | `KEY=VALUE` | 追加/覆盖配置页里的任意配置行 |

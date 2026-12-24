@@ -83,6 +83,7 @@ t_zero "$RC4" "node tools/check-i18n.mjs 退出 0（SCHEMA 文案 en/ja 覆盖�
 t_contains "22 标题 / 114 标签 / 101 提示 / 5 选项" "$OUT4" "i18n 覆盖 22 标题 / 114 标签 / 101 提示 / 5 选项"
 t_contains "缺失: 0" "$OUT4" "i18n 无缺失词条"
 t_contains "tf() 实测与词条一致" "$OUT4" "tf() 实测与词条一致（无子串误伤）"
+t_contains "tf() 实测: en / ja / es" "$OUT4" "i18n 实测覆盖 en/ja/es 三语"
 t_not_contains "FAIL:" "$OUT4" "i18n 检查无 FAIL"
 
 # 自检：缺词条/空译文/同文/en 中文残留/缺单位/tf() 错译的判定本身有效

@@ -250,10 +250,16 @@ function hardRepaint() {
 }
 
 function cycleLang() {
-  const order = ['auto', 'zh', 'en', 'ja', 'la'];   // la = 玩梗的拉丁语
-  S.lang = order[(order.indexOf(S.lang) + 1) % order.length];
-  setLang(S.lang);
-  store.set('lang', S.lang);
+  // 手动切换只循环具体语言，不把 auto（系统语言）当成独立一档：
+  // 旧顺序 auto→zh→en→ja→la 在系统是英文时会看到 English→中文→English 的重复。
+  // auto 只作为首次跟随系统的初始值；点击后记下具体语言。es 是完整西语，la 是拉丁语覆盖层。
+  const order = ['zh', 'ja', 'es', 'la', 'en'];
+  const cur = curLang();                        // auto 先解析成实际系统语言
+  const i = order.indexOf(cur);
+  const next = order[(i + 1 + order.length) % order.length];
+  S.lang = next;
+  setLang(next);
+  store.set('lang', next);
   hardRepaint();
 }
 

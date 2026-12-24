@@ -105,20 +105,20 @@ export function checkCoverage(schema = SCHEMA, dict = DICT, units = UNITS) {
       continue;
     }
     const v = dict[e.text];
-    if (!Array.isArray(v) || v.length < 2) {
-      errors.push(`DICT 词条不是 [en, ja] 二元组（${where}）：${JSON.stringify(e.text)} → ${JSON.stringify(v)}`);
+    if (!Array.isArray(v) || v.length < 3) {
+      errors.push(`DICT 词条不是 [en, ja, es] 三元组（${where}）：${JSON.stringify(e.text)} → ${JSON.stringify(v)}`);
       continue;
     }
-    for (let i = 0; i < 2; i++) {
-      const lang = i === 0 ? 'en' : 'ja';
+    for (let i = 0; i < 3; i++) {
+      const lang = i === 0 ? 'en' : i === 1 ? 'ja' : 'es';
       const tv = v[i];
       if (typeof tv !== 'string' || !tv.trim()) {
         empty.push({ lang, text: e.text });
         errors.push(`${lang} 译文为空（${where}）：${JSON.stringify(e.text)}`);
         continue;
       }
-      if (lang === 'en' && CJK.test(tv)) {
-        errors.push(`en 译文残留中文（${where}）：${JSON.stringify(e.text)} → ${JSON.stringify(tv)}`);
+      if (lang !== 'ja' && CJK.test(tv)) {
+        errors.push(`${lang} 译文残留中文（${where}）：${JSON.stringify(e.text)} → ${JSON.stringify(tv)}`);
       }
       if (tv === e.text) {
         if (SAME_AS_ZH_OK.has(e.text)) allowedSameSet.add(e.text);
@@ -139,10 +139,11 @@ export function checkCoverage(schema = SCHEMA, dict = DICT, units = UNITS) {
       continue;
     }
     const uv = units[u];
-    if (!Array.isArray(uv) || uv.length < 2 || typeof uv[0] !== 'string' || typeof uv[1] !== 'string') {
-      errors.push(`UNITS[${JSON.stringify(u)}] 不是 [en, ja] 二元组：${JSON.stringify(uv)}`);
-    } else if (CJK.test(uv[0])) {
-      errors.push(`UNITS[${JSON.stringify(u)}] 的 en 仍含中文：${JSON.stringify(uv[0])}`);
+    if (!Array.isArray(uv) || uv.length < 3 || typeof uv[0] !== 'string' || typeof uv[1] !== 'string' || typeof uv[2] !== 'string') {
+      errors.push(`UNITS[${JSON.stringify(u)}] 不是 [en, ja, es] 三元组：${JSON.stringify(uv)}`);
+    } else {
+      if (CJK.test(uv[0])) errors.push(`UNITS[${JSON.stringify(u)}] 的 en 仍含中文：${JSON.stringify(uv[0])}`);
+      if (CJK.test(uv[2])) errors.push(`UNITS[${JSON.stringify(u)}] 的 es 仍含中文：${JSON.stringify(uv[2])}`);
     }
   }
 
@@ -155,7 +156,7 @@ export function checkCoverage(schema = SCHEMA, dict = DICT, units = UNITS) {
 }
 
 /**
- * 实跑检查：en / ja 下真的调用 tf() / unit()，确认词条能被完整命中且不被短键二次切碎。
+ * 实跑检查：en / ja / es 下真的调用 tf() / unit()，确认词条能被完整命中且不被短键二次切碎。
  * 可注入 tfFn / unitFn / setLangFn（自检用）；默认用 src/lib/i18n.js 的真实实现。
  */
 export function checkRuntime(schema = SCHEMA, {
@@ -166,7 +167,7 @@ export function checkRuntime(schema = SCHEMA, {
   const prev = getLang();
   const usedUnits = collectUnits(schema);
   try {
-    for (const [lang, col] of [['en', 0], ['ja', 1]]) {
+    for (const [lang, col] of [['en', 0], ['ja', 1], ['es', 2]]) {
       setLangFn(lang);
       for (const e of entries) {
         if (!Object.prototype.hasOwnProperty.call(dict, e.text)) continue; // 静态检查已报缺词条
@@ -177,15 +178,15 @@ export function checkRuntime(schema = SCHEMA, {
         if (got !== want) {
           errors.push(`tf() 实测与词条不一致（${lang} ${KIND_LABEL[e.kind]} ${e.where}）：词条 ${JSON.stringify(want)}，实际 ${JSON.stringify(got)}`);
         }
-        if (lang === 'en' && CJK.test(got)) {
-          errors.push(`tf() 的 en 输出仍含中文（${KIND_LABEL[e.kind]} ${e.where}）：${JSON.stringify(got)}`);
+        if (lang !== 'ja' && CJK.test(got)) {
+          errors.push(`tf() 的 ${lang} 输出仍含中文（${KIND_LABEL[e.kind]} ${e.where}）：${JSON.stringify(got)}`);
         }
       }
       for (const u of usedUnits) {
         if (!Object.prototype.hasOwnProperty.call(units, u)) continue;
         const got = unitFn(u);
-        if (lang === 'en' && CJK.test(got)) {
-          errors.push(`unit(${JSON.stringify(u)}) 的 en 输出仍含中文：${JSON.stringify(got)}`);
+        if (lang !== 'ja' && CJK.test(got)) {
+          errors.push(`unit(${JSON.stringify(u)}) 的 ${lang} 输出仍含中文：${JSON.stringify(got)}`);
         }
       }
     }
@@ -211,14 +212,14 @@ function run({ schema = SCHEMA, dict = DICT, units = UNITS } = {}) {
   console.log(`  缺失: ${cov.missing.length}${cov.missing.length ? ' → ' + cov.missing.map((e) => JSON.stringify(e.text)).join(' ') : ''}`);
   console.log(`  空译文: ${cov.empty.length}  同文: ${cov.same.length}  同形放行: ${cov.allowedSame.length ? cov.allowedSame.join('、') : '无'}`);
   console.log(`  单位: ${cov.usedUnits.length} 个（${cov.usedUnits.join(' ')}）；UNITS 缺失: ${cov.missingUnits.length}`);
-  console.log(`  tf() 实测: en / ja × ${cov.unique} 条文案${rt.errors.length ? ' ✗' : ' ✓'}`);
+  console.log(`  tf() 实测: en / ja / es × ${cov.unique} 条文案${rt.errors.length ? ' ✗' : ' ✓'}`);
   const errors = [...cov.errors, ...rt.errors];
   if (errors.length) {
     console.error(`FAIL: ${errors.length} 个问题`);
     for (const e of errors) console.error('  - ' + e);
     return 1;
   }
-  console.log(`OK: SCHEMA 的标题 / label / hint / 选项标签全部有 en/ja 词条，tf() 实测与词条一致，en 无中文残留`);
+  console.log(`OK: SCHEMA 的标题 / label / hint / 选项标签全部有 en/ja/es 词条，tf() 实测与词条一致，en/es 无中文残留`);
   return 0;
 }
 
@@ -233,13 +234,13 @@ function selfTest() {
     ] },
   ];
   const miniDict = {
-    '测试标题': ['Test title', 'テストタイトル'],
-    '测试标签': ['Test label', 'テストラベル'],
-    '测试提示': ['Test hint', 'テストヒント'],
-    'SSID': ['SSID', 'SSID'],
-    '2.4G': ['2.4G', '2.4G'],
+    '测试标题': ['Test title', 'テストタイトル', 'Título de prueba'],
+    '测试标签': ['Test label', 'テストラベル', 'Etiqueta de prueba'],
+    '测试提示': ['Test hint', 'テストヒント', 'Pista de prueba'],
+    'SSID': ['SSID', 'SSID', 'SSID'],
+    '2.4G': ['2.4G', '2.4G', '2.4G'],
   };
-  const miniUnits = { '秒': ['s', '秒'] };
+  const miniUnits = { '秒': ['s', '秒', 's'] };
 
   // 0) 基准：真实 schema 与 mini 样本都必须通过
   const base = checkCoverage(SCHEMA, DICT, UNITS);
@@ -260,17 +261,20 @@ function selfTest() {
 
   // 2) 空译文
   {
-    const d = { ...miniDict, '测试标签': ['', 'テストラベル'] };
+    const d = { ...miniDict, '测试标签': ['', 'テストラベル', 'Etiqueta de prueba'] };
     const r = checkCoverage(miniSchema, d, miniUnits);
     if (!r.errors.some((e) => e.includes('en 译文为空'))) problems.push('en 空译文未被识别');
-    const d2 = { ...miniDict, '测试标签': ['Test label', '   '] };
+    const d2 = { ...miniDict, '测试标签': ['Test label', '   ', 'Etiqueta de prueba'] };
     const r2 = checkCoverage(miniSchema, d2, miniUnits);
     if (!r2.errors.some((e) => e.includes('ja 译文为空'))) problems.push('ja 空译文未被识别');
+    const d3 = { ...miniDict, '测试标签': ['Test label', 'テストラベル', '   '] };
+    const r3 = checkCoverage(miniSchema, d3, miniUnits);
+    if (!r3.errors.some((e) => e.includes('es 译文为空'))) problems.push('es 空译文未被识别');
   }
 
   // 3) 与中文原文相同（未在白名单）
   {
-    const d = { ...miniDict, '测试标签': ['测试标签', 'テストラベル'] };
+    const d = { ...miniDict, '测试标签': ['测试标签', 'テストラベル', 'Etiqueta de prueba'] };
     const r = checkCoverage(miniSchema, d, miniUnits);
     if (!r.errors.some((e) => e.includes('en 译文与中文原文相同'))) problems.push('同文译文未被识别');
     if (!r.errors.some((e) => e.includes('en 译文残留中文'))) problems.push('en 译文残留中文未被识别');
@@ -283,7 +287,7 @@ function selfTest() {
   {
     const r = checkCoverage(miniSchema, miniDict, {});
     if (!r.missingUnits.includes('秒')) problems.push('缺单位未被识别');
-    const r2 = checkCoverage(miniSchema, miniDict, { '秒': ['秒', '秒'] });
+    const r2 = checkCoverage(miniSchema, miniDict, { '秒': ['秒', '秒', 's'] });
     if (!r2.errors.some((e) => e.includes('en 仍含中文'))) problems.push('单位 en 残留中文未被识别');
   }
 
@@ -292,7 +296,7 @@ function selfTest() {
     const r = checkRuntime(miniSchema, { dict: miniDict, units: miniUnits, tfFn: () => 'wrong', unitFn: () => '秒', setLangFn: setLang });
     if (!r.errors.some((e) => e.includes('tf() 实测与词条不一致'))) problems.push('tf() 错译未被识别');
     if (!r.errors.some((e) => e.includes('en 输出仍含中文'))) problems.push('tf() en 中文残留未被识别');
-    if (!r.errors.some((e) => e.includes('unit("秒")'))) problems.push('unit() en 中文残留未被识别');
+    if (!r.errors.some((e) => e.includes('unit("秒")'))) problems.push('unit() en/es 中文残留未被识别');
   }
 
   if (problems.length) {

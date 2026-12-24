@@ -32,7 +32,7 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 # ---- 运行时文件白名单 ----------------------------------------------------
 # README 与 docs 一起装进去：模块目录里能直接翻文档（用户反馈过"没 readme"）
 FILES="LICENSE module.prop post-fs-data.sh daemon.sh vpnshare.sh service.sh customize.sh uninstall.sh
-config.conf.example portfwd.conf README.md README.zh.md README.ja.md
+config.conf.example portfwd.conf README.md README.zh.md README.ja.md README.es.md README.la.md
 tunshare.sh THIRD-PARTY.md"
 DIRS="tools webroot portal getloc getbeacon setsoftap tether docs bin conf LICENSES"
 

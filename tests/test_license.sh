@@ -12,10 +12,17 @@ t_contains "Copyright (c) 2026 kioku-no-minamo" "$LIC" "MIT 版权人/年份正�
 t_not_contains "GNU GENERAL PUBLIC LICENSE" "$LIC" "根 LICENSE 不再是 GPL 全文"
 t_not_contains "GNU General Public License v3.0" "$LIC" "根 LICENSE 无旧 GPL 表述"
 
-echo "== 2. 三语 README 明确混合许可 =="
+echo "== 2. 多语言 README 明确混合许可 =="
 for _r in README.md README.zh.md README.ja.md; do
   _t=$(cat "$ROOT/$_r" 2>/dev/null || true)
   t_contains "MIT License" "$_t" "$_r：自有代码 MIT"
+  t_contains "THIRD-PARTY.md" "$_t" "$_r：指向 THIRD-PARTY.md"
+  t_contains "sing-box" "$_t" "$_r：说明第三方 sing-box 保留 GPL"
+  t_contains "dnsmasq" "$_t" "$_r：说明第三方 dnsmasq 保留 GPL"
+done
+for _r in README.es.md README.la.md; do
+  _t=$(cat "$ROOT/$_r" 2>/dev/null || true)
+  t_contains "MIT" "$_t" "$_r：自有代码 MIT"
   t_contains "THIRD-PARTY.md" "$_t" "$_r：指向 THIRD-PARTY.md"
   t_contains "sing-box" "$_t" "$_r：说明第三方 sing-box 保留 GPL"
   t_contains "dnsmasq" "$_t" "$_r：说明第三方 dnsmasq 保留 GPL"
@@ -61,6 +68,7 @@ echo "== 5. 发布包白名单/发布校验包含 LICENSE 与新增第三方许�
 PACK=$(cat "$ROOT/tools/package.sh" 2>/dev/null || true)
 REL=$(cat "$ROOT/tools/build-release.sh" 2>/dev/null || true)
 t_contains 'FILES="LICENSE module.prop' "$PACK" "package.sh 的 FILES 纳入根 LICENSE"
+t_contains "README.es.md README.la.md" "$PACK" "package.sh 纳入 Español / Latina README"
 for _f in LICENSE LICENSES/lit-BSD-3-Clause.txt LICENSES/Apache-2.0.txt \
           LICENSES/qrcode-generator-MIT.txt LICENSES/tslib-0BSD.txt \
           LICENSES/trusted-types-MIT.txt THIRD-PARTY.md; do

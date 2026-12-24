@@ -64,10 +64,9 @@
 
 ## 13.6 推送
 
-仓库托管在自己的 VPS：`git@<host>:/home/git/repositories/auto_hotspot.git`（具体地址见本地 remote）。
-
-本机（Termux）根环境无出站网络，故推送走「root 导出 bundle → 普通用户推送到 VPS」的脚本 `~/workspace/ahpush.sh`。
+当前仓库的 `origin` 是 GitHub：`git@github.com:kioku-no-minamo/kioku-hotspot.git`（`main` 分支）。
+推送前先确认 `git remote -v`；有多个远端时逐个 `git push <remote> main`。
 
 ---
 
-*最后更新：2026-11-29*
+*最后更新：2026-12-24*

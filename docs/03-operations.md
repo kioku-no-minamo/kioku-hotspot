@@ -253,16 +253,17 @@ su -c 'sh /data/adb/modules/auto_hotspot/tools/notify.sh off'
 副作用：系统那条只是"被延后"，仍能在下拉通知的「已延后」区里找到；热点开关的一瞬间可能闪一下
 （下一个轮询周期会被重新 snooze）。要真正删掉只能上 hook（Vector / LSPosed）或通知拦截（Thanox）。
 
-## 6.4 多语言（中文 / 日本語 / English）
+## 6.4 多语言（中文 / 日本語 / English / Español + 拉丁语覆盖）
 
-三处都跟随**系统语言**（`settings get system system_locales` 的第一条，退到 `persist.sys.locale`）：
+App / 通知 / 模块描述跟随**系统语言**（`settings get system system_locales` 的第一条，退到 `persist.sys.locale`）；
+WebUI 首次也跟随系统语言，之后可用顶栏语言按钮在五种界面语言间手动切换：
 
 | 位置 | 机制 | 改语言的方法 |
 | :--- | :--- | :--- |
 | App 名称 / Toast / 通知渠道名 | Android 资源 `values` / `values-zh` / `values-ja` | 系统语言，或系统设置里给这个 App 单独指定语言 |
 | 常驻通知正文 | `tools/notify.sh` 里三套模板 | 同上；也可 `AH_LANG=ja sh tools/notify.sh tick` 手动指定 |
 | 模块卡片描述 | `tools/l10n.sh` 写 `ksud module config override.description` | 同上；开机会自动刷新 |
-| WebUI | 顶栏「语言」按钮：跟随系统 / 中文 / English / 日本語 | 点按钮切换，记在 localStorage |
+| WebUI | 顶栏「语言」按钮：中文 / 日本語 / Español / Latina / English | 初始跟随系统；点按钮按 中文 → 日本語 → Español → Latina → English 循环，记在 localStorage（`auto` 不再是独立一档，系统英文时不再出现 English → 中文 → English 的重复） |
 
 ```bash
 # 看当前判定成什么语言
@@ -285,7 +286,8 @@ AH_LANG=zh sh /data/adb/modules/auto_hotspot/tools/l10n.sh desc
 顶栏调色板按钮 = **主题：跟随系统 / 浅色 / 深色**（记在 localStorage）。强制浅色时整页会变浅，
 但状态栏那一条是管理器窗口自己的背景（不在 WebView 里），页面改不了。
 
-WebUI 的翻译是**渲染后对文本节点做替换**（中文是源文，`DICT` 精确匹配 + `RULES` 正则处理「30 秒一轮」「2 台」这类动态串），
-所以没改动渲染逻辑。注意：**运行日志卡（关于页）里的内容不翻译**——那是守护进程写的中文日志，故意保留原文方便排查。
+WebUI 的翻译是**渲染后对文本节点做替换**（中文是源文，`DICT` / `RULES` 的 en/ja/es 三列负责精确匹配与动态串；
+拉丁语 `la` 是 `latin.js` 的整句覆盖层，未收录时回落英文）。运行日志卡（关于页）的英文日志通过 `LOG_RULES`
+反向翻成中文 / 日文 / 西语（`trLog` 第 3 列），拉丁语按覆盖层尽量翻、未命中保留英文。
 
 ---
