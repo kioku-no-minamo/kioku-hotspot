@@ -263,8 +263,9 @@ AI は道具であり、責任は人にあります。プログラムの正確�
 
 ## ライセンス
 
-本プロジェクトは [GNU General Public License v3.0](LICENSE) で公開されています。
-自由に使用・改変・再配布できますが、改変版を配布する場合は同じく GPL-3.0 でオープンソース化する必要があります。
+本プロジェクトの**独自コード**は [MIT License](LICENSE) で公開されています。
+
+同梱の第三者のコンポーネントはそれぞれのライセンスを保持します。`sing-box`（GPL-3.0-or-later）と `dnsmasq`（GPL-2.0-or-later）は独立したプロセスとして同梱される集約物で、WebUI のビルド成果物に含まれるフロントエンドライブラリ（Lit、Material Web など）は BSD-3-Clause / Apache-2.0 / MIT / 0BSD です。詳細と全文は [THIRD-PARTY.md](THIRD-PARTY.md) と [LICENSES/](LICENSES/) を参照してください。`59cf6e3`（2.05 修正コミット）以前のリリースは GPL-3.0 のままです。
 
 ---
 

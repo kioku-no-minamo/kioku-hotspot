@@ -56,7 +56,9 @@ fail() { echo "!! $1" >&2; exit 1; }
 for need in bin/sing-box bin/dnsmasq tunshare.sh conf/singbox.json \
             manifest.sha256 manifest.id tools/manifest.sh tools/state.sh conf/schema/integrity.schema \
             getbeacon/classes.dex setsoftap/classes.dex \
-            LICENSES/GPL-3.0.txt LICENSES/sing-box.txt LICENSES/dnsmasq-GPL-2.0.txt THIRD-PARTY.md; do
+            LICENSE LICENSES/GPL-3.0.txt LICENSES/sing-box.txt LICENSES/dnsmasq-GPL-2.0.txt \
+            LICENSES/lit-BSD-3-Clause.txt LICENSES/Apache-2.0.txt LICENSES/qrcode-generator-MIT.txt \
+            LICENSES/tslib-0BSD.txt LICENSES/trusted-types-MIT.txt THIRD-PARTY.md; do
   echo "$LIST" | grep -qx "$need" || fail "zip 里缺少 $need"
 done
 for bad in config.conf clients.allow; do
@@ -87,6 +89,7 @@ ZIP_SHA=$(h256 "$ZIP")
 {
   echo "# $(basename "$ZIP")   构建于 $(date '+%Y-%m-%d %H:%M:%S')"
   echo "# buildId: $ZIP_BUILD"
+  echo "# own code: MIT (LICENSE); third-party components keep their licenses (THIRD-PARTY.md)"
   echo "# sing-box v${SB_VER} (linux-arm64-musl, 未修改) © nekohasekai, GPL-3.0-or-later"
   echo "# dnsmasq v2.93 (aarch64-linux-musl, 未改源码; 编译期关可选特性) © Simon Kelley, GPL-2.0-or-later"
   echo "$ZIP_SHA  $(basename "$ZIP")"
@@ -104,12 +107,15 @@ cat <<BLURB
 为**未经修改**的官方 linux-arm64-musl 静态构建，仅以独立进程方式调用（聚合分发）。
 另含 dnsmasq v2.93（GPL-2.0-or-later，© 2000-2026 Simon Kelley），由本模块从上游源码用
 Zig 0.17.1 交叉编译的 aarch64-linux-musl 静态构建（未改源码；只关可选特性）。
+本模块自有代码以 MIT License 发布（LICENSE）；上述第三方组件保留各自许可证，
+WebUI 内打包的前端库同样保留其许可证（BSD-3-Clause / Apache-2.0 / MIT / 0BSD）。
 
 · buildId：${ZIP_BUILD}
 · 源码：https://github.com/SagerNet/sing-box/tree/v${SB_VER}
 · 源码归档：https://github.com/SagerNet/sing-box/archive/refs/tags/v${SB_VER}.tar.gz
 · dnsmasq 源码归档：https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.gz（sha256 cc967771…）
-· 许可证：LICENSES/GPL-3.0.txt、LICENSES/sing-box.txt、LICENSES/dnsmasq-GPL-2.0.txt
+· 自有代码许可证：LICENSE（MIT）
+· 第三方许可证/声明：THIRD-PARTY.md、LICENSES/（GPL-3.0、GPL-2.0、BSD-3-Clause、Apache-2.0、MIT、0BSD）
 · 校验和：
 
 ${ZIP_SHA}  $(basename "$ZIP")

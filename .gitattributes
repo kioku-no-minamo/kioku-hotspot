@@ -14,3 +14,4 @@
 *.dex      binary
 *.example  text eol=lf
 *.mjs      text eol=lf
+LICENSE    text eol=lf

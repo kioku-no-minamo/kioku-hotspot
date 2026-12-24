@@ -263,8 +263,9 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ## 许可
 
-本项目以 [GNU General Public License v3.0](LICENSE) 发布。
-你可以自由使用、修改、分发；若分发修改版，须同样以 GPL-3.0 开源。
+本项目**自有代码**以 [MIT License](LICENSE) 发布。
+
+随包分发的第三方组件保留各自许可证：`sing-box`（GPL-3.0-or-later）和 `dnsmasq`（GPL-2.0-or-later）是独立进程，属于聚合分发；WebUI 构建产物内的前端库（Lit、Material Web 等）为 BSD-3-Clause / Apache-2.0 / MIT / 0BSD。详见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。`59cf6e3`（2.05 修复提交）及更早版本仍按 GPL-3.0 发布。
 
 ---
 

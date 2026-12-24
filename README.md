@@ -110,7 +110,7 @@ The full index is in **[docs/README.md](docs/README.md)** (browse by purpose / b
 ├── tunshare.sh          relay client traffic through sing-box (sb0) so the upstream VPN accepts it
 ├── conf/singbox.json    sing-box config (tun in, direct out, no auto_route)
 ├── bin/                 sing-box (not in git; fetched) + sbwrap (built from src/sbwrap.c)
-├── LICENSES/ THIRD-PARTY.md  third-party notices for the bundled sing-box
+├── LICENSES/ THIRD-PARTY.md  third-party notices (sing-box, dnsmasq, WebUI libraries)
 ├── service.sh           boot entry point: prepare the runtime and start the daemon
 ├── customize.sh         install hook: install the icon/notification app + pre-grant notification permission
 ├── uninstall.sh         uninstall hook: drop the notification + remove the companion app
@@ -286,8 +286,9 @@ AI is a tool; responsibility stays with the human. The author is responsible for
 
 ## License
 
-Released under the [GNU General Public License v3.0](LICENSE).
-You may use, modify and redistribute it freely; if you distribute a modified version, it must also be open-sourced under GPL-3.0.
+The project's **own code** is released under the [MIT License](LICENSE).
+
+Third-party components keep their own licenses: the bundled `sing-box` (GPL-3.0-or-later) and `dnsmasq` (GPL-2.0-or-later) executables are separate processes, and the frontend libraries bundled into the WebUI (Lit, Material Web, etc.) are under BSD-3-Clause, Apache-2.0, MIT and 0BSD. See [THIRD-PARTY.md](THIRD-PARTY.md) and [LICENSES/](LICENSES/) for details and full texts. Releases up to `59cf6e3` (the 2.05 S-hang fix) remain under GPL-3.0.
 
 ---
 

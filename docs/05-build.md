@@ -353,6 +353,7 @@ sh tools/build-release.sh 1.14.8
 ```
 
 四步：① 确保 `bin/sing-box` 就位（缺则下载）；② 调 `tools/package.sh` 按白名单打包；
-③ 校验 zip 里有 `bin/sing-box`、`tunshare.sh`、`conf/singbox.json`、`LICENSES/*`、
-`THIRD-PARTY.md`，且**不含** `config.conf` / `clients.allow` / 签名密钥；
+③ 校验 zip 里有 `bin/sing-box`、`tunshare.sh`、`conf/singbox.json`、根 `LICENSE`、
+`LICENSES/*`（含第三方与前端许可全文）、`THIRD-PARTY.md`，且**不含**
+`config.conf` / `clients.allow` / 签名密钥；
 ④ 生成 `dist/SHA256SUMS`。产物在 `dist/`，可直接发布。

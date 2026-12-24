@@ -1,8 +1,13 @@
 # 第三方组件
 
-本模块的发布包（zip）内附带以下第三方**可执行文件**。它们以独立进程方式
-通过命令行与本模块脚本交互，不链接本模块代码，属于聚合分发（mere aggregation），
-不改变本模块自身的许可证。
+本模块的自有代码以 **MIT License** 发布（见仓库根 [`LICENSE`](LICENSE)）。
+本文件列出随发布包或 WebUI 构建产物分发的第三方组件；它们保留各自上游的许可证，
+不属于 MIT 授权范围。
+
+- 独立可执行文件（sing-box、dnsmasq）：以独立进程方式通过命令行与本模块脚本交互，
+  不链接本模块代码，属于聚合分发（mere aggregation），不改变本模块自有代码的许可证。
+- 前端库：构建时打入 WebUI 的 `webroot/assets/index-*.js`（发布时为压缩后的代码），
+  其许可证与版权声明见下文「前端依赖（WebUI）」。
 
 ---
 
@@ -73,9 +78,50 @@
 
 ---
 
+## 前端依赖（WebUI）
+
+下列为 `webui/package.json` 的生产依赖及其运行时传递依赖（版本按
+`webui/package-lock.json` 锁定）。它们经 Vite / Rollup 构建进
+`webroot/assets/index-*.js`，发布包中不含 `node_modules` 源码目录，但包含构建后的代码，
+因此在此逐项列出许可证与版权。许可证全文在 [`LICENSES/`](LICENSES/) 下。
+
+| 组件 | 版本 | 许可证 | 版权 / 来源 | 许可证全文 |
+| :--- | :--- | :--- | :--- | :--- |
+| lit | 3.3.3 | BSD-3-Clause | © 2017 Google LLC | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| lit-element | 4.2.2 | BSD-3-Clause | © 2017 Google LLC | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| lit-html | 3.3.3 | BSD-3-Clause | © 2017 Google LLC | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| @lit/reactive-element | 2.1.2 | BSD-3-Clause | © 2017 Google LLC | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| @lit/context | 1.1.6 | BSD-3-Clause | © 2021 Google LLC | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| @lit-labs/ssr-dom-shim | 1.6.0 | BSD-3-Clause | Copyright 2019, 2024 Google LLC（源文件头 SPDX） | [`LICENSES/lit-BSD-3-Clause.txt`](LICENSES/lit-BSD-3-Clause.txt) |
+| @material/web | 2.5.0 | Apache-2.0 | Copyright 2018-2023 Google, Inc.（上游 LICENSE 附录） | [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
+| @material-design-icons/svg | 0.14.15 | Apache-2.0 | Google Material Design Icons（`@material-design-icons/svg`，Marella 维护的打包） | [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
+| qrcode-generator | 2.0.4 | MIT | © 2009 Kazuhiko Arase | [`LICENSES/qrcode-generator-MIT.txt`](LICENSES/qrcode-generator-MIT.txt) |
+| tslib | 2.9.1 | 0BSD | © Microsoft Corporation | [`LICENSES/tslib-0BSD.txt`](LICENSES/tslib-0BSD.txt) |
+| @types/trusted-types | 2.0.7 | MIT | © Microsoft Corporation | [`LICENSES/trusted-types-MIT.txt`](LICENSES/trusted-types-MIT.txt) |
+
+说明：
+
+1. `@types/trusted-types` 是 TypeScript 类型声明，只在构建/类型检查时使用，不进入
+   `webroot/assets/index-*.js` 运行时产物；为完整反映生产依赖树仍一并列出。
+2. `@material/web` 与 `@material-design-icons/svg` 的 npm 包只带 `LICENSE`，未附带
+   单独的 `NOTICE` 文件。Apache-2.0 全文见 `LICENSES/Apache-2.0.txt`。
+3. `@lit-labs/ssr-dom-shim` 的 npm 包未附带 LICENSE 文件；其源文件头为
+   `SPDX-License-Identifier: BSD-3-Clause`、`Copyright 2019 Google LLC` /
+   `Copyright 2024 Google LLC`，按同族 Lit BSD-3-Clause 文本列入。
+4. `webui/package.json` 的 devDependencies（直接依赖为 vite 8.4.0，MIT；happy-dom 21.0.4，
+   MIT）及其传递依赖（仅本地构建/测试使用，例如 lightningcss 的 MPL-2.0）不进入
+   `webroot` 产物和模块发布包，不随包分发；上游许可证见各自 npm 包。
+
 ## 本模块自身
 
-模块代码同样以 **GPL-3.0** 发布，见仓库根目录 [`LICENSE`](LICENSE)。
+除上述第三方组件外，本项目的**自有代码**（shell 脚本、Go、Java、C、WebUI 源码与
+构建产物中的自有部分、文档、测试）以 **MIT License** 发布，见仓库根目录
+[`LICENSE`](LICENSE)。MIT 仅适用于自有代码；第三方组件仍按本文件各自的许可证分发。
+
+- **历史版本**：`59cf6e3`（2.05 DNS S-hang 修复提交）及更早的提交/发布包仍以
+  GPL-3.0 发布（当时的根 `LICENSE` 为 GPL-3.0）。已发出的 GPL 授权不可撤回。
+- 历史提交中保留当时的 GPL-3.0 `LICENSE` 文本只是历史版本的原样记录，不表示当前版本
+  仍为 GPL。许可证变更说明见 [`docs/77-license-mit-mixed.md`](docs/77-license-mit-mixed.md)。
 
 ## 更新本文件
 
