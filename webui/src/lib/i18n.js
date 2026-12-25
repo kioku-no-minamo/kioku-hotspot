@@ -843,6 +843,34 @@ Object.assign(DICT, {
   '轮转后保留末尾多少行（脚本下限 50）。':
     ['How many trailing lines to keep after rotation (script minimum 50).',
      'ローテーション後に末尾何行を保持するか（スクリプト下限 50）。'],
+/* 2.08：强制模式时长弹窗 / 定时开启 / 倒计时 / 端口转发嵌入提示 */
+  '开启时询问关闭时长': ['Ask for auto-off time', '自動終了時間を確認'],
+  '开启后，在状态页打开强制模式会先弹出时间选择：直到手动关闭 / 1 小时 / 3 小时 / 自定义小时数；可勾选“不再询问”永久关闭本设置。关闭 = 保持当前行为（直接无限期开启）。':
+    ['When enabled, turning on force mode from the Status page first asks for an auto-off time: until manually turned off / 1 hour / 3 hours / custom hours. Tick “Don’t ask again” in the dialog to permanently disable this setting. Off = current behaviour (turn on indefinitely).',
+     '有効にすると、状態ページで強制モードをオンにする際に自動終了時間を確認します：手動でオフにするまで／1 時間／3 時間／カスタム時間。ダイアログで「今後確認しない」を選ぶと、この設定を恒久的にオフにします。オフ = 従来の動作（無期限でオン）。'],
+  '按时间段自动开启': ['Auto-enable by schedule', '時間帯で自動的に有効化'],
+  '开启后，在下面的时间段内自动进入强制模式（手机本地时间）；离开时段会自动退出由计划开启的强制模式，手动开启的不受影响。默认关闭；保存后需重启守护生效。':
+    ['When enabled, force mode turns on automatically during the ranges below (phone local time). Leaving a range turns off a force mode started by the schedule; manually started force mode is untouched. Off by default; restart the daemon after saving.',
+     '有効にすると、下の時間帯（端末のローカル時刻）に強制モードを自動でオンにします。時間帯を外れると、スケジュールで開始した強制モードだけをオフにします。手動で開始したものはそのままです。既定はオフ。保存後はデーモンを再起動してください。'],
+  '自动开启时段': ['Schedule ranges', '自動有効化の時間帯'],
+  '格式 HH:MM-HH:MM，多个时段用逗号分隔，例如 07:00-09:00,22:00-23:30；支持跨午夜（22:00-02:00）。留空 = 不自动开启。':
+    ['Format HH:MM-HH:MM, separate multiple ranges with commas, e.g. 07:00-09:00,22:00-23:30; overnight ranges like 22:00-02:00 are supported. Empty = never auto-enable.',
+     '形式 HH:MM-HH:MM、複数はカンマ区切り（例：07:00-09:00,22:00-23:30）。日またぎ（22:00-02:00）も可。空欄 = 自動有効化しない。'],
+  '启用端口转发；开启后在本组下方维护转发规则，关闭时不显示规则编辑区。缺键按关闭处理，config.conf.example 默认开启。':
+    ['Enable port forwarding; when on, maintain rules below in this group. The rule editor is hidden while off. A missing key means off; config.conf.example enables it by default.',
+     'ポート転送を有効化；オンの場合、このグループの下で転送ルールを編集します。オフのときはルール編集を表示しません。キーがない場合はオフ扱い（config.conf.example は既定でオン）。'],
+  '开启按时段自动运行时至少填写一个时段': ['Enter at least one time range to enable scheduled force mode', '時間帯自動有効化には時間帯を 1 つ以上入力してください'],
+  '自动开启时段格式不正确': ['Invalid schedule format', '時間帯の形式が正しくありません'],
+  '开启强制模式': ['Turn on force mode', '強制モードを有効化'],
+  '选择自动关闭时间': ['Choose auto-off time', '自動終了時間を選択'],
+  '直到手动关闭': ['Until manually turned off', '手動でオフにするまで'],
+  '1 小时后自动关闭': ['Auto-off after 1 hour', '1 時間後に自動オフ'],
+  '3 小时后自动关闭': ['Auto-off after 3 hours', '3 時間後に自動オフ'],
+  '自定义小时数': ['Custom hours', 'カスタム時間'],
+  '请输入大于 0 的小时数（最多 8760）': ['Enter a number of hours greater than 0 (max 8760)', '0 より大きい時間を入力してください（最大 8760）'],
+  '以后不再询问（始终直到手动关闭）': ['Don’t ask again (always until manually turned off)', '今後確認しない（常に手動でオフにするまで）'],
+  '自动关闭倒计时': ['Auto-off countdown', '自動終了までの残り時間'],
+  '保存设置失败': ['Failed to save setting', '設定の保存に失敗しました'],
 });
 
 /* 词表本身也导出给 webui/tools/check-i18n.mjs 做覆盖检查（只读，运行时不受影响）。 */

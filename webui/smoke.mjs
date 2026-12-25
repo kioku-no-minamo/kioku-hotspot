@@ -249,11 +249,54 @@ const advBtn = [...document.querySelectorAll('md-outlined-segmented-button')]
 if (advBtn) { advBtn.click(); await new Promise((r) => setTimeout(r, 300)); }
 const cfgText = document.getElementById('app').textContent;
 const demoCardOk = /Showcase mode|展示模式/.test(cfgText);
-const demoSwitchOk = !!document.querySelector('md-switch');
-console.log('展示模式开关:', (demoCardOk && demoSwitchOk) ? '✓ 高级页有开关' : `✗ 卡片=${demoCardOk} 开关=${demoSwitchOk}`);
-if (!demoCardOk || !demoSwitchOk) process.exitCode = 1;
+  const demoSwitchOk = !!document.querySelector('md-switch');
+  console.log('展示模式开关:', (demoCardOk && demoSwitchOk) ? '✓ 高级页有开关' : `✗ 卡片=${demoCardOk} 开关=${demoSwitchOk}`);
+  if (!demoCardOk || !demoSwitchOk) process.exitCode = 1;
 
-// ---- 关于页：耗电统计（1.46 起流量卡拆到「设备 / 关于」，旧 hero 卡已移除）----
+  // ---- 2.08：端口转发编辑器嵌入「端口转发」组；关闭开关时不显示 ----
+  {
+    const findPf = () => [...document.querySelectorAll('details.card.adv')]
+      .find((d) => /Port forwarding|端口转发/.test(d.querySelector('summary')?.textContent || ''));
+    const pf1 = findPf();
+    const editor = pf1?.querySelector('.pf-editor');
+    const nestedOk = !!pf1 && !!editor && !!editor.querySelector('md-filled-button');
+    console.log('端口转发嵌入:', nestedOk ? '✓ 规则编辑器位于「端口转发」高级组内' : '✗ 未找到内嵌编辑器');
+    if (!nestedOk) process.exitCode = 1;
+    const standalone = [...document.querySelectorAll('.card:not(details)')]
+      .filter((c) => /Port forwarding|端口转发/.test(c.querySelector('h2')?.textContent || ''));
+    console.log('端口转发独立卡:', standalone.length === 0 ? '✓ 已移除独立卡片' : `✗ 仍有 ${standalone.length} 张`);
+    if (standalone.length) process.exitCode = 1;
+    const swOff = pf1?.querySelector('md-switch');
+    if (!swOff) {
+      console.log('端口转发关闭隐藏: ✗ 组内没有 PORTFWD_ENABLE 开关');
+      process.exitCode = 1;
+    } else {
+      swOff.selected = false;
+      swOff.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 250));
+      const pf2 = findPf();
+      const hidden = !!pf2 && !pf2.querySelector('.pf-editor');
+      console.log('端口转发关闭隐藏:', hidden ? '✓ 关闭后不显示规则编辑器' : '✗ 关闭后仍显示');
+      if (!hidden) process.exitCode = 1;
+      const swOn = pf2?.querySelector('md-switch');
+      if (swOn) {
+        swOn.selected = true;
+        swOn.dispatchEvent(new win.Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 250));
+        const back = !!findPf()?.querySelector('.pf-editor');
+        console.log('端口转发开启恢复:', back ? '✓ 重新开启后编辑器回来' : '✗ 重新开启后编辑器未回来');
+        if (!back) process.exitCode = 1;
+      }
+    }
+    // Force advanced 组存在且包含两个开关 + 时段输入（demo 默认开启 timed）
+    const fg = [...document.querySelectorAll('details.card.adv')]
+      .find((d) => /Force mode|强制模式/.test(d.querySelector('summary')?.textContent || ''));
+    const fgOk = !!fg && fg.querySelectorAll('md-switch').length === 2 && !!fg.querySelector('md-outlined-text-field');
+    console.log('Force 高级设置:', fgOk ? '✓ 时长询问 / 时段开关 / 时段输入已出现' : '✗ 组或字段缺失');
+    if (!fgOk) process.exitCode = 1;
+  }
+
+  // ---- 关于页：耗电统计（1.46 起流量卡拆到「设备 / 关于」，旧 hero 卡已移除）----
 tabBtns[tabBtns.length - 1].click();   // 关于在最后（连接页在它前面）
 await new Promise((r) => setTimeout(r, 350));
 const aboutText = document.getElementById('app').textContent;
@@ -270,10 +313,93 @@ const hadBtn = !!foldBtn();
 if (hadBtn) { foldBtn().click(); await new Promise((r) => setTimeout(r, 250)); }
 const expanded = domRows();
 const foldOk = !hadBtn || (collapsed === 10 && expanded > 10);
-console.log('域名折叠:', foldOk ? `✓ 默认 ${collapsed} 行，展开后 ${expanded} 行` : `✗ 默认 ${collapsed} 行 / 展开 ${expanded} 行`);
-if (!foldOk) process.exitCode = 1;
+  console.log('域名折叠:', foldOk ? `✓ 默认 ${collapsed} 行，展开后 ${expanded} 行` : `✗ 默认 ${collapsed} 行 / 展开 ${expanded} 行`);
+  if (!foldOk) process.exitCode = 1;
 
-// ---- 彩蛋：连点标题 7 下 ----
+  // ---- 2.08：Status → Force Mode 时长弹窗（M3 radio + checkbox + 输入校验） ----
+  tabBtns[0].click();
+  await new Promise((r) => setTimeout(r, 350));
+  // 2.08：Availability / Stability 折叠，并排在 Hotspot over VPN + Location 之后
+  {
+    const kids = [...document.querySelector('.page').children];
+    const ctrlIdx = kids.findIndex((el) => /Hotspot over VPN|热点流量走 VPN/.test(el.textContent)
+      && /Location|定位/.test(el.textContent));
+    const avail = kids.find((el) => el.tagName === 'DETAILS' && el.classList.contains('card')
+      && /Availability|可用性/.test(el.querySelector('summary')?.textContent || ''));
+    const stab = kids.find((el) => el.tagName === 'DETAILS' && el.classList.contains('card')
+      && /Stability|稳定性/.test(el.querySelector('summary')?.textContent || ''));
+    const orderOk = ctrlIdx >= 0 && avail && stab && kids.indexOf(avail) > ctrlIdx && kids.indexOf(stab) > kids.indexOf(avail);
+    const collapsedOk = !!avail && !!stab && !avail.open && !stab.open;
+    console.log('Availability/Stability:', orderOk && collapsedOk
+      ? '✓ 均折叠并排在 Hotspot over VPN / Location 之后'
+      : `✗ order=${orderOk} collapsed=${collapsedOk} ctrl=${ctrlIdx} avail=${kids.indexOf(avail)} stab=${kids.indexOf(stab)}`);
+    if (!(orderOk && collapsedOk)) process.exitCode = 1;
+  }
+  const forceBtn = () => document.querySelector('.card.hero md-filled-button');
+  if (!forceBtn()) {
+    console.log('Force 时长弹窗: ✗ 状态页没有 Force 按钮');
+    process.exitCode = 1;
+  } else {
+    forceBtn().click();
+    await new Promise((r) => setTimeout(r, 350));
+    let dlg = document.querySelector('md-dialog');
+    let radios = [...(dlg?.querySelectorAll('md-radio') || [])];
+    const cb = () => dlg?.querySelector('#force-noask');
+    const hours = () => dlg?.querySelector('#force-hours');
+    const optsOk = !!dlg && radios.length === 4 && !!cb() && !!hours();
+    console.log('Force 时长弹窗:', optsOk ? '✓ 4 个 radio 选项 + 自定义输入 + md-checkbox' : `✗ dialog=${!!dlg} radios=${radios.length}`);
+    if (!optsOk) process.exitCode = 1;
+    if (optsOk) {
+      // 1h 选项：确认后关闭弹窗
+      radios.forEach((r) => { r.checked = r.value === '1h'; });
+      dlg.querySelector('#force-ok').click();
+      await new Promise((r) => setTimeout(r, 350));
+      const ok1 = !document.querySelector('md-dialog');
+      console.log('Force 1h 选项:', ok1 ? '✓ 选 1 小时后弹窗关闭' : '✗ 弹窗未关闭');
+      if (!ok1) process.exitCode = 1;
+
+      // 自定义 0 小时：拦截并提示，弹窗保留
+      if (!document.querySelector('md-dialog')) { forceBtn()?.click(); await new Promise((r) => setTimeout(r, 350)); dlg = document.querySelector('md-dialog'); }
+      if (dlg) {
+        radios = [...dlg.querySelectorAll('md-radio')];
+        radios.forEach((r) => { r.checked = r.value === 'custom'; });
+        const f = hours();
+        f.value = '0';
+        f.dispatchEvent(new win.Event('input', { bubbles: true }));
+        dlg.querySelector('#force-ok').click();
+        await new Promise((r) => setTimeout(r, 250));
+        const err = document.querySelector('#force-err')?.textContent || '';
+        const invalidOk = !!document.querySelector('md-dialog') && /greater than 0|大于 0/.test(err);
+        console.log('Force 自定义校验:', invalidOk ? '✓ 0 小时被拦截且弹窗保留' : `✗ err=${err}`);
+        if (!invalidOk) process.exitCode = 1;
+        f.value = '0.5';
+        f.dispatchEvent(new win.Event('input', { bubbles: true }));
+        dlg.querySelector('#force-ok').click();
+        await new Promise((r) => setTimeout(r, 350));
+        const ok2 = !document.querySelector('md-dialog');
+        console.log('Force 自定义时长:', ok2 ? '✓ 0.5h 合法值可确认' : '✗ 自定义合法值未关闭');
+        if (!ok2) process.exitCode = 1;
+      }
+
+      // 勾选“不再询问”：永久关闭此设置，再次点击 Force 直接走旧行为、不再弹窗
+      if (!document.querySelector('md-dialog')) { forceBtn()?.click(); await new Promise((r) => setTimeout(r, 350)); dlg = document.querySelector('md-dialog'); }
+      if (dlg) {
+        radios = [...dlg.querySelectorAll('md-radio')];
+        radios.forEach((r) => { r.checked = r.value === 'manual'; });
+        cb().checked = true;
+        dlg.querySelector('#force-ok').click();
+        await new Promise((r) => setTimeout(r, 350));
+        const closed3 = !document.querySelector('md-dialog');
+        forceBtn()?.click();
+        await new Promise((r) => setTimeout(r, 350));
+        const noDlg = !document.querySelector('md-dialog');
+        console.log('Force 不再询问:', closed3 && noDlg ? '✓ 勾选后永久关闭本设置，再次点击不再弹窗' : `✗ closed=${closed3} noDlg=${noDlg}`);
+        if (!(closed3 && noDlg)) process.exitCode = 1;
+      }
+    }
+  }
+
+  // ---- 彩蛋：连点标题 7 下 ----
 const titleEl = document.querySelector('.top-bar h1');
 for (let i = 0; i < 7; i++) { titleEl.click(); await new Promise((r) => setTimeout(r, 60)); }
 await new Promise((r) => setTimeout(r, 400));

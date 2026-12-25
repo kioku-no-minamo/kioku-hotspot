@@ -115,6 +115,31 @@ export function fmtDur(sec) {
   return lg === 'zh' ? (mm + ' 分钟') : lg === 'ja' ? (mm + ' 分') : (mm + 'm');
 }
 
+/** 强制模式倒计时：<1h 显示 MM:SS，超过 1h 显示 H:MM:SS。 */
+export function fmtCountdown(sec) {
+  let s = Math.max(0, Math.floor(+sec || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p = (x) => String(x).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(ss)}` : `${p(m)}:${p(ss)}`;
+}
+
+/** FORCE_SCHEDULE_RANGES 前端校验；返回空串=合法，否则返回 DICT 里的错误文案。 */
+export function forceRangesError(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  const parts = s.split(/[,，;；\s]+/).filter(Boolean);
+  if (!parts.length) return '';
+  for (const part of parts) {
+    const m = /^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/.exec(part);
+    if (!m) return '自动开启时段格式不正确';
+    const sh = +m[1], sm = +m[2], eh = +m[3], em = +m[4];
+    if (sh > 23 || sm > 59 || em > 59) return '自动开启时段格式不正确';
+    if (eh > 24 || (eh === 24 && em !== 0)) return '自动开启时段格式不正确';
+    if (sh * 60 + sm === eh * 60 + em) return '自动开启时段格式不正确';
+  }
+  return '';
+}
+
 export function fmtSize(n) {
   n = +n || 0;
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';

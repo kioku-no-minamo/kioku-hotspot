@@ -1543,6 +1543,8 @@ while true; do
   # 日志轮转每轮都查一次：只在启动时查的话，长跑期间永远不会触发
   # （旧版按 1200 行也是启动时一次，所以那份日志里一直躺着几个月前的行）。
   log_rotate
+  # 2.08：倒计时到期 / 按时段自动强制必须在 daphase 读取 FORCE_FILE 之前生效。
+  [ -f "$MODDIR/tools/force-schedule.sh" ] && sh "$MODDIR/tools/force-schedule.sh" tick >/dev/null 2>&1
   # 每轮都刷新结构化结论快照；主判定组变化时 log_group 会立即写一次。
   write_daemon_state
   # daphase-begin

@@ -34,6 +34,7 @@ import qrIco from '@material-design-icons/svg/filled/qr_code_2.svg?raw';
 import lightIco from '@material-design-icons/svg/filled/light_mode.svg?raw';
 import darkIco from '@material-design-icons/svg/filled/dark_mode.svg?raw';
 import autoIco from '@material-design-icons/svg/filled/brightness_auto.svg?raw';
+import timerIco from '@material-design-icons/svg/filled/schedule.svg?raw';
 
 const GLYPHS = {
   bolt, tune, info, more: moreVert, refresh, check, close,
@@ -41,6 +42,7 @@ const GLYPHS = {
   play, delete: del, add, up, down, warn, lock, globe, copy, list, dns: dnslocked, chart,
   tethering, battery, devices: devicesIco, pause: pauseIco, qr: qrIco,
   light: lightIco, dark: darkIco, auto: autoIco,
+  timer: timerIco,
 };
 
 /** 从完整 svg 里取出内部路径 */

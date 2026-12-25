@@ -169,6 +169,7 @@ Solo las versiones recientes. Historial completo: [docs/CHANGELOG.md](docs/CHANG
 
 | Versión | Cambios |
 | :--- | :--- |
+| 2.08 | **Programación de modo forzado + apagado automático**: nuevos ajustes avanzados permiten activar el modo forzado en varias franjas horarias locales (con cruce de medianoche; el modo manual no se toca) y preguntar por la duración al activarlo desde Estado: hasta manual, 1 h, 3 h u horas personalizadas, con «no volver a preguntar». La cuenta atrás aparece en Estado y notificación. Las reglas de reenvío se editan dentro del grupo Reenvío de puertos y se ocultan al desactivarlo. La notificación se actualiza como máximo cada 60 s con el punto de acceso activo y no se refresca en espera (estado estático con botones WebUI / Modo forzado).  En Estado, Disponibilidad y Estabilidad se pliegan y pasan después de Hotspot por VPN y Ubicación. [docs/80](docs/80-force-mode-schedule-auto-off-notify.md) |
 | 2.07 | **Documentación y pulido multilingüe**: los README también están en Español y Latina (cinco idiomas), cada uno con notas recientes concisas; los historiales completos están archivados en `docs/CHANGELOG*.md`. La WebUI añade localización completa en español (`es`) para diccionario, reglas dinámicas, líneas de registro y unidades; el botón de idioma ahora alterna 中文 → 日本語 → Español → Latina → English sin duplicar el inglés del sistema. [docs/79](docs/79-multilingual-readmes-spanish-l10n-language-cycle.md) |
 | 2.06 | **La recuperación de fail-open confirma la ruta del túnel; se separan las alertas de reinicio de DNS**: la recuperación entra ahora en una fase pendiente (`fail_open=0` pide a netctl que restaure las rutas mientras el latch sigue activado y el DNS permanece en el servidor ascendente de respaldo). Solo `path=relay` (20450→sb0) completa la recuperación y vuelve a conmutar el DNS; un tiempo de espera de 120 s aborta y vuelve a fail-open. Los nuevos contadores `dns_restarts_unexpected_1h` / `dns_restarts_switch_1h` separan los reinicios por fallos inesperados de los cambios normales de servidor ascendente en fail-open; las alertas solo contabilizan los primeros. |
 | 2.05 | **Corregida la causa raíz del S-hang de DNS**: dnsmasq se ejecutaba en modo de depuración `--no-daemon`, que no hace fork para TCP y dejaba su único bucle de eventos bloqueado leyendo una respuesta TCP del servidor ascendente (la cola Recv-Q de UDP 5353 se iba acumulando). Ahora se ejecuta con `--keep-in-foreground`, el `--log-facility=-` incluido y un `--pid-file` explícito; 5354 se corrige de la misma forma. |
@@ -202,4 +203,4 @@ Los componentes de terceros conservan sus propias licencias: los ejecutables inc
 
 ---
 
-*Última actualización: 2026-12-24 (v2.07)*
+*Última actualización: 2026-12-25 (v2.08)*

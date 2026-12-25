@@ -1,7 +1,7 @@
 id=auto_hotspot
 name=Kioku Hotspot
-version=2.07 (2026-12-24)
-versionCode=207
+version=2.08 (2026-12-25)
+versionCode=208
 buildId=dev
 author=kioku-no-minamo
 repo=https://github.com/kioku-no-minamo/kioku-hotspot

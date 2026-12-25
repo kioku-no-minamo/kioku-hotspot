@@ -69,12 +69,13 @@ chmod +x "$WORK/bin/pm" "$WORK/bin/am" "$WORK/bin/cmd"
 run_notify() { # $1=state $2=off $3=lang [$4=want] ; 输出 am 捕获
   local state="$1" off="$2" lang="$3" want="${4:-1}"
   : > "$WORK/am.log"
+  rm -rf "$WORK/notmp"; mkdir -p "$WORK/notmp"
   if [ "$state" = missing ]; then
     printf 'alive=1\nforce=0\nap=wlan2\nclients=1\nbatt_level=80\nbatt_temp=35\nvpn_rules=0\nvpn_iface=\nvpn_off=%s\nvpn_state=\n' "$off" > "$WORK/status"
   else
     printf 'alive=1\nforce=0\nap=wlan2\nclients=1\nbatt_level=80\nbatt_temp=35\nvpn_rules=2\nvpn_iface=tun0\nvpn_off=%s\nvpn_state=want=%s state=%s tun=tun0 dns=198.19.255.254\n' "$off" "$want" "$state" > "$WORK/status"
   fi
-  AM_LOG="$WORK/am.log" FAKE_LANG="$lang" FAKE_STATUS="$WORK/status" PATH="$WORK/bin:$PATH" \
+  AM_LOG="$WORK/am.log" FAKE_LANG="$lang" FAKE_STATUS="$WORK/status" AH_TMP_DIR="$WORK/notmp" PATH="$WORK/bin:$PATH" \
     sh "$WORK/tools/notify.sh" tick >/dev/null 2>&1
   cat "$WORK/am.log" 2>/dev/null
 }

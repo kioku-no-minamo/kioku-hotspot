@@ -69,6 +69,14 @@ export const SCHEMA = [
     { k: 'IDLE_OFF_MIN', label: '空闲自动关闭', unit: '分钟', type: 'int', def: '0',
       hint: '连续这么久没有客户端就关热点；拔掉充电器后解除。0 = 不启用。' }
   ]},
+  { id: 'force', title: '强制模式', items: [
+    { k: 'FORCE_DURATION_PICKER', label: '开启时询问关闭时长', type: 'bool', def: '0', on: '询问', off: '不询问',
+      hint: '开启后，在状态页打开强制模式会先弹出时间选择：直到手动关闭 / 1 小时 / 3 小时 / 自定义小时数；可勾选“不再询问”永久关闭本设置。关闭 = 保持当前行为（直接无限期开启）。' },
+    { k: 'FORCE_SCHEDULE_ENABLE', label: '按时间段自动开启', type: 'bool', def: '0', on: '开启', off: '关闭',
+      hint: '开启后，在下面的时间段内自动进入强制模式（手机本地时间）；离开时段会自动退出由计划开启的强制模式，手动开启的不受影响。默认关闭；保存后需重启守护生效。' },
+    { k: 'FORCE_SCHEDULE_RANGES', label: '自动开启时段', type: 'text',
+      hint: '格式 HH:MM-HH:MM，多个时段用逗号分隔，例如 07:00-09:00,22:00-23:30；支持跨午夜（22:00-02:00）。留空 = 不自动开启。' },
+  ]},
   { id: 'vpn', title: '热点走 VPN', items: [
     { k: 'VPN_SHARE', label: '自动共享', type: 'enum',
       options: ['auto', 'off'], labels: ['自动', '关闭'] },
@@ -242,7 +250,7 @@ export const SCHEMA = [
   ]},
   { id: 'portfwd', title: '端口转发', items: [
     { k: 'PORTFWD_ENABLE', label: '启用端口转发', type: 'bool', on: '开启', off: '关闭',
-      hint: '启用端口转发；规则在高级页下方的「端口转发」卡片里维护。缺键按关闭处理，config.conf.example 默认开启。' },
+      hint: '启用端口转发；开启后在本组下方维护转发规则，关闭时不显示规则编辑区。缺键按关闭处理，config.conf.example 默认开启。' },
   ]},
   { id: 'conn', title: '连接记录（CONN）', items: [
     { k: 'CONN_LOG', label: '采集最近连接', type: 'bool', def: '1', on: '开启', off: '关闭',

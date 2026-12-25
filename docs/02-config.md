@@ -40,6 +40,9 @@
 | `PHONE_AP_MAC` | 空 | 手动指定 AP 的 MAC；留空 = 用系统记住的持久随机 MAC |
 | `CLOSE_CONFIRM` | `2` | 非温度类条件连续失败几轮才关闭热点（防抖动误关） |
 | `POLL_INTERVAL` | `30` | 轮询间隔（秒） |
+| `FORCE_DURATION_PICKER` | `0` | `1` = 状态页开启强制模式先弹窗选自动关闭时长（手动 / 1h / 3h / 自定义小时；可勾选不再询问永久关闭）；`0` = 旧行为（无限期） |
+| `FORCE_SCHEDULE_ENABLE` | `0` | `1` = 按 `FORCE_SCHEDULE_RANGES` 的本地时段自动开启强制模式 |
+| `FORCE_SCHEDULE_RANGES` | 空 | 自动强制时段：`HH:MM-HH:MM`，多个逗号分隔；支持跨午夜（`22:00-02:00`）、`00:00-24:00`；留空=不自动开启（见 [80](80-force-mode-schedule-auto-off-notify.md)） |
 | `LOG_MAX_KB` | `512` | 日志超过这个大小就轮转（只看字节数；底线 64 KB）。按行数/日期都不可靠——踩过开机时钟错乱把几个月前的行留在文件里的坑 |
 | `LOG_KEEP_LINES` | `400` | 轮转后保留末尾多少行（底线 50） |
 | `CONN_LOG` | `1` | 是否采集「最近的连接」（Clash API，只在中转运行时拉取）；`0` = 关闭，WebUI 的连接页也就没有数据 |
@@ -151,7 +154,7 @@ limit_on() { [ -n "${1:-}" ] || return 1; awk -v x="$1" 'BEGIN{ exit !(x+0 > 0) 
 | `DHCP_DNS_EXTRA` | `223.5.5.5` | DHCP 备用 DNS；模块 DNS 不可用时客户端仍可解析国内站点 |
 | `VPN_SHARE_BLOCK_V6` | `1` | 阻断热点侧 IPv6 转发。热点会给客户端下发公网 v6，不拦就绕开 VPN 直出 |
 | `VPN_SHARE_IDLE_TEARDOWN` | `120` | **保留键（当前脚本无消费者，改它不生效）**；示例/WebUI 仅为兼容旧配置保留 |
-| `NOTIFY` | `1` | 用模块自带 App 发原生常驻通知（状态 / 速率 / 客户端数） |
+| `NOTIFY` | `1` | 用模块自带 App 发原生常驻通知（状态 / 速率 / 客户端数）；热点开启时最多每 60s 刷新，待机只发静态状态不周期刷新；倒计时强制显示剩余分钟（见 [80](80-force-mode-schedule-auto-off-notify.md)） |
 | `NOTIFY_HIDE_SYSTEM` | `1` | 每轮把系统那条「个人热点」通知 `snooze` 掉，避免两条并存 |
 | `SOFTAP_NOTIFY_OPT` | `1` | 热点通知/流量统计轮询降载（**默认开启**）：设 ColorOS 私有属性 `softap.notify.freq=30`（系统默认 3s），降低 netd 配额重算 / `iptables-restore` CPU；`0` = 恢复系统默认 3s。修改后需热点客户端重连/断开或重启热点才生效（WebUI 高级 → 通知；docs/72/73） |
 

@@ -1,12 +1,16 @@
 #!/system/bin/sh
-# forceap —— 强制模式：无视一切条件保持热点开启，直到手动关闭
-# 用法: forceap on | off | status
+# forceap —— 强制模式：无视一切条件保持热点开启，直到手动关闭或倒计时到期
+# 用法: forceap on [seconds] | off | status
+#   seconds 可选（>0）：自动关闭倒计时；不填/0=直到手动关闭（保持旧行为）
 MODDIR=$(cd "${0%/*}/.." && pwd)
 . "$MODDIR/config.conf"
 
-FORCE=/data/local/tmp/auto_hotspot.force
-TETHER=/data/local/tmp/tether.sh
-LOG=/data/local/tmp/auto_hotspot.log
+T=${AH_TMP_DIR:-/data/local/tmp}
+FORCE="$T/auto_hotspot.force"
+FORCE_UNTIL="$T/auto_hotspot.force_until"
+FORCE_SRC="$T/auto_hotspot.force_src"
+TETHER="$T/tether.sh"
+LOG="$T/auto_hotspot.log"
 
 log() { echo "[$(date '+%m-%d %H:%M:%S')] [forceap] $*" >> "$LOG"; }
 
@@ -16,7 +20,7 @@ ap_iface() {
     | head -1 | cut -d: -f2 | tr -d ' '
 }
 net24() { echo "$1" | awk -F. '{printf "%s.%s.%s.0/24", $1, $2, $3}'; }
-ap_mac_state=/data/local/tmp/auto_hotspot.apmac
+ap_mac_state="$T/auto_hotspot.apmac"
 # 与 daemon.sh 里同名函数逻辑一致：SoftAP 每次开热点换随机 MAC，客户端会把
 # "网关 IP 的 MAC 变了"当成 ARP 欺骗（火绒/360）。钉回系统的持久随机 MAC。
 ap_pin_mac() {
@@ -136,26 +140,38 @@ stop_ap() {
 
 case "$1" in
   on)
+    dur="${2:-0}"
+    case "$dur" in ''|*[!0-9]*) echo "用法: forceap on [seconds] | off | status" >&2; exit 2 ;; esac
+    if [ "$dur" -gt 31536000 ]; then echo "自动关闭时间过长（最多 1 年）" >&2; exit 2; fi
+    now=$(date +%s)
     : > "$FORCE"
-    rm -f /data/local/tmp/auto_hotspot.suspend   # 手动强制开启 = 解除空闲挂起
+    rm -f "$T/auto_hotspot.suspend"   # 手动强制开启 = 解除空闲挂起
+    rm -f "$FORCE_UNTIL" "$FORCE_SRC"
+    printf 'manual\n' > "$FORCE_SRC"
+    [ "$dur" -gt 0 ] && printf '%s\n' "$((now + dur))" > "$FORCE_UNTIL"
     echo "=== 强制模式：开热点（忽略所有条件） ==="
     start_ap
     if is_hotspot_on; then
-      : > /data/local/tmp/auto_hotspot.owned
+      : > "$T/auto_hotspot.owned"
       apply_net
       echo
       echo "热点已开启，守护会无视条件保持它运行。"
-      echo "如需恢复自动判定：forceap off"
-      log "force mode enabled"
+      if [ "$dur" -gt 0 ]; then
+        echo "将在约 $(( (dur + 59) / 60 )) 分钟后自动退出强制模式；也可立即 forceap off。"
+        log "force mode enabled (auto-off after ${dur}s)"
+      else
+        echo "如需恢复自动判定：forceap off"
+        log "force mode enabled"
+      fi
     else
-      rm -f "$FORCE"
+      rm -f "$FORCE" "$FORCE_UNTIL" "$FORCE_SRC"
       echo "✗ 热点启动失败，已放弃强制模式"
       log "failed to enable force mode"
       exit 1
     fi
     ;;
   off)
-    rm -f "$FORCE"
+    rm -f "$FORCE" "$FORCE_UNTIL" "$FORCE_SRC"
     echo "=== 退出强制模式 ==="
     # 2026-12-15：不再 stop_ap。退出强制模式只删 FORCE 标记，热点保持原样交回守护的
     # 自动判定：条件满足就无缝保持；不满足才由守护按它自己的确认/关闭逻辑去关。
@@ -164,18 +180,28 @@ case "$1" in
     log "force mode disabled (hotspot kept; daemon resumes normal conditions)"
     ;;
   status|"")
-    if [ -f "$FORCE" ]; then echo "强制模式: 开启"; else echo "强制模式: 关闭"; fi
+    if [ -f "$FORCE" ]; then
+      echo "强制模式: 开启"
+      u=0; [ -f "$FORCE_UNTIL" ] && u=$(tr -d ' \r\n' < "$FORCE_UNTIL" 2>/dev/null)
+      case "$u" in ''|*[!0-9]*) u=0 ;; esac
+      now=$(date +%s)
+      if [ "$u" -gt "$now" ]; then
+        echo "自动关闭: 约 $(( (u - now + 59) / 60 )) 分钟后 (until=$u)"
+      fi
+      s=""; [ -f "$FORCE_SRC" ] && s=$(tr -d ' \r\n' < "$FORCE_SRC" 2>/dev/null)
+      [ -n "$s" ] && echo "来源: $s"
+    else echo "强制模式: 关闭"; fi
     if is_hotspot_on; then
       echo "热点: 开启 ($(ap_iface))"
       ip -4 addr show dev "$(ap_iface)" 2>/dev/null | awk '/inet /{printf "  %s\n", $2}'
     else
       echo "热点: 关闭"
     fi
-    [ -f /data/local/tmp/auto_hotspot.owned ] && echo "所有权标记: 存在" || echo "所有权标记: 无"
-    echo "守护: $(cat /data/local/tmp/auto_hotspot.pid 2>/dev/null || echo 未运行)"
+    [ -f "$T/auto_hotspot.owned" ] && echo "所有权标记: 存在" || echo "所有权标记: 无"
+    echo "守护: $(cat "$T/auto_hotspot.pid" 2>/dev/null || echo 未运行)"
     ;;
   *)
-    echo "用法: forceap on|off|status" >&2
+    echo "用法: forceap on [seconds] | off | status" >&2
     exit 2
     ;;
 esac

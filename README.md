@@ -169,6 +169,7 @@ Recent releases only. Full history: [docs/CHANGELOG.md](docs/CHANGELOG.md) (Engl
 
 | Version | Changes |
 | :--- | :--- |
+| 2.08 | **Force Mode scheduling + timed auto-off**: new advanced settings let Force Mode auto-enable during multiple local-time ranges (overnight supported; manual force is untouched) and, on the Status page, ask for an auto-off duration — until manual off / 1h / 3h / custom hours — with a “don’t ask again” checkbox that permanently disables the prompt. Countdowns appear on Status and in the notification. Port-forwarding rules now live inside the Port forwarding group and are hidden when it is off. Notifications refresh at most once a minute while the hotspot is on and stop periodic refreshes in standby (static standby state with Open WebUI / Force Mode buttons).  Status now collapses Availability and Stability and places them after Hotspot over VPN and Location. [docs/80](docs/80-force-mode-schedule-auto-off-notify.md) |
 | 2.07 | **Docs + multilingual polish**: READMEs now also in Español and Latina (five languages), each with concise current release notes; full historical changelogs archived under `docs/CHANGELOG*.md`. WebUI adds complete Spanish (`es`) localization for the dictionary, dynamic rules, log lines and units; the language button now cycles 中文 → 日本語 → Español → Latina → English without duplicating system English. [docs/79](docs/79-multilingual-readmes-spanish-l10n-language-cycle.md) |
 | 2.06 | **Fail-open recovery confirms the tunnel route; DNS restart alert split**: recovery now enters a pending phase (`fail_open=0` asks netctl to restore routes while the latch stays set and DNS stays on the backup upstream). Only `path=relay` (20450→sb0) completes recovery and switches DNS back; a 120s timeout aborts to fail-open. New `dns_restarts_unexpected_1h` / `dns_restarts_switch_1h` counters separate unexpected failure restarts from normal fail-open upstream switches; alerts count only the former. |
 | 2.05 | **DNS S-hang root cause fixed**: dnsmasq ran in `--no-daemon` debug mode, which does not fork for TCP and left its only event loop blocked reading an upstream TCP reply (UDP 5353 Recv-Q piled up). Now runs with `--keep-in-foreground`, bundled `--log-facility=-`, and an explicit `--pid-file`; 5354 is fixed the same way. |
@@ -202,4 +203,4 @@ Third-party components keep their own licenses: the bundled `sing-box` (GPL-3.0-
 
 ---
 
-*Last updated: 2026-12-24 (v2.07)*
+*Last updated: 2026-12-25 (v2.08)*

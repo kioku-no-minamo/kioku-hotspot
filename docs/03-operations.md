@@ -39,7 +39,8 @@ ah help
 想让热点一直开着、暂时不管充电/温度/位置判定时用：
 
 ```bash
-forceap on        # 开启：立刻开热点，之后守护无条件保持它
+forceap on        # 开启：立刻开热点，之后守护无条件保持它（直到手动关闭）
+forceap on 3600   # 开启并设置倒计时：3600 秒后自动退出强制模式（1h）
 forceap status    # 查看：强制模式开关 + 热点/地址/所有权标记
 forceap off       # 退出：热点保持，守护恢复正常条件判定（条件不满足时由守护关闭）
 ```
@@ -53,12 +54,13 @@ forceap off       # 退出：热点保持，守护恢复正常条件判定（条
 | 地理位置 | 忽略 |
 | 热点被外部关闭 | 下一个周期（≤30s）自动重新开启 |
 | 别名 / `local_network` 路由 / SSH 放行 | 每轮自动补齐 |
-| 退出方式 | 仅 `forceap off`（或删除 `/data/local/tmp/auto_hotspot.force`） |
+| 退出方式 | `forceap off`、倒计时到期（`force_until`）、或删除 `/data/local/tmp/auto_hotspot.force`；定时时段结束时只退出 `source=schedule` 的强制 |
 
 `forceap on` 也会顺带设置"本脚本开启"的所有权标记，这样退出强制模式后，条件不满足时热点能被正常关闭。
 退出强制模式（`forceap off`）**不再停热点**（2026-12-15）：只删 FORCE 标记，热点继续开着交回守护判定——条件满足就无缝保持，不满足才由守护按正常逻辑关闭。
 
 > 实现：强制模式只是一个标记文件 `/data/local/tmp/auto_hotspot.force`。守护每轮循环开头检查它，命中就用 `continue` 跳过全部条件判定，只做"确保 Wi-Fi 开 → 确保热点开 → 补别名/路由/防火墙"。另在 `disable_hotspot()` 里加了竞态保护：如果关闭动作执行前标记已出现，就取消这次关闭。
+> 2.08 起还有 `force_until`（倒计时到期）与 `force_src`（`manual` / `schedule`）：`tools/force-schedule.sh tick` 在 daphase 前处理到期与时段自动开启；详见 [80](80-force-mode-schedule-auto-off-notify.md)。WebUI 高级「强制模式」可开关“开启时询问关闭时长”与“按时间段自动开启”；时段只在进入时自动开启一次，段内手动退出/倒计时结束后不反复拉起。
 
 ## 6.1 常用操作
 
@@ -203,7 +205,7 @@ su -c 'sh /data/adb/modules/auto_hotspot/webroot/api.sh log 50'
 
 ### 常驻通知（原生，不依赖 Termux:API）
 
-守护每轮（默认 30s）把状态 `am broadcast` 给 `com.kiokunominamo.autohotspot`，由它用 `Notification.Builder` 画：
+守护每轮（默认 30s）调用 `notify.sh tick`；2.08 起由它判断是否需要刷新：热点开启时最多每 60s 刷新一次（状态/客户端数/VPN/倒计时分钟桶变化立即刷新），**热点未开启时只发一次静态待机状态，之后完全不刷新通知**（不调用 `am`）。通知由前台服务 `com.kiokunominamo.autohotspot/.StatusService` 用 `Notification.Builder` 画：
 
 ```
 强制模式 · 1 台
@@ -214,6 +216,11 @@ wlan2 · 客户端 1 台 · VPN tun0
 电量 80% · 电池 36.4℃
 [打开 WebUI] [退出强制]
 ```
+
+倒计时强制时标题追加 `· 剩 N 分`，正文追加 `自动关闭：约剩 N 分钟`（en/ja 各自本地化）；
+热点关闭时显示静态 `热点待命 / Hotspot standby`，只保留「打开 WebUI」「强制打开」两个按钮，
+不显示电量/速率等动态数据。待机通知带 `standby=1` 标记，`StatusService` 在待机期间不再按
+“10 分钟无更新”自我退出，因此这条静态通知会一直保留；热点重新开启后恢复原有看门狗与刷新。
 
 | 数据 | 来源 |
 | :--- | :--- |

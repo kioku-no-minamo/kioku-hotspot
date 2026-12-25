@@ -3,7 +3,7 @@
  * webui/tools/check-i18n.mjs —— WebUI 配置表单（schema.js）文案的 i18n 覆盖回归。
  *
  * 背景：cfgView() 用 tf() 渲染 SCHEMA 的组标题 / label / hint / 枚举选项 labels。
- * round-3 把表单从 76 键 / 15 组扩到 113 键 / 22 组后（2.03 扩到 114 键 / 22 组），新增的组标题 / label / hint
+ * round-3 把表单从 76 键 / 15 组扩到 117 键 / 23 组后（2.03 扩到 117 键 / 22 组），新增的组标题 / label / hint
  * 没登记进 i18n.js 的 DICT，en/ja 下会直接显示中文。页面级 smoke 只渲染了“基本”页，
  * 高级页折叠着的字段抓不到，所以这里做静态 + 实跑的双重回归。
  *

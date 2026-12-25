@@ -21,10 +21,13 @@ public class StatusService extends Service {
     private static final long STALE_MS = 10 * 60 * 1000L;
 
     private long lastUpdate;
+    // 2.08：待机通知只发一次、之后不再刷新；此时不能按 STALE_MS 自杀，否则待机通知 10 分钟后会消失。
+    private boolean standby;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watchdog = new Runnable() {
         @Override
         public void run() {
+            if (standby) return;
             if (System.currentTimeMillis() - lastUpdate > STALE_MS) {
                 stopSelf();
                 return;
@@ -37,6 +40,7 @@ public class StatusService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String title = null, text = null, big = null;
         String b1 = null, b1a = null, b2 = null, b2a = null;
+        standby = intent == null || "1".equals(intent.getStringExtra("standby"));
         if (intent != null) {
             title = intent.getStringExtra("title");
             text = intent.getStringExtra("text");
@@ -50,7 +54,7 @@ public class StatusService extends Service {
         Notification n = Notify.build(this, title, text, big, b1, b1a, b2, b2a);
         startForeground(Notify.ID, n);
         handler.removeCallbacks(watchdog);
-        handler.postDelayed(watchdog, 60 * 1000L);
+        if (!standby) handler.postDelayed(watchdog, 60 * 1000L);
         return START_STICKY;
     }
 

@@ -124,7 +124,7 @@ OUT=$(run_tool bogus); t_nonzero "$?" "未知子命令 exit 非 0"
 echo "== 8. WebUI / 配置校验闭环（node 可用时） =="
 if command -v node >/dev/null 2>&1; then
   OUT=$(cd "$ROOT/webui" && node tools/check-schema.mjs 2>&1); RC=$?
-  t_eq "$RC" "0" "check-schema 通过（114 键）"
+t_eq "$RC" "0" "check-schema 通过（117 键）"
   OUT=$(cd "$ROOT/webui" && node tools/check-i18n.mjs 2>&1); RC=$?
   t_eq "$RC" "0" "check-i18n 通过（新标签/提示有 en/ja）"
 else
@@ -132,6 +132,6 @@ else
 fi
 OUT=$(sh "$ROOT/tools/config-validate.sh" --example --summary 2>&1); RC=$?
 t_eq "$RC" "0" "config-validate --example rc=0"
-t_contains "keys=114 errors=0 warnings=0" "$OUT" "example 114 键校验通过"
+t_contains "keys=117 errors=0 warnings=0" "$OUT" "example 117 键校验通过"
 
 t_summary

@@ -169,6 +169,7 @@ Tantum editiones recentes. Historia plena: [docs/CHANGELOG.md](docs/CHANGELOG.md
 
 | Versio | Mutationes |
 | :--- | :--- |
+| 2.08 | **Force modus per tempora + auto-exitus**: optiones provectae novae sinunt Force modum per plures horas locales sponte accendi (et per mediam noctem; modus manualis non tangitur) atque in Status petere tempus finis — usque ad manum / 1h / 3h / horas proprias — cum capsula «ne amplius roges». Tempus residuum in Status et nuntio ostenditur. Regulae portarum in gruppo portae transitus eduntur et ibi latent cum res clausa est. Nuntius cum punto accessus accenso ad summum semel per minutam renovatur, in statione autem non renovatur (status fixus cum buttonibus WebUI / Force modus).  In Status, Disponibilitas et Stabilitas plicantur et post Hotspot per VPN et Locatio ponuntur. [docs/80](docs/80-force-mode-schedule-auto-off-notify.md) |
 | 2.07 | **Documenta et linguae expolitio**: lege-me nunc etiam Hispanice et Latine (quinque linguae), cum brevibus notis recentium editionum; tota historia in `docs/CHANGELOG*.md` condita est. WebUI nunc plenam localizationem Hispanicam (`es`) habet pro dictionario, regulis dynamicis, lineis actuum et unitatibus; butto linguae nunc sic vertit: 中文 → 日本語 → Español → Latina → English, sine duplici Anglico systematis. [docs/79](docs/79-multilingual-readmes-spanish-l10n-language-cycle.md) |
 | 2.06 | **Restitutio fail-open viam cuniculi confirmat; admonitio de restitutione DNS dividitur**: restitutio nunc phasem pendentem intrat (`fail_open=0` netctl rogat ut vias restituat, dum pessulus positus manet et DNS in fonte superiore subsidiario manet). Solum `path=relay` (20450→sb0) restitutionem perficit et DNS ad fontem priorem revocat; si 120 s exspirant, ad fail-open transit. Novi numeratores `dns_restarts_unexpected_1h` / `dns_restarts_switch_1h` restitutiones inopinatas ob defectum a normalibus commutationibus fontis superioris in modo fail-open separant; admonitiones tantum illas numerant. |
 | 2.05 | **Causa radicis «S-hang» DNS sublata**: dnsmasq in modo debug `--no-daemon` currebat, qui pro TCP non bifurcat; itaque unica ansa eventuum eius, dum responsum TCP a fonte superiore legit, obstructa manebat (UDP 5353 Recv-Q cumulabatur). Nunc cum `--keep-in-foreground`, `--log-facility=-` incluso, et `--pid-file` explicito currit; portus 5354 eodem modo sanatus est. |
@@ -202,4 +203,4 @@ Componentes tertiarum partium licentias suas servant: executabiles `sing-box` (G
 
 ---
 
-*Ultima recognitio: 2026-12-24 (v2.07)*
+*Ultima recognitio: 2026-12-25 (v2.08)*

@@ -165,6 +165,7 @@ pm run build:mod` 重新生成 `webroot/` |
 
 | 版本 | 变更 |
 | :--- | :--- |
+| 2.08 | **强制模式定时开启 + 倒计时自动关闭**：高级设置新增「按时间段自动开启」（多个本地时段、支持跨午夜，手动开启的不受影响）与「开启时询问关闭时长」（直到手动 / 1 小时 / 3 小时 / 自定义小时；可勾选“不再询问”永久关闭本设置）。倒计时显示在 Status 与通知中；端口转发规则编辑嵌入「端口转发」分组，关闭时不显示；热点开启时通知最多每 60 秒刷新，待机时不周期刷新（静态待机 + 打开 WebUI / 强制模式按钮）。 Status 页的可用性 / 稳定性折叠并移到「热点流量走 VPN」「定位」之后。 [docs/80](docs/80-force-mode-schedule-auto-off-notify.md) |
 | 2.07 | **文档与多语言整理**：README 新增 Español / Latina 两版（共五种语言），各版只保留最近的版本说明，旧版完整记录归档到 `docs/CHANGELOG*.md`。WebUI 补齐西语（`es`）完整 l10n（词表、动态规则、日志和单位）；语言按钮改为 中文 → 日本語 → Español → Latina → English，不再重复系统英文。[docs/79](docs/79-multilingual-readmes-spanish-l10n-language-cycle.md) |
 | 2.06 | **fail-open 恢复先确认隧道路由 + DNS 重启告警拆分**：恢复先进入 pending（写 `fail_open=0` 让 netctl 装回路由，但保持 latch、DNS 仍走备用上游）；只有 `path=relay`（20450→sb0）才确认恢复并切回隧道 DNS，120s 超时回 fail-open。新增 `dns_restarts_unexpected_1h` / `dns_restarts_switch_1h`，区分意外失败重启与正常上游切换，告警只数前者。 |
 | 2.05 | **DNS S-hang 根因修复**：dnsmasq 的 `--no-daemon` 是 debug 模式，不为 TCP 查询 fork，唯一主循环阻塞在读上游 TCP 回包（UDP 5353 Recv-Q 堆积）。改用 `--keep-in-foreground`、内置 `--log-facility=-` 和显式 `--pid-file`；5354 同修。 |
@@ -198,4 +199,4 @@ AI 是工具，责任在人。程序的正确性与安全性由作者负责。
 
 ---
 
-*最后更新：2026-12-24（v2.07）*
+*最后更新：2026-12-25（v2.08）*

@@ -101,6 +101,22 @@ body {
 
 .dlg-body { font-size: var(--fs-body); line-height: var(--lh-body); }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; }
+/* 2.08：强制模式倒计时 + 开启时长弹窗（M3 dialog / radio / checkbox） */
+.force-countdown { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+                   border-radius: var(--radius-md); background: color-mix(in srgb, currentColor 10%, transparent);
+                   font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+.force-countdown .mono { margin-left: auto; font-weight: 600; }
+.force-countdown md-icon, .force-countdown md-icon svg { width: 18px; height: 18px; }
+.force-countdown md-icon svg { fill: currentColor; }
+.dlg-body.force-dlg { display: flex; flex-direction: column; gap: 8px; min-width: min(320px, 78vw); }
+.force-options { display: flex; flex-direction: column; gap: 2px; }
+.force-option { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 2px 4px;
+                border-radius: var(--radius-sm); cursor: pointer; }
+.force-option > span { flex: 1 1 auto; font-size: var(--fs-body); }
+.force-option md-outlined-text-field { flex: 0 0 112px; width: 112px; margin: 0; }
+.force-option.force-noask { margin-top: 2px; align-items: flex-start; }
+.force-option.force-noask > span { font-size: var(--fs-label); color: var(--md-sys-color-on-surface-variant); padding-top: 10px; }
+.pf-editor { display: flex; flex-direction: column; gap: 12px; }
 .val-strong { font-weight: 500; }
 .list-flat { background: transparent; padding: 0; }
 .status-dot.lg { width: 32px; height: 32px; }

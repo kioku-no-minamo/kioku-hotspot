@@ -3,7 +3,7 @@
 #                          + SCHEMA 文案（title/label/hint/选项标签）的 i18n（en/ja）覆盖回归
 #
 # 覆盖：schema.js / check-schema.mjs / check-i18n.mjs 存在；package.json 有 check:schema 与 check:i18n 入口；
-#       node 可用时：114 键一致、类型映射/enum/secret 校验通过，自检通过，删一行 TSV 会报缺失并非 0 退出；
+#       node 可用时：117 键一致、类型映射/enum/secret 校验通过，自检通过，删一行 TSV 会报缺失并非 0 退出；
 #       i18n：schema 文案 0 缺失、en/ja 非空且不与原文相同（产品名/同形汉字词白名单）、tf() 实测一致、单位覆盖，自检通过。
 #       node 不存在时跳过（schema.js 是静态 ESM，不需要 npm install / node_modules）。
 set -u
@@ -43,11 +43,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit $?
 fi
 
-# 正常路径：114 键必须完全一致（从 webui/ 目录跑，模拟 npm run check:schema）
+# 正常路径：117 键必须完全一致（从 webui/ 目录跑，模拟 npm run check:schema）
 OUT=$(cd "$ROOT/webui" && node tools/check-schema.mjs 2>&1); RC=$?
 echo "$OUT" | sed 's/^/    /'
 t_zero "$RC" "node tools/check-schema.mjs 退出 0（WebUI 与 TSV 一致）"
-t_contains "114" "$OUT" "输出包含 114 键计数"
+t_contains "117" "$OUT" "输出包含 117 键计数"
 t_contains "缺失: 0" "$OUT" "无缺失键"
 t_contains "多余: 0" "$OUT" "无多余键"
 
@@ -80,7 +80,7 @@ t_contains "多余: 1" "$OUT3" "多余计数为 1"
 OUT4=$(cd "$ROOT/webui" && node tools/check-i18n.mjs 2>&1); RC4=$?
 echo "$OUT4" | sed 's/^/    /'
 t_zero "$RC4" "node tools/check-i18n.mjs 退出 0（SCHEMA 文案 en/ja 覆盖完整）"
-t_contains "22 标题 / 114 标签 / 101 提示 / 5 选项" "$OUT4" "i18n 覆盖 22 标题 / 114 标签 / 101 提示 / 5 选项"
+t_contains "23 标题 / 117 标签 / 104 提示 / 5 选项" "$OUT4" "i18n 覆盖 23 标题 / 117 标签 / 104 提示 / 5 选项"
 t_contains "缺失: 0" "$OUT4" "i18n 无缺失词条"
 t_contains "tf() 实测与词条一致" "$OUT4" "tf() 实测与词条一致（无子串误伤）"
 t_contains "tf() 实测: en / ja / es" "$OUT4" "i18n 实测覆盖 en/ja/es 三语"

@@ -13,7 +13,8 @@ import { rangeError } from './lib/range.js';
 import { qrSvg, wifiPayload } from './lib/qr.js';
 import {
   parseKV, parseDev, parseConfigText, parseFix, vpnSummary, verdictOf, devState,
-  fmtClock, fmtAge, fmtDur, fmtSize, haversine, unquote, fmtValue, logCls, esc as rawEsc,
+  fmtClock, fmtAge, fmtDur, fmtCountdown, fmtSize, haversine, unquote, fmtValue, logCls, esc as rawEsc,
+  forceRangesError,
   parseLogArchives,
 } from './lib/pure.js';
 
@@ -467,7 +468,109 @@ async function act(fn, text) {
 }
 
 async function doForce(on) {
-  await act(async () => { await A.apiRaw('forceap', on ? 'on' : 'off'); await refreshStatus(); }, on ? '开启强制…' : '退出强制…');
+  if (!on) {
+    await act(async () => { await A.apiRaw('forceap', 'off'); await refreshStatus(); }, '退出强制…');
+    return;
+  }
+  let durationSec = 0;
+  if (String(editedVal('FORCE_DURATION_PICKER', '0')).trim() === '1') {
+    const choice = await forceDurationDlg();
+    if (!choice) return;
+    durationSec = choice.durationSec || 0;
+    if (choice.noAsk) {
+      const ok = await persistForcePickerOff();
+      if (!ok) return;
+    }
+  }
+  await act(async () => {
+    const args = durationSec > 0 ? ['on', String(durationSec)] : ['on'];
+    await A.apiRaw('forceap', ...args);
+    await refreshStatus();
+  }, '开启强制…');
+}
+
+/** 弹窗里勾选“不再询问”后，把 FORCE_DURATION_PICKER 永久写回 0（保留其它未保存草稿在内存）。 */
+async function persistForcePickerOff() {
+  if (!S.cfg) return false;
+  const rec = S.cfg.map.FORCE_DURATION_PICKER;
+  const lines = S.cfg.lines.slice();
+  const raw = 'FORCE_DURATION_PICKER=0';
+  if (rec) lines[rec.idx] = raw; else lines.push(raw);
+  delete S.edits.FORCE_DURATION_PICKER;
+  if (!inManager || A.isDemo()) {
+    S.cfg = parseConfigText(lines.join('\n'));
+    return true;
+  }
+  const r = await A.saveConfigText(lines.join('\n'));
+  if (!r || !r.ok) { snack('保存设置失败' + (r && r.msg ? '：' + r.msg : '')); return false; }
+  await loadCfg();
+  return true;
+}
+
+async function forceDurationDlg() {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('md-dialog');
+    dlg.innerHTML = `
+      <div slot="headline">${rawEsc(t('开启强制模式'))}</div>
+      <div slot="content" class="dlg-body force-dlg">
+        <p class="small muted" style="margin:0 0 6px">${rawEsc(t('选择自动关闭时间'))}</p>
+        <div class="force-options" role="radiogroup">
+          <label class="force-option"><md-radio name="force-duration" value="manual"></md-radio><span>${rawEsc(t('直到手动关闭'))}</span></label>
+          <label class="force-option"><md-radio name="force-duration" value="1h"></md-radio><span>${rawEsc(t('1 小时后自动关闭'))}</span></label>
+          <label class="force-option"><md-radio name="force-duration" value="3h"></md-radio><span>${rawEsc(t('3 小时后自动关闭'))}</span></label>
+          <label class="force-option"><md-radio name="force-duration" value="custom"></md-radio><span>${rawEsc(t('自定义小时数'))}</span>
+            <md-outlined-text-field id="force-hours" type="number" min="0.1" step="0.5" label="h"></md-outlined-text-field></label>
+        </div>
+        <div id="force-err" class="small" style="color:var(--md-sys-color-error);min-height:18px"></div>
+        <label class="force-option force-noask"><md-checkbox id="force-noask"></md-checkbox><span>${rawEsc(t('以后不再询问（始终直到手动关闭）'))}</span></label>
+      </div>
+      <form slot="actions" method="dialog" class="dlg-actions">
+        <md-text-button type="button" id="force-cancel">${rawEsc(t('取消'))}</md-text-button>
+        <md-filled-button type="button" id="force-ok">${rawEsc(t('开启强制模式'))}</md-filled-button>
+      </form>`;
+    document.body.appendChild(dlg);
+    const radios = [...dlg.querySelectorAll('md-radio')];
+    const field = dlg.querySelector('#force-hours');
+    const err = dlg.querySelector('#force-err');
+    let done = false;
+    const finish = (rv) => {
+      if (done) return;
+      done = true;
+      dlg.remove();
+      if (rv && rv !== 'cancel') {
+        try { resolve(JSON.parse(rv)); return; } catch { /* fall through */ }
+      }
+      resolve(null);
+    };
+    // md-dialog.close() normally emits `closed`; a few minimal WebViews (and happy-dom)
+    // skip that event, so schedule an idempotent fallback. ESC/backdrop still use `closed`.
+    const closeNow = (rv) => { dlg.close(rv); setTimeout(() => finish(rv), 0); };
+    const select = (val) => radios.forEach((r) => { r.checked = r.value === val; });
+    select('manual');
+    radios.forEach((r) => r.addEventListener('change', () => select(r.value)));
+    field.addEventListener('focus', () => select('custom'));
+    field.addEventListener('input', () => { if (String(field.value || '').trim()) select('custom'); err.textContent = ''; });
+    dlg.querySelector('#force-cancel').addEventListener('click', () => closeNow('cancel'));
+    dlg.querySelector('#force-ok').addEventListener('click', () => {
+      const sel = radios.find((r) => r.checked);
+      const v = sel ? sel.value : 'manual';
+      let durationSec = 0;
+      if (v === '1h') durationSec = 3600;
+      else if (v === '3h') durationSec = 10800;
+      else if (v === 'custom') {
+        const raw = String(field.value || '').trim();
+        const n = Number(raw);
+        if (!raw || !isFinite(n) || n <= 0 || n > 8760) {
+          err.textContent = t('请输入大于 0 的小时数（最多 8760）');
+          return;
+        }
+        durationSec = Math.max(1, Math.round(n * 3600));
+      }
+      closeNow(JSON.stringify({ durationSec, noAsk: !!dlg.querySelector('#force-noask').checked }));
+    });
+    dlg.addEventListener('closed', () => finish(dlg.returnValue || ''));
+    dlg.show();
+  });
 }
 async function doRestart() {
   await act(async () => { await A.apiRaw('restart'); await refreshStatus(); }, '重启守护…');
@@ -564,6 +667,12 @@ async function saveCfg(restart) {
       }
     }
   }
+  const forceRangeRaw = String(editedVal('FORCE_SCHEDULE_RANGES', '')).trim();
+  const forceRangeErr = forceRangesError(forceRangeRaw);
+  if (forceRangeErr) return snack(forceRangeErr);
+  if (String(editedVal('FORCE_SCHEDULE_ENABLE', '0')).trim() === '1' && !forceRangeRaw) {
+    return snack('开启按时段自动运行时至少填写一个时段');
+  }
   const text = buildConfig();
   const bEl = actAnchor();
   busyOn('写入配置…');
@@ -594,6 +703,11 @@ async function saveCfg(restart) {
 function itemError(it) {
   const raw = editedVal(it.k, it.def === undefined ? '' : it.def);
   const v = String(raw == null ? '' : raw).trim();
+  if (it.k === 'FORCE_SCHEDULE_RANGES') {
+    if (String(editedVal('FORCE_SCHEDULE_ENABLE', '0')).trim() === '1' && v === '') return '开启按时段自动运行时至少填写一个时段';
+    const fe = forceRangesError(v);
+    if (fe) return fe;
+  }
   // 留空 = 这个键不写，交给 daemon 的默认值 —— 不算格式错误。
   // config.conf 里少几个键是常态（有些项是后来版本才加的），1.22 时期这里
   // 把空值判成非法，结果 anyInvalid() 永远为真，保存栏三个按钮全部禁用，
@@ -695,6 +809,8 @@ function statusView() {
   if (!st) return loading();
 
   const force = st.force === '1', apUp = st.ap_up === '1', alive = st.alive === '1';
+  const funtil = num(st.force_until, 0);
+  const fleft = force && funtil > 0 ? Math.max(0, funtil - Math.floor(Date.now() / 1000)) : 0;
   const lvl = num(st.batt_level, NaN);
   const minB = num(cfgVal('MIN_BATTERY_LEVEL', '50'), 50);
   const radius = num(cfgVal('GEO_RADIUS_M', '200'), 200);
@@ -737,6 +853,9 @@ function statusView() {
           <md-switch ?selected=${force} @change=${(e) => doForce(e.target.selected)}></md-switch>
         </div>
       </div>
+      ${fleft > 0
+        ? html`<div class="force-countdown">${ic('timer', 18)}<span>${t('自动关闭倒计时')}</span><span class="mono">${fmtCountdown(fleft)}</span></div>`
+        : nothing}
       <div class="hero-grid">
         <div class="hero-cell"><div class="k">${ic('battery', 14)}${t('电量')}</div><div class="v">${isFinite(lvl) ? lvl + '%' : '—'}</div></div>
         <div class="hero-cell"><div class="k">${ic('devices', 14)}${t('客户端')}</div><div class="v">${t(`${num(st.clients, 0)} 台`)}</div></div>
@@ -770,10 +889,9 @@ function statusView() {
       ${S.clientsOpen && S.clientsData ? clientsBlock(S.clientsData) : nothing}
     </div>
 
+    ${ctrlCards()}
     ${availCard()}
-    ${stabilityCard()}
-
-    ${ctrlCards()}`;
+    ${stabilityCard()}`;
 }
 
 function clientsModel(raw) {
@@ -937,14 +1055,14 @@ function availCard() {
   const vipState = S.st ? S.st.vip_state : 'off';
   const vipTxt = !vipOn ? t('关闭') : (vipState === 'on' ? t('已映射') : t('待命'));
   return html`
-    <div class="card">
-      <div class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</div>
+    <details class="card">
+      <summary class="card-head"><h2>${ic('shield', 20)}${t('可用性')}</h2>${badge(ok ? 'ok' : 'bad', relayTxt)}</summary>
       ${kvRow(t('转发路径'), html`<span class="mono">${a.ifaces || '—'}</span>`)}
       ${kvRow(t('sing-box / VPN'), html`<span class="mono">${a.sb || '—'} / ${vpnTxt}</span>`)}
       ${kvRow(t('直连域名'), html`<span class="mono">${splitTxt}</span>`)}
       ${kvRow(t('DNS 下发'), html`${badge(dhcpState === 'on' && dhcpOn ? 'ok' : 'bad', dhcpTxt)} <span class="mono">${S.st && S.st.dhcp_addr || '—'}</span>`)}
       ${kvRow(t('VIP 固定入口'), html`${badge(vipState === 'on' && vipOn ? 'ok' : 'bad', vipTxt)} <span class="mono">${S.st && S.st.vip_target ? `${S.st.vip_addr} → ${S.st.vip_target}` : (S.st && S.st.vip_addr || '—')}</span>`)}
-    </div>`;
+    </details>`;
 }
 
 // 1.83 DNS 可观测性：把 dns-report/API 的告警原因翻成人话（原始 reason 仍在告警条里显示）。
@@ -1038,8 +1156,8 @@ function stabilityCard() {
   const userMode = s.dns_user_mode || 'unknown';
   const alertReason = s.dns_alert_reason || '';
   return html`
-    <div class="card">
-      <div class="card-head"><h2>${ic('shield', 20)}${t('稳定性')}</h2>${badge(ok ? 'ok' : 'bad', label)}</div>
+    <details class="card">
+      <summary class="card-head"><h2>${ic('shield', 20)}${t('稳定性')}</h2>${badge(ok ? 'ok' : 'bad', label)}</summary>
       ${kvRow(t('健康状态'), html`${badge(ok ? 'ok' : 'bad', label)} <span class="small muted">${s.failopen === '1' ? t('fail-open 生效') : t('未触发 fail-open')}</span>`)}
       ${hasDns ? html`
         ${sect(t('DNS 可观测性'))}
@@ -1058,7 +1176,7 @@ function stabilityCard() {
         const time = p[0] ? new Date(Number(p[0]) * 1000).toLocaleTimeString() : '';
         return html`<div>${time} · ${t(p[1] || 'unknown')}</div>`;
       })}</div>` : html`<span class="small muted">${t('暂无事件')}</span>`)}
-    </div>`;
+    </details>`;
 }
 
 /* ================================================================ 视图：控制 -- */
@@ -1228,22 +1346,30 @@ function cfgView() {
         @click=${() => { S.cfgTab = 'adv'; paint(); }}></md-outlined-segmented-button>
     </md-outlined-segmented-button-set>
 
-    ${tab === 'basic'
-      ? html`<div class="card">${basicItems.map(field)}</div>`
-      : SCHEMA
-          .map((g) => ({ g, items: g.items.filter((it) => !BASIC_KEYS.includes(it.k)) }))
-          .filter((x) => x.items.length)
-          .map(({ g, items }) => html`
-            <details class="card adv">
-              <summary class="card-head">
-                <h2>${tf(g.title)}</h2>
-                <span class="sub">${t(`${items.length} 项`)}</span>
-              </summary>
-              ${items.map(field)}
-            </details>`)}
+      ${tab === 'basic'
+        ? html`<div class="card">${basicItems.map(field)}</div>`
+        : SCHEMA
+            .map((g) => ({
+              g,
+              items: g.items.filter((it) => !BASIC_KEYS.includes(it.k)
+                && (it.k !== 'FORCE_SCHEDULE_RANGES' || String(editedVal('FORCE_SCHEDULE_ENABLE', '0')).trim() === '1')),
+            }))
+            .filter((x) => x.items.length)
+            .map(({ g, items }) => {
+              const pfOn = g.id === 'portfwd' && String(editedVal('PORTFWD_ENABLE', '0')).trim() === '1';
+              const sub = pfOn && S.dev ? t(`${S.dev.pf.length} 条规则`) : t(`${items.length} 项`);
+              return html`
+                <details class="card adv">
+                  <summary class="card-head">
+                    <h2>${tf(g.title)}</h2>
+                    <span class="sub">${sub}</span>
+                  </summary>
+                  ${items.map(field)}
+                  ${pfOn ? portfwdEditor() : nothing}
+                </details>`;
+            })}
 
-    ${tab === 'adv' ? demoCard() : nothing}
-    ${tab === 'adv' ? portfwdCard() : nothing}
+      ${tab === 'adv' ? demoCard() : nothing}
 
     ${tab === 'adv' && extra.length
       ? html`${sect('其它（原样保留）')}
@@ -1569,12 +1695,12 @@ function demoNet() {
 
 /* ================================================================ 视图：日志 -- */
 /* ================================================================ 视图：关于 -- */
-function portfwdCard() {
+/* 端口转发规则编辑器：2.08 起嵌在「端口转发」高级分组里，仅在 PORTFWD_ENABLE=1 时显示。 */
+function portfwdEditor() {
   const d = S.dev;
   if (!d) return nothing;
   return html`
-    <div class="card">
-      <div class="card-head"><h2>端口转发</h2><span class="sub">${t(`${d.pf.length} 条`)}</span></div>
+    <div class="pf-editor">
       ${d.pf.length
         ? d.pf.map((r) => html`
             <div class="row">
@@ -2240,6 +2366,22 @@ function connView() {
 /* ================================================================ 渲染 -- */
 const VIEWS = { status: statusView, cfg: cfgView, dev: devView, conn: connView, about: aboutView };
 
+let forceTicker = null;
+function ensureForceTicker() {
+  const need = S.tab === 'status' && S.st && S.st.force === '1' && Number(S.st.force_until) > 0;
+  if (need && !forceTicker) {
+    forceTicker = setInterval(() => {
+      if (!(S.tab === 'status' && S.st && S.st.force === '1' && Number(S.st.force_until) > 0)) {
+        clearInterval(forceTicker); forceTicker = null; return;
+      }
+      if (Math.floor(Date.now() / 1000) >= Number(S.st.force_until)) { refreshStatus(); return; }
+      paint();
+    }, 1000);
+  } else if (!need && forceTicker) {
+    clearInterval(forceTicker); forceTicker = null;
+  }
+}
+
 function paint() {
   const root = document.getElementById('app');
   // 保存栏展开时要给滚动区多留一段内边距，否则它会把最后一个输入框压住
@@ -2254,6 +2396,7 @@ function paint() {
     </div>`, root);
   // 模板里写死的中文在这儿统一翻（旧版的做法），见 lib/i18n.js
   localizeDom(root);
+  ensureForceTicker();
 }
 
 /* ================================================================ 预览数据 -- */
@@ -2306,10 +2449,10 @@ function ovr(text) {
 }
 
 function demoStatus() {
-  const lat = dv('DEMO_GEO_LAT', '31.230416');
-  const lon = dv('DEMO_GEO_LON', '121.473701');
-  return ovr([
-    'alive=1', 'pid=22886', 'force=0',
+    const lat = dv('DEMO_GEO_LAT', '31.230416');
+    const lon = dv('DEMO_GEO_LON', '121.473701');
+    return ovr([
+      'alive=1', 'pid=22886', 'force=0', 'force_until=0', 'force_left=0', 'force_src=',
     'ap_up=' + dv('DEMO_AP_UP', '1'), 'ap=' + dv('DEMO_AP_IFACE', 'ap0'), 'owned=1',
     'clients=' + dv('DEMO_CLIENT_COUNT', '2'),
     'batt_level=' + dv('DEMO_BATT_LEVEL', '75'),
@@ -2364,10 +2507,14 @@ function demoConf() {
     'MAX_BATTERY_TEMP_C=' + dv('DEMO_MAX_BATT_TEMP', '45'),
     'MAX_SKIN_TEMP_C=' + dv('DEMO_MAX_SKIN_TEMP', '55'),
     'MAX_DIE_TEMP_C=' + dv('DEMO_MAX_DIE_TEMP', '90'),
-    'VPN_SHARE=' + dv('DEMO_VPN_SHARE', 'auto'),
-    'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1',
-    'SB_UID=0', 'SB_PATH_CHECK=1',
-    ...extra,
+      'VPN_SHARE=' + dv('DEMO_VPN_SHARE', 'auto'),
+      'VPN_SHARE_DNS=auto', 'VPN_SHARE_BLOCK_V6=1',
+      'SB_UID=0', 'SB_PATH_CHECK=1',
+      'FORCE_DURATION_PICKER=' + dv('DEMO_FORCE_PICKER', '1'),
+      'FORCE_SCHEDULE_ENABLE=' + dv('DEMO_FORCE_SCHED_ENABLE', '1'),
+      'FORCE_SCHEDULE_RANGES=' + dv('DEMO_FORCE_SCHED_RANGES', '22:00-23:30'),
+      'PORTFWD_ENABLE=' + dv('DEMO_PORTFWD_ENABLE', '1'),
+      ...extra,
   ].join('\n'));
 }
 

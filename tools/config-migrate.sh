@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # tools/config-migrate.sh —— 给旧 config.conf 补齐 schema 缺失键（只追加，不改已有内容）
 #
-# 背景：conf/config.schema.tsv 是权威 114 键；旧设备 config.conf 可能只有 66 键（缺键允许）。
+# 背景：conf/config.schema.tsv 是权威 117 键；旧设备 config.conf 可能只有 66 键（缺键允许）。
 #       缺键报告用 tools/config-validate.sh --missing；本工具按 schema default 把缺失键
 #       追加到 config.conf 末尾，方便把旧配置补全到当前 schema。
 #

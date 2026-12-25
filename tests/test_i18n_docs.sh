@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# tests/test_i18n_docs.sh —— 2.07：README 五语 / docs 整理 / WebUI 西语 l10n / 语言按钮循环
+# tests/test_i18n_docs.sh —— 2.07/2.08：README 五语 / docs 整理 / WebUI 西语 l10n / 语言按钮循环
 set -u
 TESTDIR=$(cd "${0%/*}" && pwd)
 ROOT=$(cd "$TESTDIR/.." && pwd)
@@ -23,10 +23,12 @@ for _f in README.md README.zh.md README.ja.md README.es.md README.la.md; do
       esac
     fi
   done
-  t_contains "2026-12-24" "$_t" "$_f 日期为 2026-12-24"
-  t_contains "v2.07" "$_t" "$_f footer 为 v2.07"
+  t_contains "2026-12-25" "$_t" "$_f 日期为 2026-12-25"
+  t_contains "v2.08" "$_t" "$_f footer 为 v2.08"
   t_contains "| 2.07 |" "$_t" "$_f 有 2.07 版本行"
+  t_contains "| 2.08 |" "$_t" "$_f 有 2.08 版本行"
   t_contains "docs/79-multilingual-readmes-spanish-l10n-language-cycle.md" "$_t" "$_f 链接 docs/79"
+  t_contains "docs/80-force-mode-schedule-auto-off-notify.md" "$_t" "$_f 链接 docs/80"
   _h=$(grep -c '^## ' "$ROOT/$_f" 2>/dev/null)
   t_eq "$_h" "8" "$_f 有 8 个二级标题"
   t_not_contains "| 1.0 |" "$_t" "$_f 不再携带旧版巨型 changelog"
@@ -49,9 +51,10 @@ t_contains "| 1.75 |" "$(cat "$ROOT/docs/CHANGELOG.ja.md")" "日文归档保留�
 t_not_contains "](docs/" "$(cat "$ROOT/docs/CHANGELOG.md")" "归档内旧 docs/... 链接已改为相对 docs"
 t_not_contains "](docs/" "$(cat "$ROOT/docs/CHANGELOG.zh.md")" "中文归档内旧 docs/... 链接已改为相对 docs"
 t_not_contains "](docs/" "$(cat "$ROOT/docs/CHANGELOG.ja.md")" "日文归档内旧 docs/... 链接已改为相对 docs"
-t_contains "当前版本 **2.07**" "$(cat "$ROOT/docs/README.md")" "docs 索引标当前版本 2.07"
-t_contains "最后更新：2026-12-24（2.07）" "$(cat "$ROOT/docs/README.md")" "docs 索引 footer 当前"
+t_contains "当前版本 **2.08**" "$(cat "$ROOT/docs/README.md")" "docs 索引标当前版本 2.08"
+t_contains "最后更新：2026-12-25（2.08）" "$(cat "$ROOT/docs/README.md")" "docs 索引 footer 当前"
 t_contains "| 79 |" "$(cat "$ROOT/docs/README.md")" "docs 索引含 79"
+t_contains "| 80 |" "$(cat "$ROOT/docs/README.md")" "docs 索引含 80"
 t_contains "## 历史归档" "$(cat "$ROOT/docs/README.md")" "docs 索引含历史归档小节"
 awk -F'|' '
   /^\| [0-9][0-9] \|/ {
@@ -59,9 +62,9 @@ awk -F'|' '
     if (n <= prev) bad = 1
     prev = n; c++
   }
-  END { exit (c == 79 && !bad) ? 0 : 1 }
+  END { exit (c == 80 && !bad) ? 0 : 1 }
 ' "$ROOT/docs/README.md"
-t_zero $? "docs/README.md 的 01–79 行按编号升序且齐全"
+t_zero $? "docs/README.md 的 01–80 行按编号升序且齐全"
 
 echo "== 3. 过时说明清理 =="
 t_contains "中文 / 日本語 / English / Español" "$(cat "$ROOT/docs/03-operations.md")" "docs/03 语言列表含 Español"
@@ -75,6 +78,10 @@ t_not_contains "自己的 VPS" "$(cat "$ROOT/docs/13-git-history.md")" "docs/13 
 t_contains "中/日/西/拉丁" "$(cat "$ROOT/docs/23-demo-mode.md")" "docs/23 日志翻译补西语"
 t_file "$ROOT/docs/79-multilingual-readmes-spanish-l10n-language-cycle.md" "docs/79 存在"
 t_contains "语言按钮循环修复" "$(cat "$ROOT/docs/79-multilingual-readmes-spanish-l10n-language-cycle.md")" "docs/79 记录语言按钮修复"
+t_file "$ROOT/docs/80-force-mode-schedule-auto-off-notify.md" "docs/80 存在"
+t_contains "FORCE_DURATION_PICKER" "$(cat "$ROOT/docs/80-force-mode-schedule-auto-off-notify.md")" "docs/80 记录强制模式新配置"
+t_contains "FORCE_SCHEDULE_RANGES" "$(cat "$ROOT/docs/80-force-mode-schedule-auto-off-notify.md")" "docs/80 记录定时时段"
+t_contains "Availability" "$(cat "$ROOT/docs/80-force-mode-schedule-auto-off-notify.md")" "docs/80 记录 Status 折叠/顺序调整"
 t_contains "README.es.md README.la.md" "$(cat "$ROOT/tools/package.sh")" "package.sh 纳入西语/拉丁语 README"
 
 echo "== 4. 西语 l10n 数据与语言循环（静态） =="
@@ -97,7 +104,7 @@ if command -v node >/dev/null 2>&1; then
     import { DICT, RULES, LOG_RULES, UNITS, setLang, t, tf, unit } from "./src/lib/i18n.js";
     const bad = [];
     const cjk = /[\u4e00-\u9fff]/;
-    if (Object.keys(DICT).length !== 773) bad.push("dict count " + Object.keys(DICT).length);
+    if (Object.keys(DICT).length !== 792) bad.push("dict count " + Object.keys(DICT).length);
     for (const [k, v] of Object.entries(DICT)) {
       if (!Array.isArray(v) || v.length !== 3 || typeof v[2] !== "string" || !v[2].trim() || cjk.test(v[2])) bad.push("DICT " + k);
     }
@@ -117,7 +124,7 @@ if command -v node >/dev/null 2>&1; then
     if (bad.length) { console.error(bad.join(" | ")); process.exit(1); }
     console.log("ok");
   ' 2>&1); _rc=$?
-  t_zero "$_rc" "Node 西语深检：773 DICT / 46 RULES / 207 LOG_RULES / 16 UNITS + t/tf/unit/日志"
+  t_zero "$_rc" "Node 西语深检：792 DICT / 46 RULES / 207 LOG_RULES / 16 UNITS + t/tf/unit/日志"
   t_contains "ok" "$_out" "Node 西语深检输出 ok"
 else
   t_ok "跳过 Node 西语深检（无 node）"

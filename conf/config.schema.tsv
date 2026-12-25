@@ -124,3 +124,6 @@ PATH_PROBE_EVERY	int	1..86400	3	1	0	客户端路径探针间隔（秒）
 VIP_PROBE_EVERY	int	1..86400	15	1	0	VIP 探针间隔（秒）
 NETCTL_EVERY	int	1..86400	4	1	0	netctl 防漂移对账间隔（秒）
 SOFTAP_NOTIFY_OPT	bool	0|1	1	1	0	热点通知/流量统计轮询降载（softap.notify.freq=30，系统默认 3s；默认开；客户端重连/热点重启生效）
+FORCE_DURATION_PICKER	bool	0|1	0	1	0	1=状态页开启强制模式时先弹窗选择自动关闭时长（默认关）；关闭=旧行为（直接无限期）
+FORCE_SCHEDULE_ENABLE	bool	0|1	0	1	0	1=按 FORCE_SCHEDULE_RANGES 的本地时段自动开启强制模式（默认关）
+FORCE_SCHEDULE_RANGES	string	-	-	1	0	自动开启强制模式的本地时段：HH:MM-HH:MM，多个逗号分隔，支持跨午夜；留空=不自动开启

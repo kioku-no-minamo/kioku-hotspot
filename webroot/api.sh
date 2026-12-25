@@ -24,7 +24,7 @@
 
 MOD=$(cd "${0%/*}/.." 2>/dev/null && pwd)
 [ -d "$MOD" ] || MOD=/data/adb/modules/auto_hotspot
-T=/data/local/tmp
+T=${AH_TMP_DIR:-/data/local/tmp}
 LOG=$T/auto_hotspot.log
 AH_LOG_DIR=${AH_LOG_DIR:-$T/ah_logs}   # logrotate.sh 的归档目录；测试/离线用 env 覆盖
 CFG=$MOD/config.conf
@@ -76,7 +76,7 @@ last_verdicts() {
 }
 
 do_status() {
-  local pid ifc ncli alias tun rules lf tmp
+  local pid ifc ncli alias tun rules lf tmp fu fs fleft fnow
 
   kv now "$(date +%s)"
 
@@ -90,6 +90,21 @@ do_status() {
   fi
   kv pid "$pid"
   [ -f "$T/auto_hotspot.force" ] && kv force 1 || kv force 0
+  # 2.08：强制模式倒计时 / 来源（manual|schedule）；倒计时到期后 force_until 视为 0。
+  fu=0; fs=""; fleft=0
+  if [ -f "$T/auto_hotspot.force" ]; then
+    [ -f "$T/auto_hotspot.force_until" ] && fu=$(num "$(tr -d ' \r\n' < "$T/auto_hotspot.force_until")" 0)
+    case "$fu" in ''|*[!0-9]*) fu=0 ;; esac
+    [ -f "$T/auto_hotspot.force_src" ] && fs=$(tr -d ' \r\n' < "$T/auto_hotspot.force_src")
+    case "$fs" in schedule|manual) ;; *) fs=manual ;; esac
+    if [ "$fu" -gt 0 ] 2>/dev/null; then
+      fnow=$(date +%s)
+      if [ "$fu" -gt "$fnow" ]; then fleft=$((fu - fnow)); else fu=0; fi
+    fi
+  fi
+  kv force_until "$fu"
+  kv force_left "$fleft"
+  kv force_src "$fs"
   [ -f "$T/auto_hotspot.owned" ] && kv owned 1 || kv owned 0
 
   # ---- 热点 ----
