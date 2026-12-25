@@ -32,7 +32,7 @@ log() { echo "[$(date '+%m-%d %H:%M:%S')] [force-schedule] $*" >> "$LOG"; }
 
 range_match() { # $1=ranges $2=HH:MM；命中打印该时段并返回 0，无命中 1，格式问题 2
   local ranges="$1" hm="$2" norm
-  norm=$(printf '%s' "$ranges" | sed 's/，/,/g; s/；/;/g; s/[[:space:]]//g' 2>/dev/null)
+  norm=$(printf '%s' "$ranges" | sed 's/，/,/g; s/；/;/g' 2>/dev/null)
   awk -v hm="$hm" -v rs="$norm" '
     function tomin(s, allow24,   a, n, h, m) {
       n = split(s, a, ":")
@@ -47,7 +47,7 @@ range_match() { # $1=ranges $2=HH:MM；命中打印该时段并返回 0，无命
     BEGIN {
       nt = tomin(hm)
       if (nt < 0) exit 2
-      n = split(rs, arr, /[,;]/)
+      n = split(rs, arr, /[,; \t]+/)
       invalid = 0
       for (i = 1; i <= n; i++) {
         if (arr[i] == "") continue

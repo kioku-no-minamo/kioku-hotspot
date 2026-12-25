@@ -100,18 +100,18 @@
 
 ## 5. 验证
 
-- 新增 `tests/test_force_controls.sh`：**89 通过**（Windows Git sh + Node；WSL 无 node 时 88）：
+- 新增 `tests/test_force_controls.sh`：**90 通过**（Windows Git sh / WSL + Node；无 node 时 89）：
   时段匹配（多段/边界/跨午夜/24:00/中文逗号/非法）、tick 定时开关与边沿语义、手动不干扰、
   关闭计划清理、倒计时到期、daemon 接线静态检查、配置键默认值、notify 待机不刷新 / 热点
   节流 / 周期刷新 / 倒计时标题正文 / 分钟桶刷新、WebUI 静态接线、`fmtCountdown` /
   `forceRangesError` Node 单测。
 - 配置类测试同步到 117 键：`test_config_validate` 158/0、`test_config_migrate` 35/0、
-  `test_softap_notify` 54/0（Windows+Node；WSL 53）、`test_webui_schema` 26/0、`test_webui_range` 39/0、
-  `test_i18n_docs` 123/0（WSL 122）、`test_vpn_absent` 29/0。
+  `test_softap_notify` 54/0、`test_webui_schema` 26/0、`test_webui_range` 39/0、
+  `test_i18n_docs` 123/0、`test_vpn_absent` 29/0。
 - WebUI：`npm run check:schema`（117 键）、`npm run check:i18n`（23 标题/117 标签/104 提示/
   5 选项，去重 248，en/ja/es 实测通过）、`node webui/smoke.mjs`（端口转发嵌入/隐藏、
   Force 弹窗 4 选项+校验+不再询问、语言循环/西语全页）通过。
-- 全量 WSL `sh tests/run.sh`（Git archive 2.08 覆盖 + 原 ARM `ah-netd`）：**52 文件 / 7009 通过 / 0 失败**；
+- 全量 WSL `sh tests/run.sh`（Git archive 2.08 覆盖 + 原 ARM `ah-netd`，Node 可用）：**52 文件 / 7045 通过 / 0 失败**；
   `test_netd` 继续校验入库 AArch64 二进制（host 测试不替换它）。
 - 真机：见提交说明与部署记录（2.08 manifest / codefp / APK 1.2 安装 / API 倒计时字段 /
   通知待机不消失）。
@@ -136,7 +136,7 @@
   → `pm install -r` companion APK → `supervisor.sh restart daemon`。
 - 结果：版本 **2.08 / versionCode=208**，`buildId=208-20261225T052019Z-nogit`，
   新 manifest **202 文件 / ok=1**（missing=0 changed=0 extra=0），
-  codefp=`288b1041fad353c2a9c8930ca55bcdd2`；assets 为
+  codefp=`fe7489ddd8cf9d78b5bc0ea51658c4b4`（第二次 touch-up 后的最终值）；assets 为
   `index-CMQp82fh.js` / `style-BM5F_QG_.css`，旧 bundle 已移除。
 - Force Mode 原位保留：`alive=1 force=1 ap_up=1 clients=1`（`force_src=manual`、
   `force_until=0/force_left=0`），未因部署关闭。
